@@ -78,6 +78,9 @@ public class MainActivity extends Activity {
     private String studioName = "";
     private String studioKind = "";
     private boolean suppressBackgroundPause = false;
+    private java.io.File pendingUpdateApk;
+    private final java.util.concurrent.atomic.AtomicBoolean updateCancelled =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -117,7 +120,139 @@ public class MainActivity extends Activity {
         setContentView(content);
         show(screen);
         handler.postDelayed(refresher, 1200);
+        UpdateManager.cleanupOldUpdates(this);
+        maybeAutoUpdateCheck();
         if (saved == null) handleShare(getIntent());
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        // Returning from "install unknown apps" settings: resume the installer.
+        if (pendingUpdateApk != null && pendingUpdateApk.isFile() && UpdateManager.canInstall(this)) {
+            java.io.File apk = pendingUpdateApk;
+            pendingUpdateApk = null;
+            try { UpdateManager.installApk(this, apk); } catch (Exception ignored) { }
+        }
+        maybeAutoUpdateCheck();
+    }
+
+    /** Silent background update check (throttled to once every 6 hours). */
+    private void maybeAutoUpdateCheck() {
+        if (!UpdateManager.autoCheckDue(this)) return;
+        UpdateManager.checkSilently(this, (release, newer, error) -> {
+            if (newer && release != null) runOnUiThread(() -> showUpdateSheet(release));
+        });
+    }
+
+    private void manualUpdateCheck(TextView status, Button button) {
+        button.setEnabled(false);
+        status.setText("Checking…");
+        bg.execute(() -> {
+            String message;
+            UpdateManager.Release release = null;
+            boolean newer = false;
+            try {
+                release = UpdateManager.fetchLatest(this);
+                newer = UpdateManager.isNewer(this, release);
+                message = newer ? "" : "You're up to date (v" + versionName() + ")";
+            } catch (Exception e) {
+                message = e.getMessage() == null || e.getMessage().isEmpty()
+                    ? "Could not check for updates right now." : e.getMessage();
+            }
+            final UpdateManager.Release found = release;
+            final boolean available = newer;
+            final String text = message;
+            runOnUiThread(() -> {
+                button.setEnabled(true);
+                status.setText(text);
+                if (available && found != null) showUpdateSheet(found);
+            });
+        });
+    }
+
+    private void showUpdateSheet(UpdateManager.Release release) {
+        LinearLayout box = openSheet("Update available");
+        String size = release.sizeBytes > 0 ? "  •  " + LinkLogic.formatSize(release.sizeBytes) : "";
+        box.addView(ui.text(this,
+            "v" + versionName() + "  ->  v" + release.versionName + size, 14, ui.accent, true));
+        if (release.releaseNotes != null && !release.releaseNotes.trim().isEmpty()) {
+            box.addView(ui.spacer(this, 8));
+            box.addView(ui.text(this, release.releaseNotes.trim(), 13, ui.muted, false));
+        }
+        box.addView(ui.spacer(this, 14));
+        Button updateNow = ui.liquidButton(this, "Update now");
+        updateNow.setMinHeight(dp(52));
+        ui.pressEffect(updateNow);
+        updateNow.setOnClickListener(v -> startUpdateDownload(release));
+        box.addView(updateNow, ui.matchWrap());
+        box.addView(ui.spacer(this, 8));
+        Button later = ui.ghostButton(this, "Later");
+        later.setOnClickListener(v -> dismissSheet());
+        box.addView(later, ui.matchWrap());
+        sheet.show();
+    }
+
+    private void startUpdateDownload(UpdateManager.Release release) {
+        LinearLayout box = openSheet("Downloading update");
+        TextView status = ui.text(this, "0%", 13, ui.muted, false);
+        ProgressBar bar = progressBar(0);
+        bar.setIndeterminate(true);
+        box.addView(status);
+        box.addView(ui.spacer(this, 8));
+        box.addView(bar, ui.matchWrap());
+        box.addView(ui.spacer(this, 12));
+        Button cancel = ui.ghostButton(this, "Cancel");
+        cancel.setOnClickListener(v -> {
+            updateCancelled.set(true);
+            dismissSheet();
+        });
+        box.addView(cancel, ui.matchWrap());
+        sheet.show();
+        updateCancelled.set(false);
+        bg.execute(() -> {
+            try {
+                java.io.File apk = UpdateManager.downloadApk(this, release, new UpdateManager.Progress() {
+                    @Override public void onProgress(int percent, long done, long total) {
+                        runOnUiThread(() -> {
+                            if (percent >= 0) {
+                                bar.setIndeterminate(false);
+                                bar.setProgress(percent);
+                                status.setText(percent + "%  •  " + LinkLogic.formatSize(done)
+                                    + (total > 0 ? " of " + LinkLogic.formatSize(total) : ""));
+                            } else {
+                                status.setText("Downloading…  " + LinkLogic.formatSize(done));
+                            }
+                        });
+                    }
+                    @Override public void onDone(java.io.File file, String error) { }
+                }, updateCancelled);
+                runOnUiThread(() -> {
+                    dismissSheet();
+                    if (!UpdateManager.canInstall(this)) {
+                        pendingUpdateApk = apk;
+                        toast("Allow installs for Zyro Downloader, then the update will continue.");
+                        UpdateManager.openInstallPermission(this);
+                    } else {
+                        try { UpdateManager.installApk(this, apk); }
+                        catch (Exception e) { toast("Could not open the installer. Please try again."); }
+                    }
+                });
+            } catch (Exception e) {
+                final String msg = e.getMessage();
+                runOnUiThread(() -> {
+                    dismissSheet();
+                    if (msg != null && msg.equals("cancelled")) {
+                        toast("Update download cancelled.");
+                    } else {
+                        LinearLayout errBox = openSheet("Update failed");
+                        errBox.addView(ui.text(this, msg == null || msg.isEmpty()
+                            ? "The update could not be downloaded. Please try again later." : msg,
+                            14, ui.muted, false));
+                        sheet.show();
+                    }
+                });
+            }
+        });
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -258,7 +393,7 @@ public class MainActivity extends Activity {
         inputRow.addView(clear, new LinearLayout.LayoutParams(dp(38), dp(44)));
         card.addView(inputRow, ui.matchWrap());
         card.addView(ui.spacer(this, 12));
-        goButton = ui.primaryButton(this, analyzing ? "Checking link…"
+        goButton = ui.liquidButton(this, analyzing ? "Checking link…"
             : (urlText == null || urlText.trim().isEmpty() ? "Paste & Download" : "Download"));
         goButton.setTextSize(17);
         goButton.setMinHeight(dp(56));
@@ -522,6 +657,9 @@ public class MainActivity extends Activity {
         } else {
             sheetRow(box, Db.PAUSED.equals(it.status) ? "Resume" : "Retry", false, () -> resumeItem(it));
         }
+        if (it.debug != null && !it.debug.trim().isEmpty()) {
+            addDebugDetails(box, it.debug);
+        }
         sheetRow(box, "Delete", true, () -> confirmDelete(it));
         sheet.show();
     }
@@ -602,16 +740,53 @@ public class MainActivity extends Activity {
                 if (detected != null && detected.ok) showPlatformResultSheet(detected);
                 else if (fallback != null && fallback.ok) showResultSheet(fallback);
                 else if (detected != null && !detected.message.isEmpty()) {
-                    LinearLayout box = openSheet("Platform link unavailable");
+                    LinearLayout box = openSheet("Could not open this link");
                     box.addView(ui.text(this, detected.message, 14, ui.muted, false));
                     if (fallback != null && !fallback.message.isEmpty()) {
                         box.addView(ui.spacer(this, 8));
                         box.addView(ui.text(this, fallback.message, 12, ui.muted, false));
                     }
+                    addDebugDetails(box, detected.debug == null ? "" : YtDlpMediaEngine.debugText(detected.debug));
                     sheet.show();
                 } else if (fallback != null) showResultSheet(fallback);
             });
         });
+    }
+
+    /** Collapsed "Debug details" box with a Copy button (never hides real diagnostics). */
+    private void addDebugDetails(LinearLayout box, String debugText) {
+        if (debugText == null || debugText.trim().isEmpty()) return;
+        box.addView(ui.spacer(this, 12));
+        LinearLayout debugBox = new LinearLayout(this);
+        debugBox.setOrientation(LinearLayout.VERTICAL);
+        debugBox.setBackground(ui.rounded(ui.surface2, 14, this));
+        debugBox.setPadding(dp(12), dp(10), dp(12), dp(10));
+        Button toggle = ui.ghostButton(this, "Debug details  ▸");
+        toggle.setTextSize(13);
+        toggle.setMinHeight(dp(38)); toggle.setMinimumHeight(dp(38));
+        TextView body = ui.text(this, debugText, 11, ui.muted, false);
+        body.setVisibility(View.GONE);
+        toggle.setOnClickListener(v -> {
+            boolean show = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(show ? View.VISIBLE : View.GONE);
+            toggle.setText(show ? "Debug details  ▾" : "Debug details  ▸");
+        });
+        debugBox.addView(toggle, ui.matchWrap());
+        debugBox.addView(body, ui.matchWrap());
+        Button copy = ui.ghostButton(this, "Copy debug details");
+        copy.setTextSize(13);
+        copy.setMinHeight(dp(38)); copy.setMinimumHeight(dp(38));
+        LinearLayout.LayoutParams cp = ui.matchWrap();
+        cp.setMargins(0, dp(8), 0, 0);
+        copy.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Zyro Downloader debug details", debugText));
+                toast("Debug details copied.");
+            }
+        });
+        debugBox.addView(copy, cp);
+        box.addView(debugBox, ui.matchWrap());
     }
 
     private void showPlatformResultSheet(YtDlpMediaEngine.Info info) {
@@ -1479,8 +1654,19 @@ public class MainActivity extends Activity {
         about.addView(ui.spacer(this, 6));
         about.addView(ui.text(this,
             "Zyro Downloader\nVersion " + versionName() + "\nEverything. One Tap.\n\n"
+                + "Dev : Zahid Ali Achakzai\n\n"
                 + "Free to use. No login. No subscription.",
             14, ui.muted, false));
+        about.addView(ui.spacer(this, 12));
+        TextView updateStatus = ui.text(this, "", 12, ui.muted, false);
+        Button checkUpdates = ui.ghostButton(this, "Check for updates");
+        checkUpdates.setTextSize(13);
+        checkUpdates.setMinHeight(dp(40));
+        checkUpdates.setMinimumHeight(dp(40));
+        checkUpdates.setOnClickListener(v -> manualUpdateCheck(updateStatus, checkUpdates));
+        about.addView(updateStatus);
+        about.addView(ui.spacer(this, 8));
+        about.addView(checkUpdates, ui.matchWrap());
         about.addView(ui.spacer(this, 12));
         Button privacy = ui.ghostButton(this, "Privacy policy");
         privacy.setTextSize(13);

@@ -15,9 +15,9 @@ call gradlew.bat --no-daemon clean :app:assembleRelease
 if errorlevel 1 exit /b %ERRORLEVEL%
 if not exist "app\build\outputs\apk\release\app-release.apk" (echo BUILD ERROR: APK output missing.& exit /b 2)
 if not exist dist mkdir dist
-copy /y "app\build\outputs\apk\release\app-release.apk" "dist\Zyro-Downloader-v1.6.0.apk" >nul
-"%SDK%\build-tools\35.0.0\zipalign.exe" -c 4 "dist\Zyro-Downloader-v1.6.0.apk" || exit /b 2
-if exist "%SDK%\build-tools\35.0.0\apksigner.bat" (call "%SDK%\build-tools\35.0.0\apksigner.bat" verify --verbose "dist\Zyro-Downloader-v1.6.0.apk") else ("%SDK%\build-tools\35.0.0\apksigner.exe" verify --verbose "dist\Zyro-Downloader-v1.6.0.apk")
+copy /y "app\build\outputs\apk\release\app-release.apk" "dist\Zyro-Downloader-v1.6.2.apk" >nul
+"%SDK%\build-tools\35.0.0\zipalign.exe" -c 4 "dist\Zyro-Downloader-v1.6.2.apk" || exit /b 2
+if exist "%SDK%\build-tools\35.0.0\apksigner.bat" (call "%SDK%\build-tools\35.0.0\apksigner.bat" verify --verbose "dist\Zyro-Downloader-v1.6.2.apk") else ("%SDK%\build-tools\35.0.0\apksigner.exe" verify --verbose "dist\Zyro-Downloader-v1.6.2.apk")
 if errorlevel 1 exit /b %ERRORLEVEL%
-echo BUILD SUCCESS: dist\Zyro-Downloader-v1.6.0.apk
+echo BUILD SUCCESS: dist\Zyro-Downloader-v1.6.2.apk
 endlocal

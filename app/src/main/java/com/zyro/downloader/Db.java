@@ -20,7 +20,7 @@ public final class Db extends SQLiteOpenHelper {
     public static final class Item {
         public long id;
         public String url = "", filename = "", kind = LinkLogic.OTHER, mime = "";
-        public String status = QUEUED, uri = "", error = "", extra = "";
+        public String status = QUEUED, uri = "", error = "", extra = "", debug = "";
         public long total = -1, downloaded = 0, speed = 0, created = 0;
 
         public int percent() {
@@ -40,18 +40,22 @@ public final class Db extends SQLiteOpenHelper {
     }
 
     private Db(Context ctx) {
-        super(ctx, "zyro.db", null, 2);
+        super(ctx, "zyro.db", null, 3);
     }
 
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE downloads(" +
             "id INTEGER PRIMARY KEY AUTOINCREMENT,url TEXT,filename TEXT,kind TEXT,mime TEXT," +
-            "status TEXT,uri TEXT,error TEXT,total INTEGER,downloaded INTEGER,speed INTEGER,created INTEGER,extra TEXT)");
+            "status TEXT,uri TEXT,error TEXT,total INTEGER,downloaded INTEGER,speed INTEGER,created INTEGER,extra TEXT,debug TEXT)");
     }
 
     @Override public void onUpgrade(SQLiteDatabase db, int oldV, int newV) {
         if (oldV < 2) {
             try { db.execSQL("ALTER TABLE downloads ADD COLUMN extra TEXT DEFAULT ''"); }
+            catch (Exception ignored) { }
+        }
+        if (oldV < 3) {
+            try { db.execSQL("ALTER TABLE downloads ADD COLUMN debug TEXT DEFAULT ''"); }
             catch (Exception ignored) { }
         }
     }
@@ -62,6 +66,7 @@ public final class Db extends SQLiteOpenHelper {
         v.put("mime", it.mime); v.put("status", it.status); v.put("uri", it.uri);
         v.put("error", it.error); v.put("total", it.total); v.put("downloaded", it.downloaded);
         v.put("speed", it.speed); v.put("created", it.created); v.put("extra", it.extra);
+        v.put("debug", it.debug == null ? "" : it.debug);
         return v;
     }
 
@@ -87,6 +92,7 @@ public final class Db extends SQLiteOpenHelper {
         it.uri = c.getString(6); it.error = c.getString(7); it.total = c.getLong(8);
         it.downloaded = c.getLong(9); it.speed = c.getLong(10); it.created = c.getLong(11);
         it.extra = c.getColumnCount() > 12 ? c.getString(12) : "";
+        it.debug = c.getColumnCount() > 13 && c.getString(13) != null ? c.getString(13) : "";
         if (it.url == null) it.url = "";
         if (it.filename == null) it.filename = "";
         if (it.kind == null) it.kind = LinkLogic.OTHER;
@@ -94,10 +100,11 @@ public final class Db extends SQLiteOpenHelper {
         if (it.uri == null) it.uri = "";
         if (it.error == null) it.error = "";
         if (it.extra == null) it.extra = "";
+        if (it.debug == null) it.debug = "";
         return it;
     }
 
-    private static final String COLS = "id,url,filename,kind,mime,status,uri,error,total,downloaded,speed,created,extra";
+    private static final String COLS = "id,url,filename,kind,mime,status,uri,error,total,downloaded,speed,created,extra,debug";
 
     public synchronized Item getItem(long id) {
         Cursor c = getReadableDatabase().rawQuery(

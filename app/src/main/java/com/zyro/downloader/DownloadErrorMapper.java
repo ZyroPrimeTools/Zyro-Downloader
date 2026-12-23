@@ -22,6 +22,16 @@ public final class DownloadErrorMapper {
         REMOVED_OR_404, GEO_BLOCKED, UNKNOWN
     }
 
+    /** Stable kind names for the Debug details box / stored debug text. */
+    public static final String KIND_READ_ONLY_STORAGE = "READ_ONLY_STORAGE";
+    public static final String KIND_NO_SPACE = "NO_SPACE";
+    public static final String KIND_EXTRACTOR_OUTDATED = "EXTRACTOR_OUTDATED";
+    public static final String KIND_NETWORK_TIMEOUT = "NETWORK_TIMEOUT";
+    public static final String KIND_HTTP_403_EXPIRED = "HTTP_403_EXPIRED";
+    public static final String KIND_LOGIN_REQUIRED = "LOGIN_REQUIRED";
+    public static final String KIND_DRM_PROTECTED = "DRM_PROTECTED";
+    public static final String KIND_REMOVED_OR_404 = "REMOVED_OR_404";
+
     public static final class Mapped {
         public final Kind kind;
         /** Short primary message shown to the user. */
@@ -36,6 +46,22 @@ public final class DownloadErrorMapper {
             this.userMessage = userMessage;
             this.technicalDetails = technicalDetails == null ? "" : technicalDetails.trim();
             this.retryable = retryable;
+        }
+
+        /** Spec kind name, e.g. READ_ONLY_STORAGE / NO_SPACE / HTTP_403_EXPIRED. */
+        public String kindName() {
+            switch (kind) {
+                case STORAGE_READ_ONLY: return KIND_READ_ONLY_STORAGE;
+                case PERMISSION_DENIED: return KIND_READ_ONLY_STORAGE;
+                case NO_SPACE: return KIND_NO_SPACE;
+                case EXTRACTOR_OUTDATED: return KIND_EXTRACTOR_OUTDATED;
+                case NETWORK: return KIND_NETWORK_TIMEOUT;
+                case EXPIRED_URL: return KIND_HTTP_403_EXPIRED;
+                case LOGIN_REQUIRED: return KIND_LOGIN_REQUIRED;
+                case DRM_PROTECTED: return KIND_DRM_PROTECTED;
+                case REMOVED_OR_404: return KIND_REMOVED_OR_404;
+                default: return kind.name();
+            }
         }
     }
 

@@ -3,6 +3,7 @@ package com.zyro.downloader;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -16,6 +17,8 @@ import android.widget.TextView;
 public final class Ui {
     public final boolean dark;
     public final int bg, surface, surface2, text, muted, accent, accentDeep, onAccent, border, danger;
+    /** Softer lighter-green liquid gradient used only by the main Download / Update now buttons. */
+    public final int liquidTop, liquidBottom;
 
     public Ui(boolean dark) {
         this.dark = dark;
@@ -28,6 +31,8 @@ public final class Ui {
             accent = Color.parseColor("#10B981");
             accentDeep = Color.parseColor("#047857");
             onAccent = Color.parseColor("#04120C");
+            liquidTop = Color.parseColor("#1E9E6B");
+            liquidBottom = Color.parseColor("#28B47B");
             border = Color.parseColor("#1E3A2E");
             danger = Color.parseColor("#F87171");
         } else {
@@ -39,6 +44,8 @@ public final class Ui {
             accent = Color.parseColor("#059669");
             accentDeep = Color.parseColor("#047857");
             onAccent = Color.parseColor("#FFFFFF");
+            liquidTop = Color.parseColor("#1B8F61");
+            liquidBottom = Color.parseColor("#24A873");
             border = Color.parseColor("#D9E8DF");
             danger = Color.parseColor("#DC2626");
         }
@@ -73,6 +80,26 @@ public final class Ui {
         return g;
     }
 
+    /**
+     * Lighter-green liquid premium background for the main Download /
+     * Paste &amp; Download button and the matching "Update now" button only:
+     * soft vertical emerald gradient, translucent top sheen, fine light rim.
+     */
+    public LayerDrawable liquidBg(Context c) {
+        GradientDrawable base = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{liquidTop, liquidBottom});
+        base.setCornerRadius(dp(c, 24));
+        // Ultra-fine inner rim (single light stroke approximation of the
+        // top-strong / bottom-soft rim).
+        base.setStroke(dp(c, 1), Color.argb(46, 255, 255, 255));
+        GradientDrawable sheen = new GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            new int[]{Color.argb(41, 255, 255, 255), Color.TRANSPARENT, Color.TRANSPARENT});
+        sheen.setCornerRadius(dp(c, 24));
+        return new LayerDrawable(new android.graphics.drawable.Drawable[]{base, sheen});
+    }
+
     public TextView text(Context c, String s, float sizeSp, int color, boolean bold) {
         TextView t = new TextView(c);
         t.setText(s);
@@ -93,6 +120,21 @@ public final class Ui {
         b.setBackground(accentBg(c));
         b.setPadding(dp(c, 20), dp(c, 12), dp(c, 20), dp(c, 12));
         b.setStateListAnimator(null);
+        return b;
+    }
+
+    /** Main Download / Paste &amp; Download / Update now button: lighter-green liquid style, white text. */
+    public Button liquidButton(Context c, String label) {
+        Button b = new Button(c);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(16);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        b.setTextColor(Color.WHITE);
+        b.setBackground(liquidBg(c));
+        b.setPadding(dp(c, 20), dp(c, 12), dp(c, 20), dp(c, 12));
+        b.setStateListAnimator(null);
+        b.setElevation(dp(c, 3));
         return b;
     }
 
@@ -148,7 +190,7 @@ public final class Ui {
     public void pressEffect(View v) {
         v.setOnTouchListener((view, ev) -> {
             if (ev.getAction() == android.view.MotionEvent.ACTION_DOWN) {
-                view.animate().scaleX(0.97f).scaleY(0.97f).setDuration(90).start();
+                view.animate().scaleX(0.98f).scaleY(0.98f).setDuration(110).start();
             } else if (ev.getAction() == android.view.MotionEvent.ACTION_UP
                     || ev.getAction() == android.view.MotionEvent.ACTION_CANCEL) {
                 view.animate().scaleX(1f).scaleY(1f).setDuration(140).start();

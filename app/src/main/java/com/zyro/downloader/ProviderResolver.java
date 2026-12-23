@@ -49,7 +49,7 @@ public final class ProviderResolver {
             c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36 ZyroDownloader/1.2");
             c.setRequestProperty("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5");
             int code = c.getResponseCode();
-            if (code < 200 || code >= 300) return no(provider, "The public page returned HTTP " + code + ". It may require an account or may be unavailable.");
+            if (code < 200 || code >= 300) return no(provider, "The platform page could not be opened (HTTP " + code + "). The link may have expired or the platform may be blocking automated access right now.");
             String ct = c.getContentType();
             if (ct != null && !ct.toLowerCase(Locale.US).contains("html") && !ct.toLowerCase(Locale.US).contains("xhtml")) {
                 return no(provider, "The platform URL did not return a public media page.");
@@ -57,7 +57,7 @@ public final class ProviderResolver {
             String html = readBounded(c.getInputStream(), MAX_HTML);
             return parse(pageUrl, provider, html);
         } catch (Exception e) {
-            return no(provider, "The public page could not be read. It may require sign-in, region access, or a supported direct media URL.");
+            return no(provider, "The platform page could not be read right now. Check your connection and try again, or paste a direct media link.");
         } finally { if (c != null) c.disconnect(); }
     }
 
@@ -103,7 +103,7 @@ public final class ProviderResolver {
         }
         if (!unique.isEmpty()) return new Resolution(provider, unique.iterator().next(), title, thumbnail, "");
         return new Resolution(provider, "", title, thumbnail,
-            "This " + provider + " page does not expose a directly downloadable public media URL. Zyro Downloader cannot access private/login-only media or bypass platform protections. If the platform offers an official download, use that, or paste a public direct media/HLS/DASH link.");
+            "No downloadable media was found on this page. The platform may not expose a public media link for this post, or it may need a fresh copy of the link. Try the platform extractor, or paste a direct media/HLS/DASH link.");
     }
 
     private static Resolution no(String p, String why) { return new Resolution(p, "", "", "", why); }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Zyro Downloader v1.6.0. Requires JDK 17+, Gradle 8.9,
+# Build Zyro Downloader v1.6.2. Requires JDK 17+, Gradle 8.9,
 # Android SDK platform 35, Build Tools 35.0.0, and network access for Maven artifacts.
 set -Eeuo pipefail
 cd "$(dirname "$0")"
@@ -33,9 +33,9 @@ BT="$SDK/build-tools/35.0.0"
 APK="app/build/outputs/apk/release/app-release.apk"
 [ -s "$APK" ] || fail "Gradle reported success but release APK was not created."
 mkdir -p dist
-cp "$APK" dist/Zyro-Downloader-v1.6.0.apk
-"$BT/zipalign" -c 4 dist/Zyro-Downloader-v1.6.0.apk
-"$BT/apksigner" verify --verbose dist/Zyro-Downloader-v1.6.0.apk
-"$BT/aapt" dump badging dist/Zyro-Downloader-v1.6.0.apk | head -5
-sha256sum dist/Zyro-Downloader-v1.6.0.apk
-ls -lh dist/Zyro-Downloader-v1.6.0.apk
+cp "$APK" dist/Zyro-Downloader-v1.6.2.apk
+"$BT/zipalign" -c 4 dist/Zyro-Downloader-v1.6.2.apk
+"$BT/apksigner" verify --verbose dist/Zyro-Downloader-v1.6.2.apk
+"$BT/aapt" dump badging dist/Zyro-Downloader-v1.6.2.apk | head -5
+sha256sum dist/Zyro-Downloader-v1.6.2.apk
+ls -lh dist/Zyro-Downloader-v1.6.2.apk

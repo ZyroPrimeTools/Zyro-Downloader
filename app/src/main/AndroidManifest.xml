@@ -11,6 +11,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Direct-distribution (non-Google-Play) builds only: lets the in-app
+         updater hand the downloaded APK to the system installer.
+         Google Play prohibits self-updating APKs, so NEVER ship this
+         permission in a Play build. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="Zyro Downloader"
@@ -20,6 +25,17 @@
         android:allowBackup="true"
         android:supportsRtl="true"
         android:usesCleartextTraffic="true">
+
+        <!-- Shares verified update APKs from cacheDir/updates with the installer. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="com.zyro.downloader.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <activity
             android:name=".MainActivity"

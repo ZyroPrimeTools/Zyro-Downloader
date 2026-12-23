@@ -330,6 +330,12 @@ public class DownloadService extends Service {
                         // Honest English classification; raw yt-dlp text stays in
                         // the collapsed Technical details, never the primary message.
                         DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(message);
+                        if (e instanceof YtDlpMediaEngine.DownloadFailure) {
+                            YtDlpMediaEngine.DownloadFailure failure = (YtDlpMediaEngine.DownloadFailure) e;
+                            it.debug = "Kind: " + failure.kind + "\n" + YtDlpMediaEngine.debugText(failure.debug);
+                        } else if (YtDlpMediaEngine.lastDebug != null) {
+                            it.debug = "Kind: " + mapped.kindName() + "\n" + YtDlpMediaEngine.debugText(YtDlpMediaEngine.lastDebug);
+                        }
                         boolean retry = mapped.retryable;
                         fail(it, mapped.userMessage, retry);
                     } else fail(it, "Download failed. Check your connection and tap Retry.", true);
@@ -890,6 +896,7 @@ public class DownloadService extends Service {
         it.status = Db.COMPLETED;
         it.downloaded = it.total;
         it.speed = 0;
+        it.debug = "";
         it.error = customWanted
             ? "Custom folder was not available, so the file was saved in Download/Zyro."
             : note;

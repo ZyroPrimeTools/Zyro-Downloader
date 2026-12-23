@@ -71,6 +71,7 @@ public final class YtDlpMediaEngine {
         public String provider = "";
         public String thumbnail = "";
         public String message = "";
+        public DebugInfo debug;
         public long duration;
         public final List<VideoOption> videos = new ArrayList<>();
         public final List<AudioOption> audios = new ArrayList<>();
@@ -79,6 +80,59 @@ public final class YtDlpMediaEngine {
     public interface ProgressListener {
         void onProgress(int percent, String rawLine);
         void onFuture(Future<?> future);
+    }
+
+    /** Diagnostic bundle attached to failures so the UI can show a collapsed "Debug details" box. */
+    public static final class DebugInfo {
+        public String resolvedUrl = "";
+        public String ytDlpVersion = "";
+        public String stagingDir = "";
+        public String httpStatus = "";
+        public String rawStderr = "";
+    }
+
+    /** Thrown for extractor/download failures; carries raw stderr for the Debug details box. */
+    public static final class DownloadFailure extends IOException {
+        public final DebugInfo debug = new DebugInfo();
+        public final String kind;
+        public DownloadFailure(String message, String kind, DebugInfo debug) {
+            super(message);
+            this.kind = kind;
+            if (debug != null) {
+                this.debug.resolvedUrl = debug.resolvedUrl;
+                this.debug.ytDlpVersion = debug.ytDlpVersion;
+                this.debug.stagingDir = debug.stagingDir;
+                this.debug.httpStatus = debug.httpStatus;
+                this.debug.rawStderr = debug.rawStderr;
+            }
+        }
+    }
+
+    public static DebugInfo lastDebug;
+
+    /** Guaranteed-writable staging dir: cacheDir/zyro_stage (never "/" or the process cwd). */
+    public static File stagingDir(Context context) {
+        File dir = new File(context.getCacheDir(), "zyro_stage");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    /** Guaranteed-writable temp dir: cacheDir/zyro_tmp (never "/" or the process cwd). */
+    public static File tempDir(Context context) {
+        File dir = new File(context.getCacheDir(), "zyro_tmp");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static void verifyWritable(File dir, String what) throws IOException {
+        if (dir == null || !dir.isDirectory() || !dir.canWrite()) {
+            throw new IOException("Could not prepare the " + what + " folder on this device.");
+        }
+        try {
+            if (dir.getUsableSpace() <= 0) {
+                throw new IOException("Not enough free space on this device. Please free up space and try again.");
+            }
+        } catch (Exception ignored) { }
     }
 
     public static Info inspect(Context context, String url) {
@@ -93,25 +147,32 @@ public final class YtDlpMediaEngine {
         }
         try {
             ensureInitialized(context);
-            String cleanUrl = UrlNormalizer.stripTracking(url);
+            String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
             YtDlpRequest request = new YtDlpRequest(cleanUrl);
             request.addOption("--dump-single-json");
             request.addOption("--skip-download");
             request.addOption("--no-playlist");
             request.addOption("--no-warnings");
             request.addOption("--no-write-info-json");
+            request.addOption("-P", "temp:" + tempDir(context).getAbsolutePath());
+            request.addOption("-P", "home:" + stagingDir(context).getAbsolutePath());
+            request.addOption("--no-cache-dir");
+            request.addOption("--restrict-filenames");
             request.addOption("--user-agent", BROWSER_UA);
             request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
             YtDlpResponse response = YtDlp.execute(request, null);
             String output = response == null ? "" : response.getOutput();
             if (response == null || !response.isSuccess() || output == null || output.trim().isEmpty()) {
                 String err = response == null ? "No response from the extractor." : response.getErrorOutput();
-                info.message = DownloadErrorMapper.map(err).userMessage;
+                DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(err);
+                info.message = mapped.userMessage;
+                info.debug = buildDebug(cleanUrl, stagingDir(context).getAbsolutePath(), err);
                 return info;
             }
             JSONObject root = lastJsonObject(output);
             if (root == null) {
                 info.message = "The platform returned metadata that Zyro Downloader could not read.";
+                info.debug = buildDebug(cleanUrl, stagingDir(context).getAbsolutePath(), output);
                 return info;
             }
             info.title = root.optString("title", "").trim();
@@ -164,7 +225,9 @@ public final class YtDlpMediaEngine {
             if (!info.ok) info.message = "No downloadable video or audio-only source format was exposed for this link.";
             return info;
         } catch (Exception e) {
-            info.message = DownloadErrorMapper.map(e.getMessage()).userMessage;
+            DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(e.getMessage());
+            info.message = mapped.userMessage;
+            info.debug = buildDebug(url, stagingDir(context).getAbsolutePath(), e.getMessage());
             return info;
         }
     }
@@ -295,64 +358,81 @@ public final class YtDlpMediaEngine {
         JSONObject spec = parseSpec(extra);
         String mode = spec.optString("mode", "");
         if (!"video".equals(mode) && !"audio".equals(mode)) throw new IOException("The platform download settings are invalid.");
-        // Explicit writable temp dir: yt-dlp must never write to "/" or the
-        // process working directory ([Errno 30] Read-only file system fix).
-        File root = new File(new File(context.getCacheDir(), "ytdlp_tmp"), "job-" + itemId);
+        // Explicit writable staging/temp dirs: yt-dlp must never write to "/"
+        // or the process working directory ([Errno 30] Read-only file system).
+        File staging = stagingDir(context);
+        File temp = tempDir(context);
+        verifyWritable(staging, "download");
+        verifyWritable(temp, "temporary");
+        File root = new File(staging, "job-" + itemId);
         deleteTree(root);
         if (!root.mkdirs() && !root.isDirectory()) throw new IOException("Could not prepare the temporary download folder.");
-        String safeBase = LinkLogic.sanitizeFileName(filename == null ? "zyro-download" : filename);
-        int dot = safeBase.lastIndexOf('.');
-        if (dot > 0) safeBase = safeBase.substring(0, dot);
-        if (safeBase.isEmpty()) safeBase = "zyro-download";
+        try {
+            String safeBase = LinkLogic.sanitizeFileName(filename == null ? "zyro-download" : filename);
+            int dot = safeBase.lastIndexOf('.');
+            if (dot > 0) safeBase = safeBase.substring(0, dot);
+            if (safeBase.isEmpty()) safeBase = "zyro-download";
 
-        if ("audio".equals(mode)) {
-            String id = spec.optString("formatId", "");
-            String output = normalizeAudioFormat(spec.optString("output", "mp3"));
-            File source = fetchFormat(url, id, root, "audio", listener);
-            String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
-            File target = new File(root, safeBase + "." + output);
-            if ("m4a".equals(output) && "m4a".equals(sourceExt)) {
-                moveOrCopy(source, target); // preserve original audio without a needless generation loss
-            } else {
-                transcodeAudio(source, target, output);
-                source.delete();
+            if ("audio".equals(mode)) {
+                String id = spec.optString("formatId", "");
+                String output = normalizeAudioFormat(spec.optString("output", "mp3"));
+                File source = fetchFormat(context, url, id, root, temp, "audio", listener);
+                String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
+                File target = new File(root, safeBase + "." + output);
+                if ("m4a".equals(output) && "m4a".equals(sourceExt)) {
+                    moveOrCopy(source, target); // preserve original audio without a needless generation loss
+                } else {
+                    transcodeAudio(source, target, output);
+                    source.delete();
+                }
+                return requireOutput(target);
             }
-            return requireOutput(target);
-        }
 
-        String videoId = spec.optString("formatId", "");
-        String audioId = spec.optString("audioId", "");
-        String sourceExt = safeExtension(spec.optString("ext", "mp4"));
-        File video = fetchFormat(url, videoId, root, "video", listener);
-        if (audioId.isEmpty()) {
-            File target = new File(root, safeBase + "." + sourceExt);
-            String actualExt = extensionOfFile(video);
-            if (sourceExt.equals(actualExt)) moveOrCopy(video, target);
-            else {
-                runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -c copy " + quote(target.getAbsolutePath()),
-                    "The selected video container could not be remuxed.");
-                video.delete();
+            String videoId = spec.optString("formatId", "");
+            String audioId = spec.optString("audioId", "");
+            String sourceExt = safeExtension(spec.optString("ext", "mp4"));
+            File video = fetchFormat(context, url, videoId, root, temp, "video", listener);
+            if (audioId.isEmpty()) {
+                File target = new File(root, safeBase + "." + sourceExt);
+                String actualExt = extensionOfFile(video);
+                if (sourceExt.equals(actualExt)) moveOrCopy(video, target);
+                else {
+                    runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -c copy " + quote(target.getAbsolutePath()),
+                        "The selected video container could not be remuxed.");
+                    video.delete();
+                }
+                return requireOutput(target);
             }
+            File audio = fetchFormat(context, url, audioId, root, temp, "audio", listener);
+            String outExt = chooseMuxExtension(sourceExt, spec.optString("videoCodec", ""), spec.optString("audioCodec", ""));
+            File target = new File(root, safeBase + "." + outExt);
+            String command = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
+                + " -map 0:v:0 -map 1:a:0 -c copy -shortest " + quote(target.getAbsolutePath());
+            runFfmpeg(command, "Could not merge the selected video and audio streams.");
+            video.delete();
+            audio.delete();
             return requireOutput(target);
+        } finally {
+            // Remove orphan .part/.ytdl fragments on failure and success;
+            // finished files stay for DownloadService to copy to MediaStore,
+            // which then calls cleanup() to delete the whole job dir.
+            cleanupOrphans(root);
         }
-        File audio = fetchFormat(url, audioId, root, "audio", listener);
-        String outExt = chooseMuxExtension(sourceExt, spec.optString("videoCodec", ""), spec.optString("audioCodec", ""));
-        File target = new File(root, safeBase + "." + outExt);
-        String command = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
-            + " -map 0:v:0 -map 1:a:0 -c copy -shortest " + quote(target.getAbsolutePath());
-        runFfmpeg(command, "Could not merge the selected video and audio streams.");
-        video.delete();
-        audio.delete();
-        return requireOutput(target);
     }
 
-    private static File fetchFormat(String url, String formatId, File dir, String prefix,
+    private static File fetchFormat(Context context, String url, String formatId, File dir, File temp,
+                                    String prefix,
                                     ProgressListener listener) throws Exception {
         if (formatId == null || formatId.trim().isEmpty()) throw new IOException("The selected media format is no longer available.");
-        YtDlpRequest request = new YtDlpRequest(UrlNormalizer.stripTracking(url));
-        request.setOutputTemplate(new File(dir, prefix + ".%(ext)s").getAbsolutePath());
-        request.addOption("-P", "temp:" + dir.getAbsolutePath());
+        String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
+        YtDlpRequest request = new YtDlpRequest(cleanUrl);
+        // Safe ID-only filename during download: titles with |, middle-dot,
+        // emojis or long text can never break filesystem writes.
+        request.setOutputTemplate(new File(dir, prefix + "-%(id)s.%(ext)s").getAbsolutePath());
+        request.addOption("-P", "temp:" + temp.getAbsolutePath());
         request.addOption("-P", "home:" + dir.getAbsolutePath());
+        request.addOption("--no-cache-dir");
+        request.addOption("--restrict-filenames");
         request.addOption("--user-agent", BROWSER_UA);
         request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
         request.addOption("--no-playlist");
@@ -380,7 +460,10 @@ public final class YtDlpMediaEngine {
             String rawDetail = response == null ? "The extractor stopped without a result."
                 : response.getErrorOutput();
             cleanupPartFiles(dir, prefix);
-            throw new IOException(DownloadErrorMapper.map(rawDetail).userMessage);
+            DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(rawDetail);
+            DebugInfo debug = buildDebug(cleanUrl, dir.getAbsolutePath(), rawDetail);
+            lastDebug = debug;
+            throw new DownloadFailure(mapped.userMessage, mapped.kind.name(), debug);
         }
         File file = findOutput(dir, prefix);
         if (file == null) throw new IOException("The platform did not produce a downloadable media file.");
@@ -418,7 +501,7 @@ public final class YtDlpMediaEngine {
         if (files == null) return null;
         for (File file : files) {
             String name = file.getName();
-            if (file.isFile() && name.startsWith(prefix + ".") && !name.endsWith(".part") && file.length() > 0) return file;
+            if (file.isFile() && name.startsWith(prefix) && !name.endsWith(".part") && file.length() > 0) return file;
         }
         return null;
     }
@@ -430,9 +513,9 @@ public final class YtDlpMediaEngine {
     }
 
     public static void cleanup(Context context, long itemId) {
-        // Explicit writable temp dir: yt-dlp must never write to "/" or the
+        // Explicit writable staging dir: yt-dlp must never write to "/" or the
         // process working directory ([Errno 30] Read-only file system fix).
-        File root = new File(new File(context.getCacheDir(), "ytdlp_tmp"), "job-" + itemId);
+        File root = new File(stagingDir(context), "job-" + itemId);
         deleteTree(root);
     }
 
@@ -443,6 +526,50 @@ public final class YtDlpMediaEngine {
             if (children != null) for (File child : children) deleteTree(child);
         }
         try { file.delete(); } catch (Exception ignored) { }
+    }
+
+    /** Removes leftover .part/.ytdl fragments inside one job dir (keeps finished files). */
+    private static void cleanupOrphans(File dir) {
+        if (dir == null || !dir.isDirectory()) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            String n = f.getName();
+            if (f.isFile() && (n.endsWith(".part") || n.endsWith(".ytdl") || n.contains(".part-Frag"))) {
+                try { f.delete(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    private static DebugInfo buildDebug(String resolvedUrl, String stagingPath, String raw) {
+        DebugInfo d = new DebugInfo();
+        d.resolvedUrl = resolvedUrl == null ? "" : resolvedUrl;
+        d.stagingDir = stagingPath == null ? "" : stagingPath;
+        d.rawStderr = raw == null ? "" : raw.trim();
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("http[ /]?([0-9]{3})")
+            .matcher(d.rawStderr.toLowerCase(Locale.US));
+        if (m.find()) d.httpStatus = m.group(1);
+        try {
+            YtDlpResponse r = YtDlp.execute(new YtDlpRequest("--version"), null);
+            String out = r == null ? "" : r.getOutput();
+            if (out != null && !out.trim().isEmpty()) d.ytDlpVersion = out.trim().split("\\s+")[0];
+        } catch (Exception ignored) { }
+        if (d.ytDlpVersion.isEmpty()) d.ytDlpVersion = "Bundled (see Settings)";
+        return d;
+    }
+
+    public static String debugText(DebugInfo d) {
+        if (d == null) return "";
+        StringBuilder sb = new StringBuilder();
+        if (!d.resolvedUrl.isEmpty()) sb.append("Resolved URL: ").append(d.resolvedUrl).append('\n');
+        if (!d.ytDlpVersion.isEmpty()) sb.append("yt-dlp version: ").append(d.ytDlpVersion).append('\n');
+        if (!d.stagingDir.isEmpty()) sb.append("Staging dir: ").append(d.stagingDir).append('\n');
+        if (!d.httpStatus.isEmpty()) sb.append("HTTP status: ").append(d.httpStatus).append('\n');
+        if (!d.rawStderr.isEmpty()) {
+            String raw = d.rawStderr.length() > 1500 ? d.rawStderr.substring(0, 1500) : d.rawStderr;
+            sb.append("Raw error: ").append(raw);
+        }
+        return sb.toString().trim();
     }
 
     private static JSONObject lastJsonObject(String output) {
@@ -506,7 +633,7 @@ public final class YtDlpMediaEngine {
         if (files == null) return;
         for (File f : files) {
             String n = f.getName();
-            if (n.startsWith(prefix + ".") && (n.endsWith(".part") || n.endsWith(".ytdl")
+            if (n.startsWith(prefix) && (n.endsWith(".part") || n.endsWith(".ytdl")
                     || n.contains(".part-Frag"))) {
                 try { f.delete(); } catch (Exception ignored) { }
             }
