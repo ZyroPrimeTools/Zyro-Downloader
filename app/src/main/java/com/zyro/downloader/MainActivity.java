@@ -193,6 +193,8 @@ public class MainActivity extends Activity {
 
     private View titleBar(String title) {
         LinearLayout bar = ui.row(this);
+        // Keep the header clear of the status bar (Studio top-bar clipping fix).
+        bar.setPadding(0, dp(6), 0, 0);
         Button back = iconButton("←");
         back.setContentDescription("Back");
         back.setOnClickListener(v -> onBackPressed());
@@ -233,18 +235,16 @@ public class MainActivity extends Activity {
         LinearLayout card = ui.card(this);
         card.setPadding(dp(16), dp(15), dp(16), dp(14));
         LinearLayout inputRow = ui.row(this);
-        TextView linkGlyph = ui.text(this, "↗", 22, ui.accent, true);
+        TextView linkGlyph = ui.text(this, "🔗", 17, ui.accent, true);
         linkGlyph.setGravity(Gravity.CENTER);
-        GradientDrawable glyphBg = ui.rounded(ui.surface2, 16, this);
-        glyphBg.setStroke(dp(1), ui.border);
-        linkGlyph.setBackground(glyphBg);
-        inputRow.addView(linkGlyph, new LinearLayout.LayoutParams(dp(42), dp(46)));
+        inputRow.addView(linkGlyph, new LinearLayout.LayoutParams(dp(30), dp(46)));
         EditText input = new EditText(this);
         input.setHint("Paste video, audio or image link");
         input.setHintTextColor(ui.muted);
         input.setTextColor(ui.text);
         input.setTextSize(15);
         input.setSingleLine(true);
+        input.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         input.setSelectAllOnFocus(false);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         input.setBackgroundColor(Color.TRANSPARENT);
@@ -258,7 +258,8 @@ public class MainActivity extends Activity {
         inputRow.addView(clear, new LinearLayout.LayoutParams(dp(38), dp(44)));
         card.addView(inputRow, ui.matchWrap());
         card.addView(ui.spacer(this, 12));
-        goButton = ui.primaryButton(this, analyzing ? "Checking link…" : "↓  Download");
+        goButton = ui.primaryButton(this, analyzing ? "Checking link…"
+            : (urlText == null || urlText.trim().isEmpty() ? "Paste & Download" : "Download"));
         goButton.setTextSize(17);
         goButton.setMinHeight(dp(56));
         goButton.setPadding(dp(20), dp(12), dp(20), dp(12));
@@ -277,7 +278,7 @@ public class MainActivity extends Activity {
         });
         card.addView(goButton, ui.matchWrap());
         card.addView(ui.spacer(this, 9));
-        TextView hint = ui.text(this, "⚡  Paste a link  ·  Choose video or audio  ·  Downloads continue in background", 11, ui.muted, false);
+        TextView hint = ui.text(this, "Downloads continue in the background", 11, ui.muted, false);
         hint.setGravity(Gravity.CENTER);
         card.addView(hint, ui.matchWrap());
         page.addView(card);
@@ -1092,14 +1093,14 @@ public class MainActivity extends Activity {
             page.addView(card);
         }
         section(page, "Video Studio  •  Offline");
-        tiles(page, new String[]{"♪\nVideo to audio", "▣\nPhoto from video", "✂\nTrim video",
-                "∅\nMute video", "⇄\nChange sound", "▤\nCompress video", "字幕\nCaption Studio"},
+        tiles(page, new String[]{"Video to audio", "Photo from video", "Trim video",
+                "Mute video", "Change sound", "Compress video", "Caption Studio"},
             new int[]{T_EXTRACT, T_PHOTO, T_TRIM_VIDEO, T_MUTE, T_SOUND, T_COMPRESS_VIDEO, T_CAPTIONS});
         section(page, "Audio Studio  •  Offline");
-        tiles(page, new String[]{"✂\nTrim audio", "⊕\nJoin audio", "♫\nSet ringtone", "♬\nNoise cleanup", "⇄\nAudio converter"},
+        tiles(page, new String[]{"Trim audio", "Join audio", "Set ringtone", "Noise cleanup", "Audio converter"},
             new int[]{T_TRIM_AUDIO, T_JOIN, T_RING, T_AUDIO_CLEAN, T_AUDIO_CONVERT});
         section(page, "Info");
-        tiles(page, new String[]{"ⓘ\nFile info"}, new int[]{T_INFO});
+        tiles(page, new String[]{"File info"}, new int[]{T_INFO});
     }
 
     private void section(LinearLayout page, String title) {
@@ -1405,19 +1406,46 @@ public class MainActivity extends Activity {
         LinearLayout background = ui.card(this);
         background.addView(ui.text(this, "Background performance", 17, ui.text, true));
         background.addView(ui.spacer(this, 6));
-        background.addView(ui.text(this,
-            "Keep downloads running after you leave Zyro Downloader. For long downloads, allow Unrestricted battery usage in Android settings.",
-            13, ui.muted, false));
-        background.addView(ui.spacer(this, 10));
-        background.addView(switchRow("Continue in background", "Do not pause when the app is minimized",
+        background.addView(switchRow("Continue in background", "Keep downloading when the app is closed",
             prefs.backgroundDownloads(), v -> prefs.setBackgroundDownloads(v)));
-        background.addView(ui.spacer(this, 8));
-        Button battery = ui.primaryButton(this, "Allow unrestricted battery usage");
-        battery.setTextSize(14);
-        battery.setMinHeight(dp(44));
-        battery.setOnClickListener(v -> requestUnrestrictedBattery());
-        background.addView(battery, ui.matchWrap());
+        background.addView(ui.spacer(this, 10));
+        LinearLayout batteryRow = ui.row(this);
+        boolean unrestricted = isBatteryUnrestricted();
+        TextView batteryLabel = ui.text(this, unrestricted ? "Battery usage: Unrestricted" : "Battery usage: Optimized", 14, ui.text, true);
+        batteryRow.addView(batteryLabel, ui.weight(1f));
+        if (unrestricted) {
+            TextView badge = ui.text(this, "Enabled", 11, ui.accent, true);
+            batteryRow.addView(badge);
+        } else {
+            Button battery = ui.ghostButton(this, "Allow unrestricted");
+            battery.setTextSize(13);
+            battery.setMinHeight(dp(38)); battery.setMinimumHeight(dp(38));
+            battery.setPadding(dp(14), dp(4), dp(14), dp(4));
+            battery.setOnClickListener(v -> requestUnrestrictedBattery());
+            batteryRow.addView(battery);
+        }
+        background.addView(batteryRow);
+        background.addView(ui.spacer(this, 12));
+        LinearLayout extractorRow = ui.row(this);
+        TextView extractorLabel = ui.text(this, "Extractor version", 14, ui.text, true);
+        extractorRow.addView(extractorLabel, ui.weight(1f));
+        TextView extractorVer = ui.text(this, "Checking…", 12, ui.muted, false);
+        extractorRow.addView(extractorVer);
+        background.addView(extractorRow);
+        background.addView(ui.spacer(this, 6));
+        Button updateExtractor = ui.ghostButton(this, "Update extractor");
+        updateExtractor.setTextSize(13);
+        updateExtractor.setMinHeight(dp(38)); updateExtractor.setMinimumHeight(dp(38));
+        updateExtractor.setPadding(dp(14), dp(4), dp(14), dp(4));
+        updateExtractor.setOnClickListener(v -> {
+            toast("Extractor updates are included with app updates. You have the latest bundled version.");
+        });
+        background.addView(updateExtractor);
         page.addView(background);
+        new Thread(() -> {
+            String ver = YtDlpMediaEngine.extractorVersion(this);
+            runOnUiThread(() -> extractorVer.setText(ver));
+        }).start();
 
         LinearLayout storage = ui.card(this);
         storage.addView(ui.text(this, "Storage", 17, ui.text, true));
@@ -1461,6 +1489,15 @@ public class MainActivity extends Activity {
         privacy.setOnClickListener(v -> showPrivacyDialog());
         about.addView(privacy, ui.matchWrap());
         page.addView(about);
+    }
+
+    private boolean isBatteryUnrestricted() {
+        try {
+            android.os.PowerManager pm = (android.os.PowerManager) getSystemService(android.content.Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     private void requestUnrestrictedBattery() {

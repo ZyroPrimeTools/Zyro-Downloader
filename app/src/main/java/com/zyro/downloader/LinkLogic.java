@@ -278,11 +278,27 @@ public final class LinkLogic {
 
     public static String sanitizeFileName(String name) {
         if (name == null) return "";
-        String s = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
-        while (s.startsWith(".")) s = s.substring(1);
-        if (s.length() > 120) {
-            String ext = extensionOf(s);
-            s = s.substring(0, 110) + (ext.isEmpty() ? "" : "." + ext);
+        // Block path traversal first, then replace every problematic char:
+        // illegal FS chars, middle-dot and other symbols, emojis, controls.
+        String s = name.replace("..", ".")
+            .replaceAll("[\\/:*?\"<>|\\p{Cntrl}]", "_")
+            .replaceAll("[\\u00B7\\u2022\\u2026\\u2013\\u2014\\u2018\\u2019\\u201C\\u201D]", "-")
+            .replaceAll("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF\\u2600-\\u27BF\\uFE0F]", "")
+            .replaceAll("\\s+", " ")
+            .trim();
+        while (s.startsWith(".") || s.startsWith(" ")) s = s.substring(1).trim();
+        while (s.endsWith(".") || s.endsWith(" ")) s = s.substring(0, s.length() - 1).trim();
+        if (s.isEmpty()) s = "media";
+        // Cap the base at 80 chars; keep " [id].ext" style suffixes intact.
+        String ext = extensionOf(s);
+        String base = ext.isEmpty() ? s : s.substring(0, s.length() - ext.length() - 1);
+        if (base.length() > 80) {
+            String suffix = "";
+            int bracket = base.lastIndexOf('[');
+            if (bracket > 40) { suffix = base.substring(bracket); base = base.substring(0, bracket); }
+            int keep = Math.max(10, 80 - suffix.length());
+            if (base.length() > keep) base = base.substring(0, keep).trim();
+            s = base + suffix + (ext.isEmpty() ? "" : "." + ext);
         }
         return s;
     }

@@ -327,11 +327,11 @@ public class DownloadService extends Service {
                 } else {
                     String message = e.getMessage();
                     if (YtDlpMediaEngine.isRequest(it.extra) && message != null && !message.trim().isEmpty()) {
-                        String lower = message.toLowerCase(Locale.US);
-                        boolean retry = lower.contains("temporar") || lower.contains("429")
-                            || lower.contains("500") || lower.contains("502") || lower.contains("503")
-                            || lower.contains("504") || lower.contains("timed out") || lower.contains("connection");
-                        fail(it, message, retry);
+                        // Honest English classification; raw yt-dlp text stays in
+                        // the collapsed Technical details, never the primary message.
+                        DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(message);
+                        boolean retry = mapped.retryable;
+                        fail(it, mapped.userMessage, retry);
                     } else fail(it, "Download failed. Check your connection and tap Retry.", true);
                 }
             }

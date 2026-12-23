@@ -93,17 +93,20 @@ public final class YtDlpMediaEngine {
         }
         try {
             ensureInitialized(context);
-            YtDlpRequest request = new YtDlpRequest(url);
+            String cleanUrl = UrlNormalizer.stripTracking(url);
+            YtDlpRequest request = new YtDlpRequest(cleanUrl);
             request.addOption("--dump-single-json");
             request.addOption("--skip-download");
             request.addOption("--no-playlist");
             request.addOption("--no-warnings");
             request.addOption("--no-write-info-json");
+            request.addOption("--user-agent", BROWSER_UA);
+            request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
             YtDlpResponse response = YtDlp.execute(request, null);
             String output = response == null ? "" : response.getOutput();
             if (response == null || !response.isSuccess() || output == null || output.trim().isEmpty()) {
                 String err = response == null ? "No response from the extractor." : response.getErrorOutput();
-                info.message = readableError(err);
+                info.message = DownloadErrorMapper.map(err).userMessage;
                 return info;
             }
             JSONObject root = lastJsonObject(output);
@@ -161,7 +164,7 @@ public final class YtDlpMediaEngine {
             if (!info.ok) info.message = "No downloadable video or audio-only source format was exposed for this link.";
             return info;
         } catch (Exception e) {
-            info.message = readableError(e.getMessage());
+            info.message = DownloadErrorMapper.map(e.getMessage()).userMessage;
             return info;
         }
     }
@@ -292,8 +295,9 @@ public final class YtDlpMediaEngine {
         JSONObject spec = parseSpec(extra);
         String mode = spec.optString("mode", "");
         if (!"video".equals(mode) && !"audio".equals(mode)) throw new IOException("The platform download settings are invalid.");
-        File root = new File(context.getExternalFilesDir(null) == null
-            ? context.getCacheDir() : context.getExternalFilesDir(null), "zyro-platform/" + itemId);
+        // Explicit writable temp dir: yt-dlp must never write to "/" or the
+        // process working directory ([Errno 30] Read-only file system fix).
+        File root = new File(new File(context.getCacheDir(), "ytdlp_tmp"), "job-" + itemId);
         deleteTree(root);
         if (!root.mkdirs() && !root.isDirectory()) throw new IOException("Could not prepare the temporary download folder.");
         String safeBase = LinkLogic.sanitizeFileName(filename == null ? "zyro-download" : filename);
@@ -345,8 +349,12 @@ public final class YtDlpMediaEngine {
     private static File fetchFormat(String url, String formatId, File dir, String prefix,
                                     ProgressListener listener) throws Exception {
         if (formatId == null || formatId.trim().isEmpty()) throw new IOException("The selected media format is no longer available.");
-        YtDlpRequest request = new YtDlpRequest(url);
+        YtDlpRequest request = new YtDlpRequest(UrlNormalizer.stripTracking(url));
         request.setOutputTemplate(new File(dir, prefix + ".%(ext)s").getAbsolutePath());
+        request.addOption("-P", "temp:" + dir.getAbsolutePath());
+        request.addOption("-P", "home:" + dir.getAbsolutePath());
+        request.addOption("--user-agent", BROWSER_UA);
+        request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
         request.addOption("--no-playlist");
         request.addOption("--no-warnings");
         request.addOption("--newline");
@@ -369,9 +377,10 @@ public final class YtDlpMediaEngine {
             if (listener != null) listener.onFuture(null);
         }
         if (response == null || !response.isSuccess()) {
-            String detail = response == null ? "The extractor stopped without a result."
-                : readableError(response.getErrorOutput());
-            throw new IOException(detail);
+            String rawDetail = response == null ? "The extractor stopped without a result."
+                : response.getErrorOutput();
+            cleanupPartFiles(dir, prefix);
+            throw new IOException(DownloadErrorMapper.map(rawDetail).userMessage);
         }
         File file = findOutput(dir, prefix);
         if (file == null) throw new IOException("The platform did not produce a downloadable media file.");
@@ -421,8 +430,9 @@ public final class YtDlpMediaEngine {
     }
 
     public static void cleanup(Context context, long itemId) {
-        File root = new File(context.getExternalFilesDir(null) == null
-            ? context.getCacheDir() : context.getExternalFilesDir(null), "zyro-platform/" + itemId);
+        // Explicit writable temp dir: yt-dlp must never write to "/" or the
+        // process working directory ([Errno 30] Read-only file system fix).
+        File root = new File(new File(context.getCacheDir(), "ytdlp_tmp"), "job-" + itemId);
         deleteTree(root);
     }
 
@@ -486,16 +496,34 @@ public final class YtDlpMediaEngine {
         return "'" + path.replace("'", "'\\''") + "'";
     }
 
-    private static String readableError(String error) {
-        if (error == null || error.trim().isEmpty()) return "The platform could not provide this media. Try another public link or try again later.";
-        String e = error.trim();
-        String lower = e.toLowerCase(Locale.US);
-        if (lower.contains("unsupported url")) return "This platform or link type is not supported by the current extractor version.";
-        if (lower.contains("sign in") || lower.contains("login") || lower.contains("private video")) return "This media requires sign-in or private access. Zyro Downloader only processes public content available without bypassing access controls.";
-        if (lower.contains("429") || lower.contains("rate limit")) return "The platform is temporarily rate-limiting requests. Wait and try again later.";
-        if (lower.contains("impersonation") || lower.contains("tls") || lower.contains("403")) return "The platform blocked this request or requires a browser-compatible connection. This link may not work with the current extractor connection.";
-        if (lower.contains("not available") || lower.contains("unavailable")) return "This media is unavailable, removed, region-restricted, or not public.";
-        return tail(e, 700);
+    private static final String BROWSER_UA =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36";
+
+    /** Best-effort removal of orphan fragment/part files for one job prefix. */
+    private static void cleanupPartFiles(File dir, String prefix) {
+        File[] files = dir == null ? null : dir.listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            String n = f.getName();
+            if (n.startsWith(prefix + ".") && (n.endsWith(".part") || n.endsWith(".ytdl")
+                    || n.contains(".part-Frag"))) {
+                try { f.delete(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
+    /** Bundled yt-dlp version for the Settings "Extractor version" row (best-effort). */
+    public static String extractorVersion(Context context) {
+        try {
+            ensureInitialized(context);
+            YtDlpRequest request = new YtDlpRequest("--version");
+            request.addOption("--version");
+            YtDlpResponse response = YtDlp.execute(request, null);
+            String out = response == null ? "" : response.getOutput();
+            if (out != null && !out.trim().isEmpty()) return out.trim().split("\\s+")[0];
+        } catch (Exception ignored) { }
+        return "Bundled";
     }
 
     private static String tail(String value, int max) {
