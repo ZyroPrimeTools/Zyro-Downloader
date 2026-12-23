@@ -1,0 +1,529 @@
+package com.zyro.downloader;
+
+import android.content.Context;
+
+import com.arthenica.ffmpegkit.FFmpegKit;
+import com.arthenica.ffmpegkit.FFmpegSession;
+import com.arthenica.ffmpegkit.ReturnCode;
+
+import dev.ffmpegkit_maintained.ytdlp.YtDlp;
+import dev.ffmpegkit_maintained.ytdlp.YtDlpException;
+import dev.ffmpegkit_maintained.ytdlp.YtDlpRequest;
+import dev.ffmpegkit_maintained.ytdlp.YtDlpResponse;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.IOException;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.Future;
+
+/**
+ * Online platform extractor backed by yt-dlp-android.  It reports only real
+ * formats returned by the extractor; it never invents qualities or sizes.
+ * Audio-only jobs select an audio-only source format and never fetch a video
+ * format.  FFmpegKit is used only for local remux/transcode after the selected
+ * source streams have been downloaded.
+ */
+public final class YtDlpMediaEngine {
+    private static volatile boolean initialized;
+    private static final Object INIT_LOCK = new Object();
+    private static final String PREFIX = "ytdlp:";
+
+    private YtDlpMediaEngine() { }
+
+    public static final class VideoOption {
+        public String formatId = "";
+        public String audioFormatId = "";
+        public String ext = "mp4";
+        public String label = "";
+        public String videoCodec = "";
+        public String audioCodec = "";
+        public int height;
+        public int width;
+        public double fps;
+        public double bitrate;
+        public long size = -1;
+        public boolean combined;
+    }
+
+    public static final class AudioOption {
+        public String formatId = "";
+        public String ext = "";
+        public String label = "";
+        public double bitrate;
+        public long size = -1;
+    }
+
+    public static final class Info {
+        public boolean ok;
+        public String url = "";
+        public String title = "";
+        public String provider = "";
+        public String thumbnail = "";
+        public String message = "";
+        public long duration;
+        public final List<VideoOption> videos = new ArrayList<>();
+        public final List<AudioOption> audios = new ArrayList<>();
+    }
+
+    public interface ProgressListener {
+        void onProgress(int percent, String rawLine);
+        void onFuture(Future<?> future);
+    }
+
+    public static Info inspect(Context context, String url) {
+        Info info = new Info();
+        info.url = url;
+        info.provider = LinkLogic.platformName(url);
+        if (info.provider == null) {
+            try {
+                String host = new URL(url).getHost().replaceFirst("^www\\.", "");
+                info.provider = host.isEmpty() ? "Platform" : host;
+            } catch (Exception ignored) { info.provider = "Platform"; }
+        }
+        try {
+            ensureInitialized(context);
+            YtDlpRequest request = new YtDlpRequest(url);
+            request.addOption("--dump-single-json");
+            request.addOption("--skip-download");
+            request.addOption("--no-playlist");
+            request.addOption("--no-warnings");
+            request.addOption("--no-write-info-json");
+            YtDlpResponse response = YtDlp.execute(request, null);
+            String output = response == null ? "" : response.getOutput();
+            if (response == null || !response.isSuccess() || output == null || output.trim().isEmpty()) {
+                String err = response == null ? "No response from the extractor." : response.getErrorOutput();
+                info.message = readableError(err);
+                return info;
+            }
+            JSONObject root = lastJsonObject(output);
+            if (root == null) {
+                info.message = "The platform returned metadata that Zyro Downloader could not read.";
+                return info;
+            }
+            info.title = root.optString("title", "").trim();
+            info.thumbnail = root.optString("thumbnail", "");
+            info.duration = Math.max(0, root.optLong("duration", 0));
+            JSONArray formats = root.optJSONArray("formats");
+            if (formats == null) {
+                JSONObject requested = root.optJSONObject("requested_formats");
+                if (requested != null) {
+                    JSONArray one = new JSONArray();
+                    one.put(requested);
+                    formats = one;
+                }
+            }
+            if (formats == null) {
+                info.message = "This platform did not expose selectable media formats.";
+                return info;
+            }
+            List<FormatRow> rows = new ArrayList<>();
+            for (int i = 0; i < formats.length(); i++) {
+                JSONObject f = formats.optJSONObject(i);
+                if (f == null) continue;
+                String id = f.optString("format_id", "").trim();
+                if (id.isEmpty() || "null".equals(id)) continue;
+                String ext = f.optString("ext", "").toLowerCase(Locale.US);
+                String vc = f.optString("vcodec", "none");
+                String ac = f.optString("acodec", "none");
+                boolean video = hasCodec(vc);
+                boolean audio = hasCodec(ac);
+                if (!video && !audio) continue;
+                FormatRow row = new FormatRow();
+                row.id = id;
+                row.ext = ext.isEmpty() ? "mp4" : ext;
+                row.video = video;
+                row.audio = audio;
+                row.videoCodec = vc;
+                row.audioCodec = ac;
+                row.height = f.optInt("height", 0);
+                row.width = f.optInt("width", 0);
+                row.fps = f.optDouble("fps", 0);
+                row.tbr = f.optDouble("tbr", 0);
+                row.abr = f.optDouble("abr", 0);
+                row.size = f.optLong("filesize", f.optLong("filesize_approx", -1));
+                row.note = f.optString("format_note", "");
+                rows.add(row);
+            }
+            buildAudioOptions(info, rows);
+            buildVideoOptions(info, rows);
+            info.ok = !info.videos.isEmpty() || !info.audios.isEmpty();
+            if (!info.ok) info.message = "No downloadable video or audio-only source format was exposed for this link.";
+            return info;
+        } catch (Exception e) {
+            info.message = readableError(e.getMessage());
+            return info;
+        }
+    }
+
+    private static final class FormatRow {
+        String id, ext, videoCodec, audioCodec, note;
+        boolean video, audio;
+        int height, width;
+        double fps, tbr, abr;
+        long size;
+    }
+
+    private static boolean hasCodec(String codec) {
+        return codec != null && !codec.trim().isEmpty() && !"none".equalsIgnoreCase(codec)
+            && !"null".equalsIgnoreCase(codec);
+    }
+
+    private static void buildAudioOptions(Info info, List<FormatRow> rows) {
+        List<FormatRow> audioRows = new ArrayList<>();
+        for (FormatRow row : rows) if (row.audio && !row.video) audioRows.add(row);
+        Collections.sort(audioRows, (a, b) -> Double.compare(score(b), score(a)));
+        int count = Math.min(5, audioRows.size());
+        for (int i = 0; i < count; i++) {
+            FormatRow row = audioRows.get(i);
+            AudioOption option = new AudioOption();
+            option.formatId = row.id;
+            option.ext = row.ext;
+            option.bitrate = row.abr > 0 ? row.abr : row.tbr;
+            option.size = row.size;
+            String rate = option.bitrate > 0 ? "  •  " + Math.round(option.bitrate) + " kbps" : "";
+            option.label = (i == 0 ? "Best audio" : "Audio") + rate + "  •  " + row.ext.toUpperCase(Locale.US);
+            info.audios.add(option);
+        }
+    }
+
+    private static void buildVideoOptions(Info info, List<FormatRow> rows) {
+        String bestAudioId = "";
+        FormatRow bestAudio = null;
+        for (FormatRow row : rows) {
+            if (row.audio && !row.video && (bestAudio == null || score(row) > score(bestAudio))) bestAudio = row;
+        }
+        if (bestAudio != null) bestAudioId = bestAudio.id;
+
+        Map<String, FormatRow> bestByQuality = new HashMap<>();
+        for (FormatRow row : rows) {
+            if (!row.video) continue;
+            if (!row.audio && bestAudioId.isEmpty()) continue;
+            String key = row.height > 0 ? String.valueOf(row.height) : "source-" + row.id;
+            FormatRow old = bestByQuality.get(key);
+            if (old == null || score(row) > score(old)) bestByQuality.put(key, row);
+        }
+        List<FormatRow> selected = new ArrayList<>(bestByQuality.values());
+        Collections.sort(selected, (a, b) -> {
+            int h = Integer.compare(b.height, a.height);
+            return h != 0 ? h : Double.compare(score(b), score(a));
+        });
+        for (FormatRow row : selected) {
+            VideoOption option = new VideoOption();
+            option.formatId = row.id;
+            option.audioFormatId = row.audio ? "" : bestAudioId;
+            option.ext = row.ext;
+            option.videoCodec = row.videoCodec;
+            option.audioCodec = row.audio ? row.audioCodec : (bestAudio == null ? "" : bestAudio.audioCodec);
+            option.height = row.height;
+            option.width = row.width;
+            option.fps = row.fps;
+            option.bitrate = row.tbr;
+            option.size = row.size;
+            option.combined = row.audio;
+            String resolution = row.height > 0 ? row.height + "p" : "Original";
+            String fps = row.fps > 0 ? "  •  " + Math.round(row.fps) + " fps" : "";
+            String rate = row.tbr > 0 ? "  •  " + String.format(Locale.US, "%.1f Mbps", row.tbr / 1000.0) : "";
+            String mode = row.audio ? "" : "  •  Separate audio included";
+            option.label = resolution + fps + rate + mode + "  •  " + row.ext.toUpperCase(Locale.US);
+            info.videos.add(option);
+        }
+    }
+
+    private static double score(FormatRow row) {
+        return row.tbr > 0 ? row.tbr : row.abr;
+    }
+
+    public static String videoOutputExtension(VideoOption option) {
+        if (option == null) return "mkv";
+        if (option.audioFormatId == null || option.audioFormatId.isEmpty()) return safeExtension(option.ext);
+        return chooseMuxExtension(option.ext, option.videoCodec, option.audioCodec);
+    }
+
+    private static String extensionOfFile(File file) {
+        String name = file == null ? "" : file.getName();
+        int dot = name.lastIndexOf('.');
+        return dot > 0 ? name.substring(dot + 1).toLowerCase(Locale.US) : "";
+    }
+
+    public static String videoExtra(VideoOption option) {
+        JSONObject json = new JSONObject();
+        try {
+            json.put("mode", "video");
+            json.put("formatId", option.formatId);
+            json.put("audioId", option.audioFormatId);
+            json.put("ext", option.ext);
+            json.put("combined", option.combined);
+            json.put("height", option.height);
+            json.put("videoCodec", option.videoCodec);
+            json.put("audioCodec", option.audioCodec);
+        } catch (Exception ignored) { }
+        return PREFIX + json;
+    }
+
+    public static String audioExtra(AudioOption option, String outputFormat) {
+        JSONObject json = new JSONObject();
+        try {
+            json.put("mode", "audio");
+            json.put("formatId", option.formatId);
+            json.put("output", normalizeAudioFormat(outputFormat));
+            json.put("sourceExt", option.ext);
+        } catch (Exception ignored) { }
+        return PREFIX + json;
+    }
+
+    public static boolean isRequest(String extra) {
+        return extra != null && extra.startsWith(PREFIX);
+    }
+
+    public static File download(Context context, long itemId, String url, String filename,
+                                String extra, ProgressListener listener) throws Exception {
+        ensureInitialized(context);
+        JSONObject spec = parseSpec(extra);
+        String mode = spec.optString("mode", "");
+        if (!"video".equals(mode) && !"audio".equals(mode)) throw new IOException("The platform download settings are invalid.");
+        File root = new File(context.getExternalFilesDir(null) == null
+            ? context.getCacheDir() : context.getExternalFilesDir(null), "zyro-platform/" + itemId);
+        deleteTree(root);
+        if (!root.mkdirs() && !root.isDirectory()) throw new IOException("Could not prepare the temporary download folder.");
+        String safeBase = LinkLogic.sanitizeFileName(filename == null ? "zyro-download" : filename);
+        int dot = safeBase.lastIndexOf('.');
+        if (dot > 0) safeBase = safeBase.substring(0, dot);
+        if (safeBase.isEmpty()) safeBase = "zyro-download";
+
+        if ("audio".equals(mode)) {
+            String id = spec.optString("formatId", "");
+            String output = normalizeAudioFormat(spec.optString("output", "mp3"));
+            File source = fetchFormat(url, id, root, "audio", listener);
+            String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
+            File target = new File(root, safeBase + "." + output);
+            if ("m4a".equals(output) && "m4a".equals(sourceExt)) {
+                moveOrCopy(source, target); // preserve original audio without a needless generation loss
+            } else {
+                transcodeAudio(source, target, output);
+                source.delete();
+            }
+            return requireOutput(target);
+        }
+
+        String videoId = spec.optString("formatId", "");
+        String audioId = spec.optString("audioId", "");
+        String sourceExt = safeExtension(spec.optString("ext", "mp4"));
+        File video = fetchFormat(url, videoId, root, "video", listener);
+        if (audioId.isEmpty()) {
+            File target = new File(root, safeBase + "." + sourceExt);
+            String actualExt = extensionOfFile(video);
+            if (sourceExt.equals(actualExt)) moveOrCopy(video, target);
+            else {
+                runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -c copy " + quote(target.getAbsolutePath()),
+                    "The selected video container could not be remuxed.");
+                video.delete();
+            }
+            return requireOutput(target);
+        }
+        File audio = fetchFormat(url, audioId, root, "audio", listener);
+        String outExt = chooseMuxExtension(sourceExt, spec.optString("videoCodec", ""), spec.optString("audioCodec", ""));
+        File target = new File(root, safeBase + "." + outExt);
+        String command = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
+            + " -map 0:v:0 -map 1:a:0 -c copy -shortest " + quote(target.getAbsolutePath());
+        runFfmpeg(command, "Could not merge the selected video and audio streams.");
+        video.delete();
+        audio.delete();
+        return requireOutput(target);
+    }
+
+    private static File fetchFormat(String url, String formatId, File dir, String prefix,
+                                    ProgressListener listener) throws Exception {
+        if (formatId == null || formatId.trim().isEmpty()) throw new IOException("The selected media format is no longer available.");
+        YtDlpRequest request = new YtDlpRequest(url);
+        request.setOutputTemplate(new File(dir, prefix + ".%(ext)s").getAbsolutePath());
+        request.addOption("--no-playlist");
+        request.addOption("--no-warnings");
+        request.addOption("--newline");
+        request.addOption("--no-part");
+        request.addOption("--force-overwrites");
+        request.addOption("--retries", "3");
+        request.addOption("--fragment-retries", "3");
+        request.addOption("--socket-timeout", "20");
+        request.addOption("-f", formatId);
+        Future<YtDlpResponse> future = YtDlp.executeAsync(request, (progress, eta, line) -> {
+            if (listener != null) listener.onProgress(Math.max(0, Math.min(100, Math.round(progress))), line == null ? "" : line);
+        });
+        if (listener != null) listener.onFuture(future);
+        YtDlpResponse response;
+        try {
+            response = future.get();
+        } catch (CancellationException e) {
+            throw e;
+        } finally {
+            if (listener != null) listener.onFuture(null);
+        }
+        if (response == null || !response.isSuccess()) {
+            String detail = response == null ? "The extractor stopped without a result."
+                : readableError(response.getErrorOutput());
+            throw new IOException(detail);
+        }
+        File file = findOutput(dir, prefix);
+        if (file == null) throw new IOException("The platform did not produce a downloadable media file.");
+        return file;
+    }
+
+    private static void transcodeAudio(File source, File target, String format) throws Exception {
+        String codec;
+        switch (format) {
+            case "mp3": codec = "-c:a libmp3lame -q:a 2"; break;
+            case "wav": codec = "-c:a pcm_s16le"; break;
+            case "opus": codec = "-c:a libopus -b:a 160k"; break;
+            case "m4a": default: codec = "-c:a aac -b:a 192k"; break;
+        }
+        runFfmpeg("-y -i " + quote(source.getAbsolutePath()) + " -vn " + codec
+            + " -map_metadata 0 " + quote(target.getAbsolutePath()),
+            "The audio track downloaded, but the selected output format could not be created.");
+    }
+
+    private static void runFfmpeg(String command, String message) throws Exception {
+        FFmpegSession session = FFmpegKit.execute(command);
+        if (session == null || !ReturnCode.isSuccess(session.getReturnCode())) {
+            String detail = session == null ? "" : session.getOutput();
+            throw new IOException(message + (detail == null || detail.trim().isEmpty() ? "" : "\n" + tail(detail, 500)));
+        }
+    }
+
+    private static File requireOutput(File target) throws IOException {
+        if (target == null || !target.isFile() || target.length() <= 0) throw new IOException("The selected media file was not created.");
+        return target;
+    }
+
+    private static File findOutput(File dir, String prefix) {
+        File[] files = dir.listFiles();
+        if (files == null) return null;
+        for (File file : files) {
+            String name = file.getName();
+            if (file.isFile() && name.startsWith(prefix + ".") && !name.endsWith(".part") && file.length() > 0) return file;
+        }
+        return null;
+    }
+
+    private static JSONObject parseSpec(String extra) throws IOException {
+        if (!isRequest(extra)) throw new IOException("This is not a platform-extractor job.");
+        try { return new JSONObject(extra.substring(PREFIX.length())); }
+        catch (Exception e) { throw new IOException("The platform download options are damaged."); }
+    }
+
+    public static void cleanup(Context context, long itemId) {
+        File root = new File(context.getExternalFilesDir(null) == null
+            ? context.getCacheDir() : context.getExternalFilesDir(null), "zyro-platform/" + itemId);
+        deleteTree(root);
+    }
+
+    private static void deleteTree(File file) {
+        if (file == null || !file.exists()) return;
+        if (file.isDirectory()) {
+            File[] children = file.listFiles();
+            if (children != null) for (File child : children) deleteTree(child);
+        }
+        try { file.delete(); } catch (Exception ignored) { }
+    }
+
+    private static JSONObject lastJsonObject(String output) {
+        if (output == null) return null;
+        int start = output.indexOf('{');
+        while (start >= 0) {
+            int depth = 0;
+            boolean quoted = false, escaped = false;
+            for (int i = start; i < output.length(); i++) {
+                char c = output.charAt(i);
+                if (quoted) {
+                    if (escaped) escaped = false;
+                    else if (c == '\\') escaped = true;
+                    else if (c == '"') quoted = false;
+                } else {
+                    if (c == '"') quoted = true;
+                    else if (c == '{') depth++;
+                    else if (c == '}' && --depth == 0) {
+                        try { return new JSONObject(output.substring(start, i + 1)); }
+                        catch (Exception ignored) { break; }
+                    }
+                }
+            }
+            start = output.indexOf('{', start + 1);
+        }
+        return null;
+    }
+
+    private static String chooseMuxExtension(String videoExt, String videoCodec, String audioCodec) {
+        String v = videoCodec == null ? "" : videoCodec.toLowerCase(Locale.US);
+        String a = audioCodec == null ? "" : audioCodec.toLowerCase(Locale.US);
+        if ("mp4".equals(videoExt) && (v.contains("avc") || v.contains("h264") || v.contains("hev") || v.contains("av01"))
+                && (a.contains("mp4a") || a.contains("aac"))) return "mp4";
+        if ("webm".equals(videoExt) && (v.contains("vp8") || v.contains("vp9") || v.contains("av01"))
+                && (a.contains("opus") || a.contains("vorbis"))) return "webm";
+        return "mkv";
+    }
+
+    private static String safeExtension(String ext) {
+        if (ext == null || !ext.matches("[a-zA-Z0-9]{2,6}")) return "mkv";
+        String e = ext.toLowerCase(Locale.US);
+        return ("mp4".equals(e) || "m4v".equals(e) || "webm".equals(e) || "mkv".equals(e)) ? e : "mkv";
+    }
+
+    private static String normalizeAudioFormat(String format) {
+        String f = format == null ? "mp3" : format.trim().toLowerCase(Locale.US);
+        return ("m4a".equals(f) || "wav".equals(f) || "opus".equals(f)) ? f : "mp3";
+    }
+
+    private static String quote(String path) {
+        return "'" + path.replace("'", "'\\''") + "'";
+    }
+
+    private static String readableError(String error) {
+        if (error == null || error.trim().isEmpty()) return "The platform could not provide this media. Try another public link or try again later.";
+        String e = error.trim();
+        String lower = e.toLowerCase(Locale.US);
+        if (lower.contains("unsupported url")) return "This platform or link type is not supported by the current extractor version.";
+        if (lower.contains("sign in") || lower.contains("login") || lower.contains("private video")) return "This media requires sign-in or private access. Zyro Downloader only processes public content available without bypassing access controls.";
+        if (lower.contains("429") || lower.contains("rate limit")) return "The platform is temporarily rate-limiting requests. Wait and try again later.";
+        if (lower.contains("impersonation") || lower.contains("tls") || lower.contains("403")) return "The platform blocked this request or requires a browser-compatible connection. This link may not work with the current extractor connection.";
+        if (lower.contains("not available") || lower.contains("unavailable")) return "This media is unavailable, removed, region-restricted, or not public.";
+        return tail(e, 700);
+    }
+
+    private static String tail(String value, int max) {
+        if (value == null) return "";
+        String s = value.trim();
+        if (s.length() <= max) return s;
+        return "…" + s.substring(s.length() - max);
+    }
+
+    private static void moveOrCopy(File from, File to) throws IOException {
+        if (to.exists()) to.delete();
+        if (from.renameTo(to)) return;
+        try (java.io.InputStream in = new java.io.FileInputStream(from);
+             java.io.OutputStream out = new java.io.FileOutputStream(to)) {
+            byte[] buffer = new byte[65536];
+            int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+        }
+        from.delete();
+    }
+
+    private static void ensureInitialized(Context context) throws YtDlpException {
+        if (initialized) return;
+        synchronized (INIT_LOCK) {
+            if (!initialized) {
+                YtDlp.init(context.getApplicationContext());
+                initialized = true;
+            }
+        }
+    }
+}

@@ -1,0 +1,1678 @@
+package com.zyro.downloader;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.Dialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.Handler;
+import android.os.StatFs;
+import android.provider.MediaStore;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.ScrollView;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Zyro Downloader: downloads, offline media studio and settings. */
+public class MainActivity extends Activity {
+    private static final int HOME = 0, STUDIO = 1, SETTINGS = 2;
+    private static final int T_EXTRACT = 1, T_PHOTO = 2, T_TRIM_VIDEO = 3, T_MUTE = 4,
+        T_SOUND = 5, T_TRIM_AUDIO = 6, T_JOIN = 7, T_RING = 8, T_INFO = 9,
+        T_COMPRESS_VIDEO = 10, T_AUDIO_CLEAN = 11, T_CAPTIONS = 12, T_AUDIO_CONVERT = 13;
+
+    private static final int PICK_FILE = 42;
+
+    private Ui ui;
+    private Prefs prefs;
+    private Db db;
+    private FrameLayout content;
+    private LinearLayout listBox;
+    private String listSignature = "";
+    private Dialog sheet;
+    private int screen = HOME;
+    private final Handler handler = new Handler();
+    private final ExecutorService bg = Executors.newFixedThreadPool(2);
+
+    private String urlText = "";
+    private boolean analyzing = false;
+    private Button goButton;
+    private String filter = null;
+    private String search = "";
+    private boolean searchOpen = false;
+    private boolean selectMode = false;
+    private final java.util.Set<Long> selectedIds = new java.util.HashSet<>();
+
+    private String toolsResult = "";
+    private int pendingTool = 0;
+    private Uri firstUri = null;
+    private Uri studioUri = null;
+    private String studioName = "";
+    private String studioKind = "";
+    private boolean suppressBackgroundPause = false;
+
+    private final Runnable refresher = new Runnable() {
+        @Override public void run() {
+            if (screen == HOME) refreshList(false);
+            handler.postDelayed(this, 1200);
+        }
+    };
+
+    @Override protected void onCreate(Bundle saved) {
+        prefs = new Prefs(this);
+        setTheme(prefs.isDark(this) ? R.style.Theme_Zyro_Dark : R.style.Theme_Zyro_Light);
+        super.onCreate(saved);
+        ui = new Ui(prefs.isDark(this));
+        db = Db.get(this);
+        if (saved == null) db.recoverInterruptedIfIdle(this);
+        getWindow().setStatusBarColor(ui.bg);
+        getWindow().setNavigationBarColor(ui.bg);
+        if (!ui.dark) {
+            getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5);
+        }
+        if (saved != null) {
+            screen = saved.getInt("screen", HOME);
+            urlText = saved.getString("url", "");
+            filter = saved.getString("filter");
+            pendingTool = saved.getInt("tool", 0);
+            String first = saved.getString("first");
+            if (first != null) firstUri = Uri.parse(first);
+        }
+        content = new FrameLayout(this);
+        content.setBackgroundColor(ui.bg);
+        setContentView(content);
+        show(screen);
+        handler.postDelayed(refresher, 1200);
+        if (saved == null) handleShare(getIntent());
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putInt("screen", screen);
+        out.putString("url", urlText);
+        out.putString("filter", filter);
+        out.putInt("tool", pendingTool);
+        if (firstUri != null) out.putString("first", firstUri.toString());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (!handleShare(intent)) show(HOME);
+    }
+
+    /** A link shared from another app is checked at once and opens the download sheet. */
+    private boolean handleShare(Intent intent) {
+        if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())) return false;
+        String shared = intent.getStringExtra(Intent.EXTRA_TEXT);
+        if (shared == null) return false;
+        urlText = LinkLogic.cleanUrl(shared);
+        show(HOME);
+        analyze();
+        return true;
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        if (!suppressBackgroundPause && !prefs.backgroundDownloads() && !isChangingConfigurations()) {
+            for (Db.Item it : db.activeItems()) DownloadService.pause(this, it.id);
+        }
+        suppressBackgroundPause = false;
+    }
+
+    @Override protected void onDestroy() {
+        handler.removeCallbacks(refresher);
+        dismissSheet();
+        bg.shutdown();
+        super.onDestroy();
+    }
+
+    @Override public void onBackPressed() {
+        if (selectMode) {
+            selectMode = false;
+            selectedIds.clear();
+            show(HOME);
+        } else if (screen != HOME) {
+            studioUri = null;
+            show(HOME);
+        } else super.onBackPressed();
+    }
+
+    // ------------------------------------------------------------- Shell
+
+    private void show(int target) {
+        screen = target;
+        listBox = null;
+        goButton = null;
+        ScrollView scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setPadding(dp(16), dp(14), dp(16), dp(24));
+        scroll.addView(page);
+        if (target == STUDIO) buildStudio(page);
+        else if (target == SETTINGS) buildSettings(page);
+        else buildHome(page);
+        content.removeAllViews();
+        content.addView(scroll);
+    }
+
+    private View titleBar(String title) {
+        LinearLayout bar = ui.row(this);
+        Button back = iconButton("←");
+        back.setContentDescription("Back");
+        back.setOnClickListener(v -> onBackPressed());
+        bar.addView(back, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView t = ui.text(this, title, 22, ui.text, true);
+        t.setPadding(dp(10), 0, 0, 0);
+        bar.addView(t, ui.weight(1f));
+        bar.setPadding(0, 0, 0, dp(16));
+        return bar;
+    }
+
+    // ------------------------------------------------------------- Home
+
+    private void buildHome(LinearLayout page) {
+        LinearLayout header = ui.row(this);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.zyro_logo);
+        logo.setContentDescription("Zyro Downloader logo");
+        header.addView(logo, new LinearLayout.LayoutParams(dp(34), dp(34)));
+        TextView name = ui.text(this, "Zyro Downloader", 19, ui.text, true);
+        name.setMaxLines(1);
+        name.setGravity(Gravity.CENTER_VERTICAL);
+        name.setAutoSizeTextTypeUniformWithConfiguration(13, 19, 1,
+            android.util.TypedValue.COMPLEX_UNIT_SP);
+        name.setPadding(dp(8), 0, dp(6), 0);
+        header.addView(name, new LinearLayout.LayoutParams(0, dp(34), 1f));
+        Button studio = chip("✦ Studio", false);
+        studio.setOnClickListener(v -> { toolsResult = ""; studioUri = null; show(STUDIO); });
+        header.addView(studio);
+        Button settings = iconButton("⚙");
+        settings.setContentDescription("Settings");
+        settings.setOnClickListener(v -> show(SETTINGS));
+        header.addView(settings, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        page.addView(header);
+        page.addView(ui.spacer(this, 18));
+
+        // Redesigned link panel: one compact, premium surface; no extra modal/blocking step.
+        LinearLayout card = ui.card(this);
+        card.setPadding(dp(16), dp(15), dp(16), dp(14));
+        LinearLayout inputRow = ui.row(this);
+        TextView linkGlyph = ui.text(this, "↗", 22, ui.accent, true);
+        linkGlyph.setGravity(Gravity.CENTER);
+        GradientDrawable glyphBg = ui.rounded(ui.surface2, 16, this);
+        glyphBg.setStroke(dp(1), ui.border);
+        linkGlyph.setBackground(glyphBg);
+        inputRow.addView(linkGlyph, new LinearLayout.LayoutParams(dp(42), dp(46)));
+        EditText input = new EditText(this);
+        input.setHint("Paste video, audio or image link");
+        input.setHintTextColor(ui.muted);
+        input.setTextColor(ui.text);
+        input.setTextSize(15);
+        input.setSingleLine(true);
+        input.setSelectAllOnFocus(false);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        input.setBackgroundColor(Color.TRANSPARENT);
+        input.setPadding(dp(12), dp(8), dp(6), dp(8));
+        input.setText(urlText);
+        input.addTextChangedListener(watch(s -> urlText = s));
+        inputRow.addView(input, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        Button clear = iconButton("✕");
+        clear.setContentDescription("Clear link");
+        clear.setOnClickListener(v -> input.setText(""));
+        inputRow.addView(clear, new LinearLayout.LayoutParams(dp(38), dp(44)));
+        card.addView(inputRow, ui.matchWrap());
+        card.addView(ui.spacer(this, 12));
+        goButton = ui.primaryButton(this, analyzing ? "Checking link…" : "↓  Download");
+        goButton.setTextSize(17);
+        goButton.setMinHeight(dp(56));
+        goButton.setPadding(dp(20), dp(12), dp(20), dp(12));
+        goButton.setEnabled(!analyzing);
+        ui.pressEffect(goButton);
+        goButton.setOnClickListener(v -> {
+            if (urlText.trim().isEmpty()) {
+                String clip = clipboardText();
+                if (clip == null || clip.trim().isEmpty()) {
+                    toast("Copy a media link first.");
+                    return;
+                }
+                input.setText(LinkLogic.cleanUrl(clip));
+            }
+            analyze();
+        });
+        card.addView(goButton, ui.matchWrap());
+        card.addView(ui.spacer(this, 9));
+        TextView hint = ui.text(this, "⚡  Paste a link  ·  Choose video or audio  ·  Downloads continue in background", 11, ui.muted, false);
+        hint.setGravity(Gravity.CENTER);
+        card.addView(hint, ui.matchWrap());
+        page.addView(card);
+
+        LinearLayout chips = ui.row(this);
+        addFilter(chips, "All", null);
+        addFilter(chips, "Video", LinkLogic.VIDEO);
+        addFilter(chips, "Audio", LinkLogic.AUDIO);
+        addFilter(chips, "Image", LinkLogic.IMAGE);
+        chips.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+        Button find = iconButton("⌕");
+        find.setContentDescription("Search files");
+        find.setOnClickListener(v -> {
+            searchOpen = !searchOpen;
+            if (!searchOpen) search = "";
+            show(HOME);
+        });
+        chips.addView(find, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        Button sort = iconButton("⇅");
+        sort.setContentDescription("Sort files");
+        sort.setOnClickListener(v -> showSortDialog());
+        chips.addView(sort, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        page.addView(chips);
+        page.addView(ui.spacer(this, 8));
+
+        if (searchOpen) {
+            EditText box = new EditText(this);
+            box.setHint("Search files");
+            box.setHintTextColor(ui.muted);
+            box.setTextColor(ui.text);
+            box.setSingleLine(true);
+            box.setBackground(ui.rounded(ui.surface2, 14, this));
+            box.setPadding(dp(14), dp(10), dp(14), dp(10));
+            box.setText(search);
+            box.setSelection(search.length());
+            box.addTextChangedListener(watch(s -> { search = s; refreshList(true); }));
+            page.addView(box, ui.matchWrap());
+            page.addView(ui.spacer(this, 10));
+        }
+
+        listBox = new LinearLayout(this);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        page.addView(listBox, ui.matchWrap());
+        refreshList(true);
+    }
+
+    private void addFilter(LinearLayout row, String label, String value) {
+        boolean sel = value == null ? filter == null : value.equals(filter);
+        Button b = chip(label, sel);
+        b.setOnClickListener(v -> { filter = value; show(HOME); });
+        row.addView(b);
+    }
+
+    private void showSortDialog() {
+        String[] labels = {"Newest", "Oldest", "Name A-Z", "Largest", "Smallest"};
+        String[] values = {"newest", "oldest", "name", "size_desc", "size_asc"};
+        int checked = java.util.Arrays.asList(values).indexOf(prefs.downloadSort());
+        new AlertDialog.Builder(this)
+            .setTitle("Sort files")
+            .setSingleChoiceItems(labels, checked, (d, which) -> {
+                prefs.setDownloadSort(values[which]);
+                d.dismiss();
+                refreshList(true);
+            })
+            .show();
+    }
+
+    /** Rebuilds only the file list, and only when something changed, so typing is never lost. */
+    private void refreshList(boolean force) {
+        if (listBox == null) return;
+        List<Db.Item> items = db.list(filter, search, false, 0, prefs.downloadSort());
+        StringBuilder sig = new StringBuilder();
+        for (Db.Item it : items) {
+            sig.append(it.id).append(it.status).append(it.downloaded).append(it.filename)
+                .append(it.error).append(';');
+        }
+        if (!force && sig.toString().equals(listSignature)) return;
+        listSignature = sig.toString();
+        listBox.removeAllViews();
+
+        if (selectMode) listBox.addView(selectionBar());
+        if (items.isEmpty()) {
+            LinearLayout empty = ui.card(this);
+            empty.addView(ui.text(this, search.isEmpty() ? "No files yet" : "Nothing found",
+                16, ui.text, true));
+            empty.addView(ui.spacer(this, 4));
+            empty.addView(ui.text(this, search.isEmpty()
+                ? "Copy a link and tap Paste and download." : "Try another name.",
+                14, ui.muted, false));
+            listBox.addView(empty);
+            return;
+        }
+        for (Db.Item it : items) if (it.isActive()) listBox.addView(fileCard(it));
+        for (Db.Item it : items) if (!it.isActive()) listBox.addView(fileCard(it));
+    }
+
+    private View selectionBar() {
+        LinearLayout bar = ui.row(this);
+        bar.addView(ui.text(this, selectedIds.size() + " selected", 15, ui.text, true), ui.weight(1f));
+        Button del = chip("Delete", false);
+        del.setTextColor(ui.danger);
+        del.setOnClickListener(v -> confirmMultiDelete());
+        bar.addView(del);
+        Button cancel = chip("Cancel", false);
+        cancel.setOnClickListener(v -> {
+            selectMode = false;
+            selectedIds.clear();
+            refreshList(true);
+        });
+        bar.addView(cancel);
+        bar.setPadding(0, 0, 0, dp(8));
+        return bar;
+    }
+
+    private View fileCard(Db.Item it) {
+        boolean picked = selectMode && selectedIds.contains(it.id);
+        LinearLayout card = ui.card(this);
+        card.setPadding(dp(14), dp(12), dp(6), dp(12));
+        if (picked) {
+            GradientDrawable g = ui.rounded(ui.surface2, 18, this);
+            g.setStroke(dp(2), ui.accent);
+            card.setBackground(g);
+        }
+        LinearLayout row = ui.row(this);
+        TextView icon = ui.text(this, picked ? "✓"
+            : LinkLogic.VIDEO.equals(it.kind) ? "▶" : LinkLogic.AUDIO.equals(it.kind) ? "♪"
+            : LinkLogic.IMAGE.equals(it.kind) ? "▦" : "▤", 18, ui.accent, true);
+        icon.setGravity(Gravity.CENTER);
+        row.addView(icon, new LinearLayout.LayoutParams(dp(30), dp(30)));
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.setPadding(dp(10), 0, dp(6), 0);
+        TextView name = ui.text(this, it.filename, 15, ui.text, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(name);
+        texts.addView(ui.text(this, statusLine(it), 12, ui.muted, false));
+        row.addView(texts, ui.weight(1f));
+        if (!selectMode) {
+            if (!Db.COMPLETED.equals(it.status)) {
+                boolean running = Db.DOWNLOADING.equals(it.status) || Db.QUEUED.equals(it.status);
+                String label = running ? "Pause" : Db.PAUSED.equals(it.status) ? "Resume" : "Retry";
+                Button act = chip(label, false);
+                act.setOnClickListener(v -> {
+                    if (running) pauseItem(it);
+                    else resumeItem(it);
+                });
+                row.addView(act);
+            }
+            Button more = iconButton("⋮");
+            more.setContentDescription("More options for " + it.filename);
+            more.setOnClickListener(v -> showFileMenu(it));
+            row.addView(more, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        }
+        card.addView(row);
+
+        if (it.isActive()) {
+            int pct = YtDlpMediaEngine.isRequest(it.extra)
+                ? (int) Math.max(0, Math.min(100, it.downloaded)) : it.percent();
+            ProgressBar bar = progressBar(Math.max(0, pct));
+            bar.setIndeterminate(pct < 0 && Db.DOWNLOADING.equals(it.status));
+            LinearLayout.LayoutParams blp = ui.matchWrap();
+            blp.setMargins(0, dp(6), dp(8), 0);
+            card.addView(bar, blp);
+        }
+        if (!it.error.isEmpty()) {
+            card.addView(ui.spacer(this, 4));
+            card.addView(ui.text(this, it.error, 12,
+                Db.FAILED.equals(it.status) ? ui.danger : ui.accent, false));
+        }
+
+        card.setOnClickListener(v -> {
+            if (selectMode) toggleSelected(it.id);
+            else if (Db.COMPLETED.equals(it.status)) openItem(it);
+        });
+        card.setOnLongClickListener(v -> {
+            selectMode = true;
+            toggleSelected(it.id);
+            return true;
+        });
+        return card;
+    }
+
+    private void toggleSelected(long id) {
+        if (!selectedIds.remove(id)) selectedIds.add(id);
+        refreshList(true);
+    }
+
+    private String statusLine(Db.Item it) {
+        String label = LinkLogic.kindLabel(it.kind);
+        switch (it.status) {
+            case Db.DOWNLOADING: {
+                int pct = YtDlpMediaEngine.isRequest(it.extra)
+                    ? (int) Math.max(0, Math.min(100, it.downloaded)) : it.percent();
+                return (pct >= 0 ? pct + "%" : LinkLogic.formatSize(it.downloaded))
+                    + (it.speed > 0 ? "  •  " + LinkLogic.formatSize(it.speed) + "/s" : "");
+            }
+            case Db.QUEUED: return "Waiting";
+            case Db.PAUSED: return YtDlpMediaEngine.isRequest(it.extra)
+                ? "Paused · restarts from the beginning" : "Paused at " + LinkLogic.formatSize(it.downloaded);
+            case Db.COMPLETED: return label + "  •  " + LinkLogic.formatSize(it.total);
+            case Db.FAILED: return label + "  •  Failed";
+            case Db.CANCELLED: return label + "  •  Cancelled";
+            default: return label;
+        }
+    }
+
+    private void pauseItem(Db.Item it) {
+        DownloadService.pause(this, it.id);
+        handler.postDelayed(() -> refreshList(true), 400);
+    }
+
+    private void resumeItem(Db.Item it) {
+        Db.Item fresh = db.getItem(it.id);
+        if (fresh == null) return;
+        if (Db.CANCELLED.equals(fresh.status)) fresh.downloaded = 0;
+        fresh.status = Db.QUEUED;
+        fresh.error = "";
+        db.update(fresh);
+        DownloadService.start(this, fresh.id);
+        refreshList(true);
+    }
+
+    private void showFileMenu(Db.Item it) {
+        LinearLayout box = openSheet(it.filename);
+        if (Db.COMPLETED.equals(it.status)) {
+            boolean media = LinkLogic.VIDEO.equals(it.kind) || LinkLogic.AUDIO.equals(it.kind);
+            sheetRow(box, media ? "Play" : "Open", false, () -> openItem(it));
+            sheetRow(box, "Share", false, () -> shareItem(it));
+            sheetRow(box, "Rename", false, () -> renameItem(it));
+            if (media && !it.uri.isEmpty()) sheetRow(box, "Open in Studio", false, () -> {
+                studioUri = Uri.parse(it.uri);
+                studioName = it.filename;
+                studioKind = it.kind;
+                toolsResult = "";
+                show(STUDIO);
+            });
+        } else if (Db.DOWNLOADING.equals(it.status) || Db.QUEUED.equals(it.status)) {
+            sheetRow(box, "Pause", false, () -> pauseItem(it));
+            sheetRow(box, "Cancel download", true, () -> confirmCancel(it));
+        } else {
+            sheetRow(box, Db.PAUSED.equals(it.status) ? "Resume" : "Retry", false, () -> resumeItem(it));
+        }
+        sheetRow(box, "Delete", true, () -> confirmDelete(it));
+        sheet.show();
+    }
+
+    // ------------------------------------------------------------- Bottom sheet
+
+    private LinearLayout openSheet(String title) {
+        dismissSheet();
+        sheet = new Dialog(this);
+        sheet.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(18), dp(18), dp(18), dp(22));
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(ui.surface);
+        float r = dp(24);
+        g.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});
+        scroll.setBackground(g);
+        TextView t = ui.text(this, title, 16, ui.text, true);
+        t.setMaxLines(3);
+        box.addView(t);
+        box.addView(ui.spacer(this, 8));
+        scroll.addView(box);
+        sheet.setContentView(scroll);
+        Window w = sheet.getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        w.setGravity(Gravity.BOTTOM);
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        return box;
+    }
+
+    private void sheetRow(LinearLayout box, String label, boolean danger, Runnable action) {
+        Button b = ui.ghostButton(this, label);
+        b.setTextSize(15);
+        b.setTextColor(danger ? ui.danger : ui.text);
+        b.setOnClickListener(v -> { dismissSheet(); action.run(); });
+        LinearLayout.LayoutParams lp = ui.matchWrap();
+        lp.setMargins(0, dp(8), 0, 0);
+        box.addView(b, lp);
+    }
+
+    private void dismissSheet() {
+        if (sheet != null && sheet.isShowing()) sheet.dismiss();
+        sheet = null;
+    }
+
+    // ------------------------------------------------------------- Analyze and download
+
+    private void analyze() {
+        if (analyzing || bg.isShutdown()) return;
+        analyzing = true;
+        if (goButton != null) {
+            goButton.setEnabled(false);
+            goButton.setText("Checking link...");
+        }
+        final String url = urlText;
+        bg.execute(() -> {
+            YtDlpMediaEngine.Info platformInfo = null;
+            String ext = LinkLogic.extensionOf(url);
+            boolean direct = LinkLogic.VIDEO.equals(LinkLogic.kindForExtension(ext))
+                || LinkLogic.AUDIO.equals(LinkLogic.kindForExtension(ext))
+                || Hls.isHlsUrl(url) || Dash.isDashUrl(url);
+            if (!direct && LinkLogic.isValidHttpUrl(url)) {
+                platformInfo = YtDlpMediaEngine.inspect(getApplicationContext(), url);
+            }
+            Analyzer.Result r = null;
+            if (platformInfo == null || !platformInfo.ok) r = Analyzer.analyze(url);
+            final YtDlpMediaEngine.Info detected = platformInfo;
+            final Analyzer.Result fallback = r;
+            runOnUiThread(() -> {
+                analyzing = false;
+                if (isFinishing() || isDestroyed()) return;
+                if (goButton != null) {
+                    goButton.setEnabled(true);
+                    goButton.setText("↓  Download");
+                }
+                if (detected != null && detected.ok) showPlatformResultSheet(detected);
+                else if (fallback != null && fallback.ok) showResultSheet(fallback);
+                else if (detected != null && !detected.message.isEmpty()) {
+                    LinearLayout box = openSheet("Platform link unavailable");
+                    box.addView(ui.text(this, detected.message, 14, ui.muted, false));
+                    if (fallback != null && !fallback.message.isEmpty()) {
+                        box.addView(ui.spacer(this, 8));
+                        box.addView(ui.text(this, fallback.message, 12, ui.muted, false));
+                    }
+                    sheet.show();
+                } else if (fallback != null) showResultSheet(fallback);
+            });
+        });
+    }
+
+    private void showPlatformResultSheet(YtDlpMediaEngine.Info info) {
+        String title = info.title == null || info.title.trim().isEmpty() ? info.provider : info.title;
+        LinearLayout box = openSheet(title);
+        String source = info.provider == null || info.provider.isEmpty() ? "Online platform" : info.provider;
+        String meta = source + "  •  Online formats detected";
+        if (info.duration > 0) meta += "  •  " + LinkLogic.formatDuration(info.duration * 1000L);
+        box.addView(ui.text(this, meta, 12, ui.muted, false));
+        box.addView(ui.spacer(this, 12));
+
+        if (!info.videos.isEmpty()) {
+            box.addView(ui.text(this, "VIDEO", 14, ui.accent, true));
+            box.addView(ui.spacer(this, 6));
+            box.addView(ui.text(this,
+                "Choose one of the real video qualities returned by the platform. Separate audio is merged when needed.",
+                12, ui.muted, false));
+            for (int i = 0; i < info.videos.size(); i++) {
+                YtDlpMediaEngine.VideoOption option = info.videos.get(i);
+                Button b = i == 0 ? ui.primaryButton(this,
+                    (i == 0 ? "Best quality  •  " : "") + option.label)
+                    : ui.ghostButton(this, option.label);
+                b.setTextSize(13);
+                b.setMinHeight(dp(42));
+                b.setOnClickListener(v -> startYtDlpDownload(info, option, null));
+                LinearLayout.LayoutParams lp = ui.matchWrap();
+                lp.setMargins(0, dp(6), 0, 0);
+                box.addView(b, lp);
+            }
+            box.addView(ui.spacer(this, 16));
+        }
+
+        if (!info.audios.isEmpty()) {
+            box.addView(ui.text(this, "AUDIO ONLY", 14, ui.accent, true));
+            box.addView(ui.spacer(this, 5));
+            box.addView(ui.text(this,
+                "Zyro Downloader fetches the platform's audio-only stream. It does not download the video for this option.",
+                12, ui.muted, false));
+            YtDlpMediaEngine.AudioOption best = info.audios.get(0);
+            box.addView(ui.spacer(this, 8));
+            box.addView(ui.text(this, best.label, 12, ui.muted, false));
+            LinearLayout formats = ui.row(this);
+            String[] names = {"MP3", "M4A", "WAV", "OPUS"};
+            String[] values = {"mp3", "m4a", "wav", "opus"};
+            for (int i = 0; i < values.length; i++) {
+                final String format = values[i];
+                Button b = ui.ghostButton(this, names[i]);
+                b.setTextSize(12);
+                b.setMinWidth(0);
+                b.setMinimumWidth(0);
+                b.setMinHeight(dp(38));
+                b.setPadding(dp(8), dp(2), dp(8), dp(2));
+                b.setOnClickListener(v -> startYtDlpDownload(info, null, format));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                lp.setMargins(dp(2), dp(8), dp(2), 0);
+                formats.addView(b, lp);
+            }
+            box.addView(formats);
+        }
+        sheet.show();
+    }
+
+    private void startYtDlpDownload(YtDlpMediaEngine.Info info,
+                                    YtDlpMediaEngine.VideoOption video, String audioFormat) {
+        String extra;
+        Db.Item it = new Db.Item();
+        it.url = info.url;
+        if (video != null) {
+            extra = YtDlpMediaEngine.videoExtra(video);
+            String ext = YtDlpMediaEngine.videoOutputExtension(video);
+            it.filename = LinkLogic.sanitizeFileName((info.title == null || info.title.trim().isEmpty()
+                ? "Zyro-Downloader-video" : info.title) + (video.height > 0 ? "-" + video.height + "p" : "") + "." + ext);
+            it.kind = LinkLogic.VIDEO;
+            it.mime = "mp4".equals(ext) ? "video/mp4" : "m4v".equals(ext) ? "video/x-m4v"
+                : "webm".equals(ext) ? "video/webm" : "video/x-matroska";
+        } else {
+            if (info.audios.isEmpty()) { toast("No audio-only format is available for this link."); return; }
+            extra = YtDlpMediaEngine.audioExtra(info.audios.get(0), audioFormat);
+            String format = audioFormat == null ? "mp3" : audioFormat;
+            it.filename = LinkLogic.sanitizeFileName((info.title == null || info.title.trim().isEmpty()
+                ? "Zyro-Downloader-audio" : info.title) + "." + format);
+            it.kind = LinkLogic.AUDIO;
+            it.mime = "mp3".equals(format) ? "audio/mpeg" : "m4a".equals(format) ? "audio/mp4"
+                : "wav".equals(format) ? "audio/wav" : "audio/ogg";
+        }
+        long expectedBytes = video != null ? video.size : (info.audios.isEmpty() ? -1 : info.audios.get(0).size);
+        java.io.File tempRoot = getExternalFilesDir(null);
+        if (expectedBytes > 0 && tempRoot != null) {
+            long free = tempRoot.getUsableSpace();
+            // Keep 512 MiB headroom for muxing and metadata; no arbitrary file-size cap.
+            if (expectedBytes > Math.max(0L, free - (512L * 1024L * 1024L))) {
+                toast("Not enough free storage for this format. Free space or choose a smaller quality.");
+                return;
+            }
+        }
+        if (db.hasActiveUrl(it.url, extra)) {
+            toast("This selected format is already downloading.");
+            return;
+        }
+        it.extra = extra;
+        it.total = -1;
+        it.status = Db.QUEUED;
+        db.insert(it);
+        DownloadService.start(this, it.id);
+        toast("Online download added to queue.");
+        afterQueued();
+    }
+
+    private void showResultSheet(Analyzer.Result r) {
+        if (!r.ok) {
+            LinearLayout box = openSheet("Cannot download this link");
+            box.addView(ui.text(this, r.message, 14, ui.muted, false));
+            sheet.show();
+            return;
+        }
+        String title = r.title != null && !r.title.trim().isEmpty() ? r.title : r.filename;
+        LinearLayout box = openSheet(title);
+        String details = LinkLogic.kindLabel(r.kind)
+            + (r.isHls || r.isDash ? "  •  Stream" : "  •  " + LinkLogic.formatSize(r.size))
+            + (r.source == null || r.source.isEmpty() ? "" : "  •  " + r.source);
+        box.addView(ui.text(this, details, 13, ui.muted, false));
+        if (db.hasCompletedUrl(r.url)) {
+            box.addView(ui.text(this, "Already downloaded once. This saves a new copy.", 13, ui.accent, false));
+        }
+        box.addView(ui.spacer(this, 12));
+        if (r.isHls) {
+            box.addView(hlsChoiceCard("Video", r, r.videoVariants, false));
+            box.addView(hlsChoiceCard("Audio only", r, r.audioVariants, true));
+        } else if (r.isDash) {
+            box.addView(dashChoiceCard("Video", r, r.dashVideo, false));
+            box.addView(dashChoiceCard("Audio only", r, r.dashAudio, true));
+        } else {
+            Button main = ui.primaryButton(this, "Download "
+                + LinkLogic.kindLabel(r.kind).toLowerCase(java.util.Locale.US));
+            main.setOnClickListener(v -> startDownload(r, false));
+            box.addView(main, ui.matchWrap());
+            String ext = LinkLogic.extensionOf(r.filename).toLowerCase(java.util.Locale.US);
+            if (LinkLogic.VIDEO.equals(r.kind)
+                    && (ext.equals("mp4") || ext.equals("m4v") || ext.equals("mov"))) {
+                Button audio = ui.ghostButton(this, "Audio only (M4A)");
+                audio.setOnClickListener(v -> startDownload(r, true));
+                LinearLayout.LayoutParams lp = ui.matchWrap();
+                lp.setMargins(0, dp(10), 0, 0);
+                box.addView(audio, lp);
+            }
+        }
+        sheet.show();
+    }
+
+    private void afterQueued() {
+        dismissSheet();
+        urlText = "";
+        filter = null;
+        show(HOME);
+    }
+
+    private void startDownload(Analyzer.Result r, boolean audioOnly) {
+        if (db.hasActiveUrl(r.url)) {
+            toast("This link is already downloading.");
+            afterQueued();
+            return;
+        }
+        Db.Item it = new Db.Item();
+        it.url = r.url;
+        it.filename = r.filename;
+        it.kind = r.kind;
+        it.mime = r.mime;
+        it.total = r.size;
+        it.extra = audioOnly ? DownloadService.AUDIO_ONLY + "|Original" : "Original";
+        it.status = Db.QUEUED;
+        db.insert(it);
+        DownloadService.start(this, it.id);
+        toast(audioOnly ? "Downloading. The audio is saved when it finishes." : "Download started");
+        afterQueued();
+    }
+
+    private View hlsChoiceCard(String title, Analyzer.Result r,
+                               java.util.List<Hls.Variant> variants, boolean audio) {
+        LinearLayout card = ui.card(this);
+        TextView t = ui.text(this, title, 18, ui.text, true);
+        t.setLetterSpacing(0.08f);
+        card.addView(t);
+        card.addView(ui.spacer(this, 6));
+        if (variants.isEmpty()) {
+            card.addView(ui.text(this, audio
+                ? "This stream has no separate audio track. Download the video, then use "
+                    + "Studio > Video to audio."
+                : "No video quality is offered by this stream.",
+                14, ui.muted, false));
+            return card;
+        }
+        card.addView(ui.text(this, audio
+            ? "Separate audio tracks offered by the source:"
+            : "Choose a quality. Best quality is first:",
+            14, ui.muted, false));
+        boolean first = true;
+        for (Hls.Variant v : variants) {
+            card.addView(ui.spacer(this, 10));
+            StringBuilder label = new StringBuilder();
+            if (!audio && first) label.append("Best quality  •  ");
+            label.append(v.label);
+            if (v.width > 0 && v.height > 0) label.append("  (").append(v.width).append("x").append(v.height).append(")");
+            if (v.bandwidth > 0) label.append("  •  ")
+                .append(String.format(java.util.Locale.US, "%.1f Mbps", v.bandwidth / 1_000_000.0));
+            if (v.estimatedSize > 0) label.append("  •  ~").append(LinkLogic.formatSize(v.estimatedSize));
+            if (v.durationSec > 0) label.append("  •  ").append(LinkLogic.formatDuration((long) (v.durationSec * 1000)));
+            if (v.codecs != null && !v.codecs.isEmpty()) label.append("\n").append(v.codecs);
+            boolean usable = !v.encrypted && !v.live;
+            Button b = first && usable ? ui.primaryButton(this, label.toString())
+                : ui.ghostButton(this, label.toString());
+            b.setTextSize(14);
+            if (!usable) {
+                b.setEnabled(false);
+                b.setText(label + (v.encrypted ? "  (encrypted)" : "  (live)"));
+            } else {
+                ui.pressEffect(b);
+                b.setOnClickListener(view -> startHlsDownload(r, v, audio));
+            }
+            card.addView(b, ui.matchWrap());
+            first = false;
+        }
+        return card;
+    }
+
+
+    private View dashChoiceCard(String title, Analyzer.Result r,
+                                java.util.List<Dash.Representation> reps, boolean audio) {
+        LinearLayout card = ui.card(this);
+        TextView t = ui.text(this, title, 18, ui.text, true);
+        t.setLetterSpacing(0.08f);
+        card.addView(t);
+        card.addView(ui.spacer(this, 6));
+        if (reps.isEmpty()) {
+            card.addView(ui.text(this, audio
+                ? "This stream has no separate audio track."
+                : "No video quality is offered by this stream.",
+                14, ui.muted, false));
+            return card;
+        }
+        card.addView(ui.text(this, audio
+            ? "Separate audio tracks offered by the source:"
+            : "Choose a quality. Best quality is first. DASH video is the video track only; "
+                + "sound is the separate audio below.",
+            14, ui.muted, false));
+        boolean first = true;
+        for (Dash.Representation rep : reps) {
+            card.addView(ui.spacer(this, 10));
+            StringBuilder label = new StringBuilder();
+            if (!audio && first) label.append("Best quality  •  ");
+            label.append(rep.label);
+            if (rep.width > 0 && rep.height > 0) {
+                label.append("  (").append(rep.width).append("x").append(rep.height).append(")");
+            }
+            if (rep.frameRate > 0) {
+                label.append("  •  ").append(Math.round(rep.frameRate)).append(" fps");
+            }
+            if (rep.bandwidth > 0) {
+                label.append(audio
+                    ? "  •  " + Math.round(rep.bandwidth / 1000.0) + " kbps"
+                    : "  •  " + String.format(java.util.Locale.US, "%.1f Mbps", rep.bandwidth / 1_000_000.0));
+            }
+            if (rep.audioSamplingRate > 0) {
+                label.append("  •  ").append(rep.audioSamplingRate).append(" Hz");
+            }
+            if (rep.lang != null && !rep.lang.isEmpty()) label.append("  •  ").append(rep.lang);
+            if (rep.estimatedSize > 0) label.append("  •  ~").append(LinkLogic.formatSize(rep.estimatedSize));
+            if (rep.codecs != null && !rep.codecs.isEmpty()) label.append("\n").append(rep.codecs);
+            boolean usable = !rep.unsupported;
+            Button b = first && usable ? ui.primaryButton(this, label.toString())
+                : ui.ghostButton(this, label.toString());
+            b.setTextSize(14);
+            if (!usable) {
+                b.setEnabled(false);
+                b.setText(label + "\n(not supported)");
+            } else {
+                ui.pressEffect(b);
+                b.setOnClickListener(view -> startDashDownload(r, rep, audio));
+            }
+            card.addView(b, ui.matchWrap());
+            first = false;
+        }
+        return card;
+    }
+
+    private void startDashDownload(Analyzer.Result r, Dash.Representation rep, boolean audio) {
+        if (db.hasActiveUrl(r.url)) {
+            toast("This link is already downloading.");
+            afterQueued();
+            return;
+        }
+        Db.Item it = new Db.Item();
+        it.url = r.url;
+        String ext = rep.segmentExt == null || rep.segmentExt.isEmpty() ? "mp4" : rep.segmentExt;
+        String suffix = audio ? "-audio" : (rep.height > 0 ? "-" + rep.height + "p" : "");
+        it.filename = LinkLogic.sanitizeFileName(r.filename + suffix) + "." + ext;
+        it.kind = audio ? LinkLogic.AUDIO : LinkLogic.VIDEO;
+        it.mime = audio ? ("webm".equals(ext) ? "audio/webm" : "audio/mp4")
+            : ("webm".equals(ext) ? "video/webm" : "video/mp4");
+        it.total = rep.estimatedSize;
+        it.extra = "dash:" + rep.id + "|" + rep.label;
+        it.status = Db.QUEUED;
+        db.insert(it);
+        DownloadService.start(this, it.id);
+        toast("Download started");
+        afterQueued();
+    }
+
+    private void startHlsDownload(Analyzer.Result r, Hls.Variant v, boolean audio) {
+        if (db.hasActiveUrl(v.url)) {
+            toast("This link is already downloading.");
+            afterQueued();
+            return;
+        }
+        Db.Item it = new Db.Item();
+        it.url = v.url;
+        String ext = v.segmentExt == null || v.segmentExt.isEmpty() ? "ts" : v.segmentExt;
+        String suffix = audio ? "-audio" : (v.height > 0 ? "-" + v.height + "p" : "");
+        it.filename = LinkLogic.sanitizeFileName(r.filename + suffix) + "." + ext;
+        it.kind = audio ? LinkLogic.AUDIO : LinkLogic.VIDEO;
+        it.mime = "mp4".equals(ext) ? (audio ? "audio/mp4" : "video/mp4")
+            : "aac".equals(ext) ? "audio/aac"
+            : "mp3".equals(ext) ? "audio/mpeg"
+            : "video/mp2t";
+        it.total = v.estimatedSize;
+        it.extra = v.label;
+        it.status = Db.QUEUED;
+        db.insert(it);
+        DownloadService.start(this, it.id);
+        toast("Download started");
+        afterQueued();
+    }
+
+    // ------------------------------------------------------------- File actions
+
+    private void openItem(Db.Item it) {
+        if (it.uri == null || it.uri.isEmpty()) { toast("File not found."); return; }
+        suppressBackgroundPause = true;
+        if (LinkLogic.VIDEO.equals(it.kind) || LinkLogic.AUDIO.equals(it.kind)) {
+            Intent i = new Intent(this, LinkLogic.VIDEO.equals(it.kind)
+                ? VideoPlayerActivity.class : AudioPlayerActivity.class);
+            i.putExtra("uri", it.uri);
+            i.putExtra("title", it.filename);
+            startActivity(i);
+        } else {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.parse(it.uri), it.mime.isEmpty() ? "*/*" : it.mime);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            try { startActivity(i); }
+            catch (Exception e) { toast("No app can open this file."); }
+        }
+    }
+
+    private void shareItem(Db.Item it) {
+        if (it.uri == null || it.uri.isEmpty()) { toast("File not found."); return; }
+        suppressBackgroundPause = true;
+        Intent i = new Intent(Intent.ACTION_SEND);
+        i.setType(it.mime.isEmpty() ? "*/*" : it.mime);
+        i.putExtra(Intent.EXTRA_STREAM, Uri.parse(it.uri));
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivity(Intent.createChooser(i, "Share file")); }
+        catch (Exception e) { toast("Sharing is not available."); }
+    }
+
+    private void renameItem(Db.Item it) {
+        EditText input = new EditText(this);
+        input.setText(it.filename);
+        input.setSelection(it.filename.length());
+        new AlertDialog.Builder(this)
+            .setTitle("Rename file")
+            .setView(input)
+            .setPositiveButton("Rename", (d, w) -> {
+                String name = LinkLogic.sanitizeFileName(input.getText().toString());
+                if (name.isEmpty()) { toast("Name cannot be empty."); return; }
+                String oldExt = LinkLogic.extensionOf(it.filename);
+                if (LinkLogic.extensionOf(name).isEmpty() && !oldExt.isEmpty()) name = name + "." + oldExt;
+                boolean ok = true;
+                if (!it.uri.isEmpty()) {
+                    Uri uri = Uri.parse(it.uri);
+                    if (SafStorage.isSafDocument(uri)) {
+                        ok = SafStorage.rename(this, uri, name);
+                    } else {
+                        try {
+                            ContentValues v = new ContentValues();
+                            v.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
+                            ok = getContentResolver().update(uri, v, null, null) > 0;
+                        } catch (Exception e) { ok = false; }
+                    }
+                }
+                if (ok) {
+                    it.filename = name;
+                    db.update(it);
+                    toast("Renamed");
+                } else toast("This file could not be renamed.");
+                refreshList(true);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void confirmCancel(Db.Item it) {
+        new AlertDialog.Builder(this)
+            .setTitle("Cancel download?")
+            .setMessage(it.filename)
+            .setPositiveButton("Cancel download", (d, w) -> {
+                DownloadService.cancel(this, it.id);
+                handler.postDelayed(() -> refreshList(true), 400);
+            })
+            .setNegativeButton("Keep", null)
+            .show();
+    }
+
+    private void confirmDelete(Db.Item it) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this)
+            .setTitle("Delete?")
+            .setMessage(it.filename)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton(Db.COMPLETED.equals(it.status) ? "Delete file" : "Delete", (d, w) -> {
+                deleteItem(it, true);
+                refreshList(true);
+            });
+        if (Db.COMPLETED.equals(it.status)) {
+            b.setNeutralButton("Only remove from list", (d, w) -> {
+                deleteItem(it, false);
+                refreshList(true);
+            });
+        }
+        b.show();
+    }
+
+    private void confirmMultiDelete() {
+        if (selectedIds.isEmpty()) { toast("Select a file first."); return; }
+        new AlertDialog.Builder(this)
+            .setTitle("Delete " + selectedIds.size() + " item(s)?")
+            .setPositiveButton("Delete files", (d, w) -> deleteSelected(true))
+            .setNeutralButton("Only remove from list", (d, w) -> deleteSelected(false))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void deleteSelected(boolean files) {
+        for (Long id : new ArrayList<>(selectedIds)) {
+            Db.Item it = db.getItem(id);
+            if (it != null) deleteItem(it, files);
+        }
+        selectedIds.clear();
+        selectMode = false;
+        refreshList(true);
+    }
+
+    /** deleteFile=false removes only the list entry; the file stays. */
+    private void deleteItem(Db.Item it, boolean deleteFile) {
+        DownloadService.cancel(this, it.id);
+        if (deleteFile && it.uri != null && !it.uri.isEmpty()) {
+            Uri uri = Uri.parse(it.uri);
+            boolean ok = SafStorage.isSafDocument(uri) && SafStorage.delete(this, uri);
+            if (!ok) {
+                try { getContentResolver().delete(uri, null, null); }
+                catch (Exception ignored) { }
+            }
+        }
+        DownloadService.partialFile(this, it.id).delete();
+        new java.io.File(DownloadService.partialFile(this, it.id).getAbsolutePath() + ".meta").delete();
+        db.delete(it.id);
+    }
+
+    // ------------------------------------------------------------- Zyro Downloader Studio
+
+    private void buildStudio(LinearLayout page) {
+        page.addView(titleBar("Zyro Downloader Studio"));
+        if (studioUri != null) {
+            LinearLayout sel = ui.card(this);
+            sel.addView(ui.text(this, "Selected file", 13, ui.accent, true));
+            sel.addView(ui.text(this, studioName, 15, ui.text, true));
+            page.addView(sel);
+        }
+        if (!toolsResult.isEmpty()) {
+            LinearLayout card = ui.card(this);
+            card.addView(ui.text(this, toolsResult, 14, ui.text, false));
+            page.addView(card);
+        }
+        section(page, "Video Studio  •  Offline");
+        tiles(page, new String[]{"♪\nVideo to audio", "▣\nPhoto from video", "✂\nTrim video",
+                "∅\nMute video", "⇄\nChange sound", "▤\nCompress video", "字幕\nCaption Studio"},
+            new int[]{T_EXTRACT, T_PHOTO, T_TRIM_VIDEO, T_MUTE, T_SOUND, T_COMPRESS_VIDEO, T_CAPTIONS});
+        section(page, "Audio Studio  •  Offline");
+        tiles(page, new String[]{"✂\nTrim audio", "⊕\nJoin audio", "♫\nSet ringtone", "♬\nNoise cleanup", "⇄\nAudio converter"},
+            new int[]{T_TRIM_AUDIO, T_JOIN, T_RING, T_AUDIO_CLEAN, T_AUDIO_CONVERT});
+        section(page, "Info");
+        tiles(page, new String[]{"ⓘ\nFile info"}, new int[]{T_INFO});
+    }
+
+    private void section(LinearLayout page, String title) {
+        TextView t = ui.text(this, title, 14, ui.muted, true);
+        t.setPadding(0, dp(6), 0, dp(8));
+        page.addView(t);
+    }
+
+    private void tiles(LinearLayout page, String[] labels, int[] tools) {
+        for (int i = 0; i < labels.length; i += 2) {
+            LinearLayout row = ui.row(this);
+            for (int k = i; k < i + 2; k++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(88), 1f);
+                lp.setMargins(k == i ? 0 : dp(5), 0, k == i ? dp(5) : 0, dp(10));
+                if (k >= labels.length) {
+                    row.addView(new View(this), lp);
+                    continue;
+                }
+                final int tool = tools[k];
+                Button b = ui.ghostButton(this, labels[k]);
+                b.setTextColor(ui.text);
+                b.setOnClickListener(v -> startTool(tool));
+                ui.pressEffect(b);
+                row.addView(b, lp);
+            }
+            page.addView(row);
+        }
+    }
+
+    private String kindFor(int tool) {
+        if (tool == T_INFO) return "";
+        if (tool == T_TRIM_AUDIO || tool == T_JOIN || tool == T_RING || tool == T_AUDIO_CLEAN
+                || tool == T_AUDIO_CONVERT) return LinkLogic.AUDIO;
+        return LinkLogic.VIDEO;
+    }
+
+    private void startTool(int tool) {
+        if (tool == T_RING && !Settings.System.canWrite(this)) {
+            new AlertDialog.Builder(this)
+                .setTitle("Permission needed")
+                .setMessage("To set a ringtone, allow Zyro Downloader to change system settings, then come back.")
+                .setPositiveButton("Open settings", (d, w) -> {
+                    suppressBackgroundPause = true;
+                    try {
+                        startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                            Uri.parse("package:" + getPackageName())));
+                    } catch (Exception e) { toast("Could not open settings."); }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+            return;
+        }
+        pendingTool = tool;
+        firstUri = null;
+        String kind = kindFor(tool);
+        if (studioUri != null && (kind.isEmpty() || kind.equals(studioKind))) onFirstFile(studioUri);
+        else pickFile(kind);
+    }
+
+    private void pickFile(String kind) {
+        suppressBackgroundPause = true;
+        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        if (LinkLogic.VIDEO.equals(kind)) i.setType("video/*");
+        else if (LinkLogic.AUDIO.equals(kind)) i.setType("audio/*");
+        else {
+            i.setType("*/*");
+            i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "audio/*"});
+        }
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try { startActivityForResult(i, PICK_FILE); }
+        catch (Exception e) { toast("No file picker found."); }
+    }
+
+    @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != PICK_FILE) return;
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            firstUri = null;
+            return;
+        }
+        Uri uri = data.getData();
+        if (firstUri == null) {
+            onFirstFile(uri);
+            return;
+        }
+        final Uri first = firstUri;
+        final int tool = pendingTool;
+        firstUri = null;
+        if (tool == T_SOUND) runTool(() -> MediaTools.changeSound(this, first, uri));
+        else if (tool == T_JOIN) runTool(() -> MediaTools.mergeAudio(this, first, uri));
+    }
+
+    private void onFirstFile(Uri uri) {
+        switch (pendingTool) {
+            case T_EXTRACT: runTool(() -> MediaTools.extractAudio(this, uri)); break;
+            case T_PHOTO:
+                askTimes("Photo from video", false, (start, end) ->
+                    runTool(() -> MediaTools.saveThumbnail(this, uri, start)));
+                break;
+            case T_TRIM_VIDEO:
+                askTimes("Trim video", true, (start, end) ->
+                    runTool(() -> MediaTools.trimVideo(this, uri, start, end)));
+                break;
+            case T_MUTE: runTool(() -> MediaTools.muteVideo(this, uri)); break;
+            case T_COMPRESS_VIDEO: runTool(() -> MediaTools.compressVideo(this, uri)); break;
+            case T_AUDIO_CLEAN: runTool(() -> MediaTools.cleanAudio(this, uri)); break;
+            case T_CAPTIONS: showCaptionEditor(uri); break;
+            case T_AUDIO_CONVERT: showAudioConvertDialog(uri); break;
+            case T_SOUND:
+            case T_JOIN:
+                firstUri = uri;
+                toast(pendingTool == T_SOUND ? "Now choose the new audio (M4A)."
+                    : "Now choose the second audio file.");
+                pickFile(LinkLogic.AUDIO);
+                break;
+            case T_TRIM_AUDIO:
+                askTimes("Trim audio", true, (start, end) ->
+                    runTool(() -> MediaTools.trimAudio(this, uri, start, end)));
+                break;
+            case T_RING: runTool(() -> MediaTools.setRingtone(this, uri)); break;
+            case T_INFO: runTool(() -> MediaTools.mediaInfo(this, uri)); break;
+            default: break;
+        }
+    }
+
+    private interface Times { void use(long start, long end); }
+    private interface Job { String run(); }
+
+    private void askTimes(String title, boolean range, Times use) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(10), dp(20), 0);
+        EditText start = new EditText(this);
+        start.setHint(range ? "Start time, like 0:30" : "Time, like 0:05");
+        start.setText("0:00");
+        box.addView(start);
+        EditText end = new EditText(this);
+        end.setHint("End time, like 1:30 (empty = to the end)");
+        if (range) box.addView(end);
+        new AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(box)
+            .setPositiveButton("OK", (d, w) -> {
+                long from = LinkLogic.parseTimeToSeconds(start.getText().toString());
+                String endText = end.getText().toString().trim();
+                long to = endText.isEmpty() ? 0 : LinkLogic.parseTimeToSeconds(endText);
+                if (from < 0 || to < 0 || (to > 0 && to <= from)) {
+                    toast("Check the times. Use minutes:seconds, like 1:30.");
+                    return;
+                }
+                use.use(from, to);
+            })
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void showAudioConvertDialog(Uri uri) {
+        String[] formats = {"MP3", "M4A / AAC", "WAV", "OPUS"};
+        String[] values = {"mp3", "m4a", "wav", "opus"};
+        new AlertDialog.Builder(this)
+            .setTitle("Audio converter · Offline")
+            .setItems(formats, (dialog, which) -> runTool(() -> MediaTools.convertAudio(this, uri, values[which])))
+            .setNegativeButton("Cancel", null)
+            .show();
+    }
+
+    private void showCaptionEditor(Uri videoUri) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(18), dp(16), dp(18), dp(14));
+        root.setBackground(ui.cardBg(this));
+        root.addView(ui.text(this, "Video Caption Studio", 18, ui.text, true));
+        root.addView(ui.text(this,
+            "Offline subtitle editor. Type or paste SRT cues, then export SRT/VTT or burn captions into the video.",
+            12, ui.muted, false));
+        EditText editor = new EditText(this);
+        editor.setGravity(Gravity.TOP | Gravity.START);
+        editor.setTextSize(13);
+        editor.setTypeface(android.graphics.Typeface.MONOSPACE);
+        editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        editor.setSingleLine(false);
+        editor.setMinLines(9);
+        editor.setHint("1\n00:00:00,000 --> 00:00:03,000\nYour subtitle text\n\n2\n00:00:03,000 --> 00:00:06,000\nNext line");
+        LinearLayout.LayoutParams ep = ui.matchWrap();
+        ep.setMargins(0, dp(10), 0, dp(10));
+        root.addView(editor, ep);
+        Button saveSrt = ui.ghostButton(this, "Export SRT");
+        Button saveVtt = ui.ghostButton(this, "Export VTT");
+        Button burn = ui.primaryButton(this, "Burn captions into video");
+        Button close = ui.ghostButton(this, "Close");
+        for (Button b : new Button[]{saveSrt, saveVtt, burn, close}) {
+            b.setTextSize(13); b.setMinHeight(dp(40)); b.setMinimumHeight(dp(40));
+            LinearLayout.LayoutParams bp = ui.matchWrap(); bp.setMargins(0, dp(5), 0, 0); root.addView(b, bp);
+        }
+        saveSrt.setOnClickListener(v -> runTool(() -> MediaTools.saveSubtitle(this, videoUri,
+            editor.getText().toString(), "srt")));
+        saveVtt.setOnClickListener(v -> runTool(() -> MediaTools.saveSubtitle(this, videoUri,
+            editor.getText().toString(), "vtt")));
+        burn.setOnClickListener(v -> {
+            String text = editor.getText().toString();
+            if (text.trim().isEmpty()) { toast("Enter subtitle cues first."); return; }
+            dialog.dismiss();
+            runTool(() -> MediaTools.burnSubtitles(this, videoUri, text));
+        });
+        close.setOnClickListener(v -> dialog.dismiss());
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(root);
+        dialog.setContentView(scroll);
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            dialog.getWindow().setLayout(
+            Math.min(getResources().getDisplayMetrics().widthPixels - dp(28), dp(460)),
+            Math.min(getResources().getDisplayMetrics().heightPixels - dp(80), dp(680)));
+        }
+    }
+
+    private void runTool(Job job) {
+        toolsResult = "Working...";
+        if (screen == STUDIO) show(STUDIO);
+        bg.execute(() -> {
+            String result = job.run();
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                toolsResult = result;
+                if (screen == STUDIO) show(STUDIO);
+                else toast(result);
+            });
+        });
+    }
+
+    // ------------------------------------------------------------- Settings
+
+    private void buildSettings(LinearLayout page) {
+        page.addView(titleBar("Settings"));
+
+        LinearLayout appearance = ui.card(this);
+        appearance.addView(ui.text(this, "Appearance", 16, ui.text, true));
+        appearance.addView(ui.spacer(this, 12));
+        LinearLayout themeRow = ui.row(this);
+        themeRow.addView(themeBtn("Dark", Prefs.THEME_DARK), ui.weight(1f));
+        themeRow.addView(gap(8));
+        themeRow.addView(themeBtn("Light", Prefs.THEME_LIGHT), ui.weight(1f));
+        themeRow.addView(gap(8));
+        themeRow.addView(themeBtn("System", Prefs.THEME_SYSTEM), ui.weight(1f));
+        appearance.addView(ui.spacer(this, 8));
+        appearance.addView(ui.text(this, "System follows your device appearance. Dark and Light stay selected until you change them.", 12, ui.muted, false));
+        appearance.addView(themeRow);
+        page.addView(appearance);
+
+        LinearLayout downloads = ui.card(this);
+        downloads.addView(ui.text(this, "Downloads", 17, ui.text, true));
+        downloads.addView(ui.spacer(this, 6));
+        downloads.addView(ui.text(this, "Downloads at the same time", 14, ui.muted, false));
+        downloads.addView(ui.spacer(this, 10));
+        int selectedLimit = prefs.concurrentLimit();
+        int[] commonLimits = new int[]{1, 2, 3, 5, 10};
+        for (int rowIndex = 0; rowIndex < 2; rowIndex++) {
+            LinearLayout limitRow = ui.row(this);
+            int start = rowIndex == 0 ? 0 : 3;
+            int end = rowIndex == 0 ? 3 : commonLimits.length;
+            for (int i = start; i < end; i++) {
+                final int val = commonLimits[i];
+                Button b = selectedLimit == val ? ui.primaryButton(this, String.valueOf(val))
+                    : ui.ghostButton(this, String.valueOf(val));
+                b.setTextSize(13);
+                b.setMinWidth(0); b.setMinimumWidth(0);
+                b.setMinHeight(dp(36)); b.setMinimumHeight(dp(36));
+                b.setPadding(dp(8), dp(2), dp(8), dp(2));
+                b.setOnClickListener(v -> {
+                    prefs.setConcurrentLimit(val);
+                    show(SETTINGS);
+                });
+                limitRow.addView(b, new LinearLayout.LayoutParams(0, dp(36), 1f));
+                if (i < end - 1) limitRow.addView(gap(8));
+            }
+            if (rowIndex == 1) {
+                Button custom = ui.ghostButton(this, "Custom");
+                custom.setTextSize(12);
+                custom.setMinWidth(0); custom.setMinimumWidth(0);
+                custom.setMinHeight(dp(36)); custom.setMinimumHeight(dp(36));
+                custom.setPadding(dp(6), dp(2), dp(6), dp(2));
+                custom.setOnClickListener(v -> chooseCustomConcurrency());
+                limitRow.addView(custom, new LinearLayout.LayoutParams(0, dp(36), 1f));
+            }
+            downloads.addView(limitRow);
+            if (rowIndex == 0) downloads.addView(ui.spacer(this, 7));
+        }
+        downloads.addView(ui.spacer(this, 10));
+        downloads.addView(ui.text(this, "Automatic recovery: up to 3 retries per failed job", 12, ui.muted, false));
+        downloads.addView(ui.spacer(this, 14));
+        downloads.addView(switchRow("Wi-Fi only", "Wait for Wi-Fi before downloading",
+            prefs.wifiOnly(), v -> prefs.setWifiOnly(v)));
+        downloads.addView(ui.spacer(this, 10));
+        downloads.addView(switchRow("Completion alerts", "Notify when a download finishes or fails",
+            prefs.completionAlerts(), v -> prefs.setCompletionAlerts(v)));
+        page.addView(downloads);
+
+        LinearLayout background = ui.card(this);
+        background.addView(ui.text(this, "Background performance", 17, ui.text, true));
+        background.addView(ui.spacer(this, 6));
+        background.addView(ui.text(this,
+            "Keep downloads running after you leave Zyro Downloader. For long downloads, allow Unrestricted battery usage in Android settings.",
+            13, ui.muted, false));
+        background.addView(ui.spacer(this, 10));
+        background.addView(switchRow("Continue in background", "Do not pause when the app is minimized",
+            prefs.backgroundDownloads(), v -> prefs.setBackgroundDownloads(v)));
+        background.addView(ui.spacer(this, 8));
+        Button battery = ui.primaryButton(this, "Allow unrestricted battery usage");
+        battery.setTextSize(14);
+        battery.setMinHeight(dp(44));
+        battery.setOnClickListener(v -> requestUnrestrictedBattery());
+        background.addView(battery, ui.matchWrap());
+        page.addView(background);
+
+        LinearLayout storage = ui.card(this);
+        storage.addView(ui.text(this, "Storage", 17, ui.text, true));
+        storage.addView(ui.spacer(this, 8));
+        try {
+            java.io.File storageRoot = getExternalFilesDir(null);
+            StatFs fs = new StatFs((storageRoot == null ? Environment.getDataDirectory() : storageRoot).getPath());
+            storage.addView(ui.text(this,
+                LinkLogic.formatSize(fs.getAvailableBytes()) + " free of "
+                    + LinkLogic.formatSize(fs.getTotalBytes()), 14, ui.muted, false));
+        } catch (Exception ignored) { }
+        storage.addView(ui.spacer(this, 8));
+        storage.addView(ui.text(this,
+            "Videos: Download/Zyro/Videos\nAudio: Download/Zyro/Audio\n"
+                + "Images: Download/Zyro/Images\nDocuments: Download/Zyro/Documents\n"
+                + "Other: Download/Zyro/Other",
+            14, ui.muted, false));
+        page.addView(storage);
+
+        LinearLayout about = ui.card(this);
+        ImageView aboutLogo = new ImageView(this);
+        aboutLogo.setImageResource(R.drawable.zyro_logo);
+        aboutLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        aboutLogo.setAdjustViewBounds(true);
+        int aboutPad = Ui.dp(this, 6);
+        aboutLogo.setPadding(aboutPad, aboutPad, aboutPad, aboutPad);
+        aboutLogo.setContentDescription("Zyro Downloader logo");
+        about.addView(aboutLogo, new LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)));
+        about.addView(ui.spacer(this, 10));
+        about.addView(ui.text(this, "About Zyro Downloader", 17, ui.text, true));
+        about.addView(ui.spacer(this, 6));
+        about.addView(ui.text(this,
+            "Zyro Downloader\nVersion " + versionName() + "\nEverything. One Tap.\n\n"
+                + "Free to use. No login. No subscription.",
+            14, ui.muted, false));
+        about.addView(ui.spacer(this, 12));
+        Button privacy = ui.ghostButton(this, "Privacy policy");
+        privacy.setTextSize(13);
+        privacy.setMinHeight(dp(40));
+        privacy.setMinimumHeight(dp(40));
+        privacy.setOnClickListener(v -> showPrivacyDialog());
+        about.addView(privacy, ui.matchWrap());
+        page.addView(about);
+    }
+
+    private void requestUnrestrictedBattery() {
+        if (Build.VERSION.SDK_INT < 23) {
+            toast("Battery optimization controls are not available on this Android version.");
+            return;
+        }
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        String pkg = getPackageName();
+        if (pm != null && pm.isIgnoringBatteryOptimizations(pkg)) {
+            toast("Zyro Downloader is already unrestricted.");
+            return;
+        }
+        try {
+            Intent request = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            request.setData(Uri.parse("package:" + pkg));
+            startActivity(request);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Exception ignored) {
+                toast("Open Android Settings → Apps → Zyro Downloader → Battery → Unrestricted.");
+            }
+        }
+    }
+
+    private void showPrivacyDialog() {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(dp(20), dp(18), dp(20), dp(14));
+        root.setBackground(ui.cardBg(this));
+        TextView heading = ui.text(this, "Privacy policy", 18, ui.text, true);
+        root.addView(heading);
+        root.addView(ui.spacer(this, 10));
+        ScrollView scroll = new ScrollView(this);
+        TextView body = ui.text(this, PRIVACY_TEXT, 13, ui.muted, false);
+        body.setPadding(0, 0, dp(4), dp(8));
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(300)));
+        Button close = ui.primaryButton(this, "Close");
+        close.setTextSize(14);
+        close.setMinHeight(dp(40));
+        close.setMinimumHeight(dp(40));
+        close.setOnClickListener(v -> dialog.dismiss());
+        LinearLayout.LayoutParams cp = ui.matchWrap();
+        cp.setMargins(0, dp(12), 0, 0);
+        root.addView(close, cp);
+        dialog.setContentView(root);
+        Window w = dialog.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(420)),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
+        if (dialog.getWindow() != null) dialog.getWindow().setLayout(
+            Math.min(getResources().getDisplayMetrics().widthPixels - dp(32), dp(420)),
+            ViewGroup.LayoutParams.WRAP_CONTENT);
+    }
+
+    private void chooseCustomConcurrency() {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setText(String.valueOf(prefs.concurrentLimit()));
+        input.setSelectAllOnFocus(true);
+        int pad = dp(18);
+        input.setPadding(pad, dp(10), pad, dp(10));
+        new AlertDialog.Builder(this)
+            .setTitle("Custom simultaneous downloads")
+            .setMessage("Choose a value from 1 to 10. Higher values use more memory and network resources.")
+            .setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Save", (dialog, which) -> {
+                String raw = input.getText() == null ? "" : input.getText().toString().trim();
+                try {
+                    int value = Integer.parseInt(raw);
+                    if (value < 1 || value > 10) {
+                        toast("Enter a value from 1 to 10.");
+                        return;
+                    }
+                    prefs.setConcurrentLimit(value);
+                    show(SETTINGS);
+                } catch (NumberFormatException e) {
+                    toast("Enter a valid number from 1 to 10.");
+                }
+            }).show();
+    }
+
+    private Button themeBtn(String label, String value) {
+        boolean sel = value.equals(prefs.theme());
+        Button b = sel ? ui.primaryButton(this, label) : ui.ghostButton(this, label);
+        b.setTextSize(13);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(dp(38));
+        b.setMinimumHeight(dp(38));
+        b.setPadding(dp(6), dp(2), dp(6), dp(2));
+        b.setOnClickListener(v -> {
+            prefs.setTheme(value);
+            recreate();
+        });
+        return b;
+    }
+
+    private interface BoolChange { void onChange(boolean v); }
+
+    private View switchRow(String title, String body, boolean checked, BoolChange change) {
+        LinearLayout row = ui.row(this);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        texts.addView(ui.text(this, title, 15, ui.text, true));
+        texts.addView(ui.text(this, body, 13, ui.muted, false));
+        row.addView(texts, ui.weight(1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        android.content.res.ColorStateList tint = new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+            new int[]{ui.accent, ui.muted});
+        sw.setThumbTintList(tint);
+        sw.setTrackTintList(tint);
+        sw.setOnCheckedChangeListener((btn, isChecked) -> change.onChange(isChecked));
+        row.addView(sw);
+        return row;
+    }
+
+    private static final String PRIVACY_TEXT =
+        "Zyro Downloader does not require an account. Download history and settings are stored on your phone.\n\n"
+        + "For platform downloads, the link is sent directly to the platform through the built-in yt-dlp engine. The platform may receive normal request metadata, such as your IP address and requested URL, and apply its own privacy policy. Media streams are downloaded to your phone without passing through a Zyro Downloader server.\n\n"
+        + "Offline Studio tools process selected local media on this device and do not upload it. This build does not include ads or analytics.\n\n"
+        + "Only download files you have the right to download. Private, paywalled or DRM-protected content is not supported.";
+
+    // ------------------------------------------------------------- Helpers
+
+    private int dp(int v) { return Ui.dp(this, v); }
+
+    private View gap(int width) {
+        View v = new View(this);
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(width), 1));
+        return v;
+    }
+
+    private Button chip(String label, boolean selected) {
+        Button b = selected ? ui.primaryButton(this, label) : ui.ghostButton(this, label);
+        b.setTextSize(13);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(dp(36));
+        b.setMinimumHeight(dp(36));
+        b.setPadding(dp(14), dp(4), dp(14), dp(4));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(36));
+        lp.setMargins(0, 0, dp(6), 0);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private Button iconButton(String glyph) {
+        Button b = new Button(this);
+        b.setText(glyph);
+        b.setAllCaps(false);
+        b.setTextSize(20);
+        b.setTextColor(ui.muted);
+        b.setBackground(null);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setPadding(0, 0, 0, 0);
+        b.setStateListAnimator(null);
+        return b;
+    }
+
+    private interface TextSink { void accept(String s); }
+
+    private TextWatcher watch(TextSink sink) {
+        return new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) { sink.accept(s.toString()); }
+        };
+    }
+
+    private ProgressBar progressBar(int pct) {
+        ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        bar.setMax(100);
+        bar.setProgress(pct);
+        bar.getProgressDrawable().setTint(ui.accent);
+        return bar;
+    }
+
+    private String clipboardText() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip()) {
+                ClipData clip = cm.getPrimaryClip();
+                if (clip != null && clip.getItemCount() > 0) {
+                    CharSequence t = clip.getItemAt(0).coerceToText(this);
+                    return t == null ? null : t.toString();
+                }
+            }
+        } catch (Exception ignored) { }
+        return null;
+    }
+
+    private void toast(String msg) {
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private String versionName() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+        catch (Exception e) { return ""; }
+    }
+}

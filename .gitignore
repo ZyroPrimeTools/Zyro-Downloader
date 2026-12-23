@@ -1,0 +1,25 @@
+# Gradle / Android build output
+.gradle/
+**/build/
+dist/*.apk
+*.apk
+*.aab
+
+# Local SDK / machine config — never commit
+local.properties
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS noise
+.DS_Store
+Thumbs.db
+
+# NOTE: signing/zyro-debug.keystore IS committed on purpose.
+# It is a public debug key (password "android") so anyone can build
+# the same APK. Never commit a real release keystore or its passwords.
+*.keystore
+!signing/zyro-debug.keystore
+*.jks

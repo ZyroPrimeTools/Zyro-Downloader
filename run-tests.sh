@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Runs the pure-JVM unit tests. Uses the portable JDK when present.
+set -e
+cd "$(dirname "$0")"
+if [ -x "$HOME/workspace/tools/jdk/bin/javac" ]; then
+  JAVAC="$HOME/workspace/tools/jdk/bin/javac"
+  JAVA="$HOME/workspace/tools/jdk/bin/java"
+else
+  JAVAC=javac; JAVA=java
+fi
+rm -rf build/test-classes && mkdir -p build/test-classes
+"$JAVAC" -d build/test-classes \
+  app/src/main/java/com/zyro/downloader/LinkLogic.java \
+  app/src/main/java/com/zyro/downloader/Hls.java \
+  app/src/main/java/com/zyro/downloader/Dash.java \
+  app/src/main/java/com/zyro/downloader/Analyzer.java \
+  app/src/main/java/com/zyro/downloader/ProviderResolver.java \
+  tests/LinkLogicTest.java
+"$JAVA" -cp build/test-classes LinkLogicTest

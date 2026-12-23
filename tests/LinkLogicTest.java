@@ -1,0 +1,199 @@
+import com.zyro.downloader.Dash;
+import com.zyro.downloader.Hls;
+import com.zyro.downloader.LinkLogic;
+import com.zyro.downloader.ProviderResolver;
+
+import java.util.HashSet;
+import java.util.Set;
+
+/** Plain-JVM tests for the pure link logic. Run: bash run-tests.sh */
+public class LinkLogicTest {
+    static int passed = 0, failed = 0;
+
+    static void check(String name, Object actual, Object expected) {
+        if (expected == null ? actual == null : expected.equals(actual)) {
+            passed++;
+        } else {
+            failed++;
+            System.out.println("FAIL " + name + ": expected=" + expected + " actual=" + actual);
+        }
+    }
+
+    public static void main(String[] args) throws Exception {
+        check("valid https", LinkLogic.isValidHttpUrl("https://example.com/a.mp4"), true);
+        check("invalid text", LinkLogic.isValidHttpUrl("hello"), false);
+        check("invalid ftp", LinkLogic.isValidHttpUrl("ftp://example.com/a.mp4"), false);
+        check("clean shared text",
+            LinkLogic.cleanUrl("Watch this https://example.com/a.mp4 now"),
+            "https://example.com/a.mp4");
+        check("youtube platform", LinkLogic.platformName("https://www.youtube.com/watch?v=x"), "YouTube");
+        check("youtu.be platform", LinkLogic.platformName("https://youtu.be/x"), "YouTube");
+        check("instagram platform", LinkLogic.platformName("https://instagram.com/reel/x"), "Instagram");
+        check("x platform", LinkLogic.platformName("https://x.com/user/status/1"), "X");
+        check("direct host not platform", LinkLogic.platformName("https://example.com/a.mp4"), null);
+        check("fake youtube subdomain trick",
+            LinkLogic.platformName("https://youtube.com.evil.com/a.mp4"), null);
+        ProviderResolver.Resolution publicPage = ProviderResolver.parse(
+            "https://social.example/post/1", "ExampleSocial",
+            "<html><head><title>Public clip</title>"
+            + "<meta property=\"og:video\" content=\"https://cdn.example/clip.mp4?token=abc&amp;x=1\">"
+            + "<meta property=\"og:image\" content=\"https://cdn.example/poster.jpg\">"
+            + "</head></html>");
+        check("public provider media resolved", publicPage.found(), true);
+        check("provider media query preserved", publicPage.mediaUrl,
+            "https://cdn.example/clip.mp4?token=abc&x=1");
+        check("provider title metadata", publicPage.title, "Public clip");
+        check("provider thumbnail metadata", publicPage.thumbnail, "https://cdn.example/poster.jpg");
+        ProviderResolver.Resolution blockedPage = ProviderResolver.parse(
+            "https://social.example/post/2", "ExampleSocial",
+            "<html><meta property=\"og:video\" content=\"blob:https://social.example/id\"></html>");
+        check("blob URL is not treated as downloadable", blockedPage.found(), false);
+        check("ext mp4", LinkLogic.extensionOf("https://e.com/a.MP4?x=1"), "mp4");
+        check("kind video", LinkLogic.kindForExtension("mkv"), LinkLogic.VIDEO);
+        check("kind audio", LinkLogic.kindForExtension("flac"), LinkLogic.AUDIO);
+        check("kind image", LinkLogic.kindForExtension("webp"), LinkLogic.IMAGE);
+        check("kind doc", LinkLogic.kindForExtension("pdf"), LinkLogic.DOCUMENT);
+        check("kind mime video", LinkLogic.kindForMime("video/mp4; codecs=x"), LinkLogic.VIDEO);
+        check("kind mime html", LinkLogic.kindForMime("text/html"), LinkLogic.OTHER);
+        check("filename url", LinkLogic.fileNameFromUrl("https://e.com/files/My%20Song.mp3"),
+            "My Song.mp3");
+        check("filename disposition",
+            LinkLogic.fileNameFromDisposition("attachment; filename=\"report.pdf\""), "report.pdf");
+        check("filename disposition star",
+            LinkLogic.fileNameFromDisposition("attachment; filename*=UTF-8''my%20file.mp4"),
+            "my file.mp4");
+        check("sanitize", LinkLogic.sanitizeFileName("a/b:c*.mp4"), "a_b_c_.mp4");
+        Set<String> taken = new HashSet<>();
+        taken.add("song.mp3");
+        taken.add("song (1).mp3");
+        check("unique name", LinkLogic.uniqueName("song.mp3", taken), "song (2).mp3");
+        check("unique free", LinkLogic.uniqueName("new.mp3", taken), "new.mp3");
+        check("format size mb", LinkLogic.formatSize(5_242_880), "5.0 MB");
+        check("format size unknown", LinkLogic.formatSize(-1), "Unknown size");
+        check("format duration", LinkLogic.formatDuration(125_000), "2:05");
+        check("folder video", LinkLogic.folderForKind(LinkLogic.VIDEO), "Download/Zyro/Videos");
+        check("folder audio", LinkLogic.folderForKind(LinkLogic.AUDIO), "Download/Zyro/Audio");
+
+        // HLS parsing
+        String master = "#EXTM3U\n"
+            + "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE=\"en\",URI=\"audio/en.m3u8\"\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.4d401f,mp4a.40.2\"\n"
+            + "360/index.m3u8\n"
+            + "#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"avc1.640028,mp4a.40.2\"\n"
+            + "1080/index.m3u8\n";
+        Hls.Master m = Hls.parseMaster(master, "https://cdn.example.com/v/master.m3u8");
+        check("hls is master", m.isMaster, true);
+        check("hls variant count", m.video.size(), 2);
+        check("hls best first", m.video.get(0).label, "1080p");
+        check("hls best url", m.video.get(0).url, "https://cdn.example.com/v/1080/index.m3u8");
+        check("hls audio count", m.audio.size(), 1);
+        check("hls audio label", m.audio.get(0).label, "English (en)");
+
+        String media = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n"
+            + "#EXTINF:6.0,\nseg1.ts\n#EXTINF:5.5,\nseg2.ts\n#EXT-X-ENDLIST\n";
+        Hls.MediaPlaylist mp = Hls.parseMedia(media, "https://cdn.example.com/v/1080/index.m3u8");
+        check("hls segments", mp.segments.size(), 2);
+        check("hls duration", Math.round(mp.durationSec * 10), 115L);
+        check("hls not live", mp.live, false);
+        check("hls not encrypted", mp.encrypted, false);
+        check("hls segment ext", mp.segmentExt, "ts");
+
+        String encrypted = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n"
+            + "#EXTINF:6.0,\nseg1.ts\n#EXT-X-ENDLIST\n";
+        check("hls encrypted detected",
+            Hls.parseMedia(encrypted, "https://e.com/a.m3u8").encrypted, true);
+        String clear = "#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:6.0,\nseg1.ts\n#EXT-X-ENDLIST\n";
+        check("hls method none ok",
+            Hls.parseMedia(clear, "https://e.com/a.m3u8").encrypted, false);
+        check("hls live detected",
+            Hls.parseMedia("#EXTM3U\n#EXTINF:6.0,\nseg1.ts\n", "https://e.com/a.m3u8").live, true);
+        check("hls url detect", Hls.isHlsUrl("https://e.com/a.m3u8?token=x"), true);
+        check("hls url reject mp4", Hls.isHlsUrl("https://e.com/a.mp4"), false);
+
+
+        // DASH parsing: SegmentTemplate with $Number%05d$, best quality first
+        String mpd = "<?xml version=\"1.0\"?>"
+            + "<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\""
+            + " mediaPresentationDuration=\"PT0H0M24.000S\">"
+            + "<Period><AdaptationSet mimeType=\"video/mp4\" codecs=\"avc1.640028\">"
+            + "<SegmentTemplate timescale=\"1\" duration=\"6\" startNumber=\"1\""
+            + " initialization=\"init-$RepresentationID$.m4s\""
+            + " media=\"seg-$RepresentationID$-$Number%05d$.m4s\"/>"
+            + "<Representation id=\"v360\" bandwidth=\"800000\" width=\"640\" height=\"360\"/>"
+            + "<Representation id=\"v1080\" bandwidth=\"5000000\" width=\"1920\" height=\"1080\"/>"
+            + "</AdaptationSet>"
+            + "<AdaptationSet mimeType=\"audio/mp4\" lang=\"en\">"
+            + "<SegmentTemplate timescale=\"1\" duration=\"6\""
+            + " initialization=\"init-$RepresentationID$.m4s\""
+            + " media=\"seg-$RepresentationID$-$Number$.m4s\"/>"
+            + "<Representation id=\"a128\" bandwidth=\"128000\" codecs=\"mp4a.40.2\"/>"
+            + "</AdaptationSet></Period></MPD>";
+        Dash.Manifest dm = Dash.parse(mpd, "https://cdn.example.com/movie/manifest.mpd");
+        check("dash not drm", dm.drm, false);
+        check("dash not dynamic", dm.dynamic, false);
+        check("dash duration", Math.round(dm.durationSec), 24L);
+        check("dash video count", dm.video.size(), 2);
+        check("dash best first", dm.video.get(0).label, "1080p");
+        check("dash segment count", dm.video.get(0).segmentUrls.size(), 4);
+        check("dash init url", dm.video.get(0).initUrl,
+            "https://cdn.example.com/movie/init-v1080.m4s");
+        check("dash seg url padded", dm.video.get(0).segmentUrls.get(1),
+            "https://cdn.example.com/movie/seg-v1080-00002.m4s");
+        check("dash audio count", dm.audio.size(), 1);
+        check("dash audio label", dm.audio.get(0).label, "128 kbps");
+        check("dash audio ext", dm.audio.get(0).segmentExt, "m4a");
+        check("dash estimated size", dm.video.get(0).estimatedSize, 15_000_000L);
+
+        // DASH SegmentTimeline with $Time$ and r=-1
+        String timeline = "<MPD type=\"static\" mediaPresentationDuration=\"PT12S\"><Period>"
+            + "<AdaptationSet mimeType=\"video/mp4\">"
+            + "<SegmentTemplate timescale=\"90000\" initialization=\"i.mp4\""
+            + " media=\"s-$Time$.m4s\"><SegmentTimeline>"
+            + "<S t=\"0\" d=\"540000\" r=\"-1\"/></SegmentTimeline></SegmentTemplate>"
+            + "<Representation id=\"v1\" bandwidth=\"1000000\" width=\"1280\" height=\"720\"/>"
+            + "</AdaptationSet></Period></MPD>";
+        Dash.Manifest tm = Dash.parse(timeline, "https://e.com/a/m.mpd");
+        check("dash timeline segments", tm.video.get(0).segmentUrls.size(), 2);
+        check("dash timeline time url", tm.video.get(0).segmentUrls.get(1),
+            "https://e.com/a/s-540000.m4s");
+
+        // DASH SegmentList + BaseURL chain
+        String list = "<MPD type=\"static\" mediaPresentationDuration=\"PT10S\">"
+            + "<BaseURL>https://cdn.example.com/root/</BaseURL><Period>"
+            + "<AdaptationSet mimeType=\"audio/mp4\"><SegmentList>"
+            + "<Initialization sourceURL=\"init.m4s\"/>"
+            + "<SegmentURL media=\"a1.m4s\"/><SegmentURL media=\"a2.m4s\"/>"
+            + "</SegmentList>"
+            + "<Representation id=\"a1\" bandwidth=\"96000\"/>"
+            + "</AdaptationSet></Period></MPD>";
+        Dash.Manifest lm = Dash.parse(list, "https://e.com/m.mpd");
+        check("dash list segments", lm.audio.get(0).segmentUrls.size(), 2);
+        check("dash list baseurl", lm.audio.get(0).segmentUrls.get(0),
+            "https://cdn.example.com/root/a1.m4s");
+
+        // DASH DRM / dynamic / multi-period detection
+        String drm = mpd.replace("<Period>", "<Period><AdaptationSet mimeType=\"video/mp4\">"
+            + "<ContentProtection schemeIdUri=\"urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed\"/>"
+            + "</AdaptationSet>");
+        check("dash drm detected",
+            Dash.parse(drm, "https://e.com/m.mpd").drm, true);
+        check("dash dynamic detected",
+            Dash.parse(mpd.replace("static", "dynamic"), "https://e.com/m.mpd").dynamic, true);
+        String multi = "<MPD type=\"static\"><Period/><Period/></MPD>";
+        check("dash multi-period detected",
+            Dash.parse(multi, "https://e.com/m.mpd").multiPeriod, true);
+        check("dash url detect", Dash.isDashUrl("https://e.com/a.mpd?token=x"), true);
+        check("dash url reject", Dash.isDashUrl("https://e.com/a.mp4"), false);
+        check("dash mime detect", Dash.isDashMime("application/dash+xml"), true);
+        check("dash duration parse", Math.round(Dash.parseDuration("PT1H2M3.5S")), 3724L);
+
+        // Extra direct-link handling
+        check("ext query string", LinkLogic.extensionOf("https://e.com/dl?id=9&f=song.mp3"), "");
+        check("kind m4a", LinkLogic.kindForExtension("m4a"), LinkLogic.AUDIO);
+        check("filename disposition plain",
+            LinkLogic.fileNameFromDisposition("attachment; filename=movie.mp4"), "movie.mp4");
+
+        System.out.println("Tests: " + passed + " passed, " + failed + " failed");
+        if (failed > 0) System.exit(1);
+    }
+}
