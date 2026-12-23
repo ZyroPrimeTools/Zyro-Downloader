@@ -15,7 +15,11 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -64,6 +68,28 @@ public final class YtDlpMediaEngine {
         public long size = -1;
     }
 
+    /** One image extracted from a page/post link (highest resolution first). */
+    public static final class ImageOption {
+        public String url = "";
+        public String ext = "";
+        public String label = "";
+        public int width;
+        public int height;
+        public long size = -1;
+    }
+
+    /** One item inside a detected playlist, with its own format choices. */
+    public static final class PlaylistEntry {
+        public String id = "";
+        public String title = "";
+        public String url = "";
+        public String thumbnail = "";
+        public long duration;
+        public final List<VideoOption> videos = new ArrayList<>();
+        public final List<AudioOption> audios = new ArrayList<>();
+        public final List<ImageOption> images = new ArrayList<>();
+    }
+
     public static final class Info {
         public boolean ok;
         public String url = "";
@@ -73,6 +99,12 @@ public final class YtDlpMediaEngine {
         public String message = "";
         public DebugInfo debug;
         public long duration;
+        public boolean isPlaylist;
+        public String playlistTitle = "";
+        public int playlistCount;
+        public boolean isImage;
+        public final List<PlaylistEntry> entries = new ArrayList<>();
+        public final List<ImageOption> images = new ArrayList<>();
         public final List<VideoOption> videos = new ArrayList<>();
         public final List<AudioOption> audios = new ArrayList<>();
     }
@@ -171,7 +203,7 @@ public final class YtDlpMediaEngine {
             YtDlpRequest request = new YtDlpRequest(cleanUrl);
             request.addOption("--dump-single-json");
             request.addOption("--skip-download");
-            request.addOption("--no-playlist");
+            request.addOption("--flat-playlist");
             request.addOption("--no-warnings");
             request.addOption("--no-write-info-json");
             request.addOption("-P", "temp:" + tempDir(context).getAbsolutePath());
@@ -201,54 +233,16 @@ public final class YtDlpMediaEngine {
                 info.debug = buildDebug(url, cleanUrl, stagingDir(context).getAbsolutePath(), output);
                 return info;
             }
+            if (root.has("entries") && root.optJSONArray("entries") != null) {
+                return inspectPlaylist(context, url, cleanUrl, root, info);
+            }
             info.title = root.optString("title", "").trim();
             info.thumbnail = root.optString("thumbnail", "");
             info.duration = Math.max(0, root.optLong("duration", 0));
-            JSONArray formats = root.optJSONArray("formats");
-            if (formats == null) {
-                JSONObject requested = root.optJSONObject("requested_formats");
-                if (requested != null) {
-                    JSONArray one = new JSONArray();
-                    one.put(requested);
-                    formats = one;
-                }
-            }
-            if (formats == null) {
-                info.message = "This platform did not expose selectable media formats.";
-                return info;
-            }
-            List<FormatRow> rows = new ArrayList<>();
-            for (int i = 0; i < formats.length(); i++) {
-                JSONObject f = formats.optJSONObject(i);
-                if (f == null) continue;
-                String id = f.optString("format_id", "").trim();
-                if (id.isEmpty() || "null".equals(id)) continue;
-                String ext = f.optString("ext", "").toLowerCase(Locale.US);
-                String vc = f.optString("vcodec", "none");
-                String ac = f.optString("acodec", "none");
-                boolean video = hasCodec(vc);
-                boolean audio = hasCodec(ac);
-                if (!video && !audio) continue;
-                FormatRow row = new FormatRow();
-                row.id = id;
-                row.ext = ext.isEmpty() ? "mp4" : ext;
-                row.video = video;
-                row.audio = audio;
-                row.videoCodec = vc;
-                row.audioCodec = ac;
-                row.height = f.optInt("height", 0);
-                row.width = f.optInt("width", 0);
-                row.fps = f.optDouble("fps", 0);
-                row.tbr = f.optDouble("tbr", 0);
-                row.abr = f.optDouble("abr", 0);
-                row.size = f.optLong("filesize", f.optLong("filesize_approx", -1));
-                row.note = f.optString("format_note", "");
-                rows.add(row);
-            }
-            buildAudioOptions(info, rows);
-            buildVideoOptions(info, rows);
-            info.ok = !info.videos.isEmpty() || !info.audios.isEmpty();
-            if (!info.ok) info.message = "No downloadable video or audio-only source format was exposed for this link.";
+            fillFormatsAndImages(root, info.videos, info.audios, info.images);
+            info.isImage = !info.images.isEmpty() && info.videos.isEmpty() && info.audios.isEmpty();
+            info.ok = !info.videos.isEmpty() || !info.audios.isEmpty() || !info.images.isEmpty();
+            if (!info.ok) info.message = "No downloadable video, audio or image was exposed for this link.";
             return info;
         } catch (Exception e) {
             DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(e.getMessage());
@@ -271,7 +265,209 @@ public final class YtDlpMediaEngine {
             && !"null".equalsIgnoreCase(codec);
     }
 
-    private static void buildAudioOptions(Info info, List<FormatRow> rows) {
+    /** Cap for per-entry single inspects so a huge playlist cannot freeze the phone. */
+    private static final int MAX_PLAYLIST_EXPAND = 50;
+
+    private static Info inspectPlaylist(Context context, String originalUrl, String cleanUrl,
+                                        JSONObject root, Info info) {
+        info.isPlaylist = true;
+        info.playlistTitle = root.optString("title", "").trim();
+        info.title = info.playlistTitle;
+        info.thumbnail = root.optString("thumbnail", "");
+        info.playlistCount = root.optInt("playlist_count", 0);
+        JSONArray entries = root.optJSONArray("entries");
+        if (entries == null) entries = new JSONArray();
+        if (info.playlistCount <= 0) info.playlistCount = entries.length();
+        int expand = Math.min(entries.length(), MAX_PLAYLIST_EXPAND);
+        for (int i = 0; i < expand; i++) {
+            JSONObject e = entries.optJSONObject(i);
+            if (e == null) continue;
+            PlaylistEntry entry = new PlaylistEntry();
+            entry.id = e.optString("id", "");
+            entry.title = e.optString("title", "").trim();
+            entry.thumbnail = e.optString("thumbnail", "");
+            entry.duration = Math.max(0, e.optLong("duration", 0));
+            String entryUrl = e.optString("url", "");
+            String webpageUrl = e.optString("webpage_url", "");
+            entry.url = !webpageUrl.isEmpty() ? webpageUrl : entryUrl;
+            // Flat entries may only carry a bare id; build a watch URL then.
+            if ((entry.url == null || entry.url.trim().isEmpty()) && !entry.id.isEmpty()) {
+                entry.url = "https://www.youtube.com/watch?v=" + entry.id;
+            }
+            if (entry.url == null || entry.url.trim().isEmpty()) continue;
+            Info single = inspectSingle(context, entry.url);
+            if (single != null) {
+                entry.videos.addAll(single.videos);
+                entry.audios.addAll(single.audios);
+                entry.images.addAll(single.images);
+                if (entry.title.isEmpty()) entry.title = single.title;
+                if (entry.thumbnail.isEmpty()) entry.thumbnail = single.thumbnail;
+                if (entry.duration <= 0) entry.duration = single.duration;
+            }
+            info.entries.add(entry);
+        }
+        info.ok = !info.entries.isEmpty();
+        if (!info.ok) info.message = "This playlist did not expose any downloadable items.";
+        else if (entries.length() > expand) {
+            info.message = "Showing the first " + expand + " of " + entries.length()
+                + " items. Very large playlists are capped to protect the device.";
+        }
+        return info;
+    }
+
+    /** Single-video inspect without playlist expansion (used per playlist entry). */
+    private static Info inspectSingle(Context context, String url) {
+        try {
+            ensureInitialized(context);
+            String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
+            YtDlpRequest request = new YtDlpRequest(cleanUrl);
+            request.addOption("--dump-single-json");
+            request.addOption("--skip-download");
+            request.addOption("--no-playlist");
+            request.addOption("--no-warnings");
+            request.addOption("--no-write-info-json");
+            request.addOption("-P", "temp:" + tempDir(context).getAbsolutePath());
+            request.addOption("-P", "home:" + stagingDir(context).getAbsolutePath());
+            request.addOption("--no-cache-dir");
+            request.addOption("--restrict-filenames");
+            request.addOption("--user-agent", BROWSER_UA);
+            request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
+            YtDlpResponse response = YtDlp.execute(request, null);
+            if (response == null || !response.isSuccess()) return null;
+            JSONObject root = lastJsonObject(response.getOutput());
+            if (root == null) return null;
+            Info single = new Info();
+            single.url = url;
+            single.title = root.optString("title", "").trim();
+            single.thumbnail = root.optString("thumbnail", "");
+            single.duration = Math.max(0, root.optLong("duration", 0));
+            fillFormatsAndImages(root, single.videos, single.audios, single.images);
+            single.ok = !single.videos.isEmpty() || !single.audios.isEmpty() || !single.images.isEmpty();
+            return single.ok ? single : null;
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Builds video/audio/image choices from one extractor JSON object.
+     * Only real platform-returned formats are listed; nothing is invented.
+     * Images are sorted highest resolution first (best one first).
+     */
+    private static void fillFormatsAndImages(JSONObject root,
+                                             List<VideoOption> videos,
+                                             List<AudioOption> audios,
+                                             List<ImageOption> images) {
+        JSONArray formats = root.optJSONArray("formats");
+        if (formats == null) {
+            JSONObject requested = root.optJSONObject("requested_formats");
+            if (requested != null) {
+                JSONArray one = new JSONArray();
+                one.put(requested);
+                formats = one;
+            }
+        }
+        List<FormatRow> rows = new ArrayList<>();
+        List<ImageOption> foundImages = new ArrayList<>();
+        if (formats != null) {
+            for (int i = 0; i < formats.length(); i++) {
+                JSONObject f = formats.optJSONObject(i);
+                if (f == null) continue;
+                String ext = f.optString("ext", "").toLowerCase(Locale.US);
+                if (isImageExtension(ext)) {
+                    String imgUrl = f.optString("url", "");
+                    if (!imgUrl.isEmpty()) {
+                        ImageOption img = new ImageOption();
+                        img.url = imgUrl;
+                        img.ext = ext;
+                        img.width = f.optInt("width", 0);
+                        img.height = f.optInt("height", 0);
+                        img.size = f.optLong("filesize", f.optLong("filesize_approx", -1));
+                        img.label = imageLabel(img);
+                        foundImages.add(img);
+                    }
+                    continue;
+                }
+                String id = f.optString("format_id", "").trim();
+                if (id.isEmpty() || "null".equals(id)) continue;
+                String vc = f.optString("vcodec", "none");
+                String ac = f.optString("acodec", "none");
+                boolean video = hasCodec(vc);
+                boolean audio = hasCodec(ac);
+                if (!video && !audio) continue;
+                FormatRow row = new FormatRow();
+                row.id = id;
+                row.ext = ext.isEmpty() ? "mp4" : ext;
+                row.video = video;
+                row.audio = audio;
+                row.videoCodec = vc;
+                row.audioCodec = ac;
+                row.height = f.optInt("height", 0);
+                row.width = f.optInt("width", 0);
+                row.fps = f.optDouble("fps", 0);
+                row.tbr = f.optDouble("tbr", 0);
+                row.abr = f.optDouble("abr", 0);
+                row.size = f.optLong("filesize", f.optLong("filesize_approx", -1));
+                row.note = f.optString("format_note", "");
+                rows.add(row);
+            }
+        }
+        // Thumbnails count as images too, when no real image format exists.
+        String thumb = root.optString("thumbnail", "");
+        if (!thumb.isEmpty()) {
+            String ext = extensionOfUrl(thumb);
+            if (ext.isEmpty()) ext = "jpg";
+            if (isImageExtension(ext)) {
+                boolean dup = false;
+                for (ImageOption img : foundImages) if (thumb.equals(img.url)) { dup = true; break; }
+                if (!dup) {
+                    ImageOption img = new ImageOption();
+                    img.url = thumb;
+                    img.ext = ext;
+                    img.label = imageLabel(img);
+                    foundImages.add(img);
+                }
+            }
+        }
+        Collections.sort(foundImages, (a, b) -> {
+            long pa = (long) a.width * a.height;
+            long pb = (long) b.width * b.height;
+            if (pb != pa) return Long.compare(pb, pa);
+            return Long.compare(b.size, a.size);
+        });
+        images.addAll(foundImages);
+        buildAudioOptionsInto(audios, rows);
+        buildVideoOptionsInto(videos, rows);
+    }
+
+    private static String imageLabel(ImageOption img) {
+        String res = (img.width > 0 && img.height > 0) ? img.width + "x" + img.height : "Highest resolution";
+        String size = img.size > 0 ? "  •  " + LinkLogic.formatSize(img.size) : "";
+        return res + size + "  •  " + (img.ext == null ? "" : img.ext.toUpperCase(Locale.US));
+    }
+
+    private static boolean isImageExtension(String ext) {
+        if (ext == null) return false;
+        String e = ext.toLowerCase(Locale.US);
+        return "jpg".equals(e) || "jpeg".equals(e) || "png".equals(e) || "gif".equals(e)
+            || "webp".equals(e) || "bmp".equals(e) || "svg".equals(e) || "heic".equals(e)
+            || "heif".equals(e) || "avif".equals(e) || "tiff".equals(e) || "tif".equals(e);
+    }
+
+    private static String extensionOfUrl(String url) {
+        if (url == null) return "";
+        String clean = url;
+        int q = clean.indexOf('?');
+        if (q >= 0) clean = clean.substring(0, q);
+        int dot = clean.lastIndexOf('.');
+        int slash = clean.lastIndexOf('/');
+        if (dot > slash && dot >= 0 && dot < clean.length() - 1) {
+            return clean.substring(dot + 1).toLowerCase(Locale.US);
+        }
+        return "";
+    }
+
+    private static void buildAudioOptionsInto(List<AudioOption> out, List<FormatRow> rows) {
         List<FormatRow> audioRows = new ArrayList<>();
         for (FormatRow row : rows) if (row.audio && !row.video) audioRows.add(row);
         Collections.sort(audioRows, (a, b) -> Double.compare(score(b), score(a)));
@@ -285,11 +481,11 @@ public final class YtDlpMediaEngine {
             option.size = row.size;
             String rate = option.bitrate > 0 ? "  •  " + Math.round(option.bitrate) + " kbps" : "";
             option.label = (i == 0 ? "Best audio" : "Audio") + rate + "  •  " + row.ext.toUpperCase(Locale.US);
-            info.audios.add(option);
+            out.add(option);
         }
     }
 
-    private static void buildVideoOptions(Info info, List<FormatRow> rows) {
+    private static void buildVideoOptionsInto(List<VideoOption> out, List<FormatRow> rows) {
         String bestAudioId = "";
         FormatRow bestAudio = null;
         for (FormatRow row : rows) {
@@ -328,7 +524,7 @@ public final class YtDlpMediaEngine {
             String rate = row.tbr > 0 ? "  •  " + String.format(Locale.US, "%.1f Mbps", row.tbr / 1000.0) : "";
             String mode = row.audio ? "" : "  •  Separate audio included";
             option.label = resolution + fps + rate + mode + "  •  " + row.ext.toUpperCase(Locale.US);
-            info.videos.add(option);
+            out.add(option);
         }
     }
 
@@ -374,6 +570,19 @@ public final class YtDlpMediaEngine {
         return PREFIX + json;
     }
 
+    /** Direct-image job: downloads the chosen (highest-resolution) image URL as-is. */
+    public static String imageExtra(ImageOption option) {
+        JSONObject json = new JSONObject();
+        try {
+            json.put("mode", "image");
+            json.put("imageUrl", option.url);
+            json.put("ext", option.ext);
+            json.put("width", option.width);
+            json.put("height", option.height);
+        } catch (Exception ignored) { }
+        return PREFIX + json;
+    }
+
     public static boolean isRequest(String extra) {
         return extra != null && extra.startsWith(PREFIX);
     }
@@ -383,7 +592,7 @@ public final class YtDlpMediaEngine {
         ensureInitialized(context);
         JSONObject spec = parseSpec(extra);
         String mode = spec.optString("mode", "");
-        if (!"video".equals(mode) && !"audio".equals(mode)) throw new IOException("The platform download settings are invalid.");
+        if (!"video".equals(mode) && !"audio".equals(mode) && !"image".equals(mode)) throw new IOException("The platform download settings are invalid.");
         // Explicit writable staging/temp dirs: yt-dlp must never write to "/"
         // or the process working directory ([Errno 30] Read-only file system).
         File staging = stagingDir(context);
@@ -398,6 +607,17 @@ public final class YtDlpMediaEngine {
             int dot = safeBase.lastIndexOf('.');
             if (dot > 0) safeBase = safeBase.substring(0, dot);
             if (safeBase.isEmpty()) safeBase = "zyro-download";
+
+            if ("image".equals(mode)) {
+                String imageUrl = spec.optString("imageUrl", "");
+                if (imageUrl.isEmpty()) throw new IOException("The selected image is no longer available.");
+                String ext = spec.optString("ext", "").toLowerCase(Locale.US);
+                if (!isImageExtension(ext)) ext = extensionOfUrl(imageUrl);
+                if (!isImageExtension(ext)) ext = "jpg";
+                File target = new File(root, safeBase + "." + ext);
+                downloadDirectImage(imageUrl, target, listener);
+                return requireOutput(target);
+            }
 
             if ("audio".equals(mode)) {
                 String id = spec.optString("formatId", "");
@@ -536,6 +756,41 @@ public final class YtDlpMediaEngine {
         runFfmpeg("-y -i " + quote(source.getAbsolutePath()) + " -vn " + codec
             + " -map_metadata 0 " + quote(target.getAbsolutePath()),
             "The audio track downloaded, but the selected output format could not be created.");
+    }
+
+    /** Plain HTTP(S) download for an extracted image URL (public, as returned by the platform). */
+    private static void downloadDirectImage(String imageUrl, File target,
+                                            ProgressListener listener) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) new URL(imageUrl).openConnection();
+        conn.setInstanceFollowRedirects(true);
+        conn.setConnectTimeout(20000);
+        conn.setReadTimeout(60000);
+        conn.setRequestProperty("User-Agent", BROWSER_UA);
+        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+        try {
+            int code = conn.getResponseCode();
+            if (code < 200 || code >= 300) {
+                throw new IOException("The image server refused this download (error " + code + ").");
+            }
+            long total = conn.getContentLengthLong();
+            long done = 0;
+            byte[] buf = new byte[65536];
+            try (InputStream in = conn.getInputStream();
+                 OutputStream out = new FileOutputStream(target)) {
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    done += n;
+                    if (listener != null && total > 0) {
+                        listener.onProgress((int) Math.min(100, done * 100 / total), "");
+                    }
+                }
+                out.flush();
+            }
+            if (listener != null) listener.onProgress(100, "");
+        } finally {
+            conn.disconnect();
+        }
     }
 
     private static void runFfmpeg(String command, String message) throws Exception {

@@ -861,7 +861,8 @@ public class MainActivity extends Activity {
                     goButton.setEnabled(true);
                     goButton.setText("↓  Download");
                 }
-                if (detected != null && detected.ok) showPlatformResultSheet(detected);
+                if (detected != null && detected.ok && detected.isPlaylist) showPlaylistSheet(detected);
+                else if (detected != null && detected.ok) showPlatformResultSheet(detected);
                 else if (fallback != null && fallback.ok) showResultSheet(fallback);
                 else if (detected != null && !detected.message.isEmpty()) {
                     LinearLayout box = openSheet("Could not open this link");
@@ -970,6 +971,27 @@ public class MainActivity extends Activity {
             }
             box.addView(formats);
         }
+
+        if (!info.images.isEmpty()) {
+            box.addView(ui.spacer(this, 16));
+            box.addView(ui.text(this, "IMAGES", 14, ui.accent, true));
+            box.addView(ui.spacer(this, 5));
+            box.addView(ui.text(this,
+                "Highest resolution first. The best image is saved to Download/Zyro/Images.",
+                12, ui.muted, false));
+            for (int i = 0; i < info.images.size(); i++) {
+                YtDlpMediaEngine.ImageOption img = info.images.get(i);
+                Button b = i == 0 ? ui.primaryButton(this,
+                    (i == 0 ? "Best image  •  " : "") + img.label)
+                    : ui.ghostButton(this, img.label);
+                b.setTextSize(13);
+                b.setMinHeight(dp(42));
+                b.setOnClickListener(v -> startImageDownload(info, img));
+                LinearLayout.LayoutParams lp = ui.matchWrap();
+                lp.setMargins(0, dp(6), 0, 0);
+                box.addView(b, lp);
+            }
+        }
         sheet.show();
     }
 
@@ -1017,6 +1039,199 @@ public class MainActivity extends Activity {
         DownloadService.start(this, it.id);
         toast("Online download added to queue.");
         afterQueued();
+    }
+
+    /** Queue the single highest-resolution image (first in the sorted list). */
+    private void startImageDownload(YtDlpMediaEngine.Info info, YtDlpMediaEngine.ImageOption img) {
+        if (img == null || img.url == null || img.url.isEmpty()) {
+            toast("No image is available for this link.");
+            return;
+        }
+        String extra = YtDlpMediaEngine.imageExtra(img);
+        if (db.hasActiveUrl(info.url, extra)) {
+            toast("This image is already downloading.");
+            return;
+        }
+        String ext = img.ext == null || img.ext.isEmpty() ? "jpg" : img.ext.toLowerCase(java.util.Locale.US);
+        Db.Item it = new Db.Item();
+        it.url = info.url;
+        it.filename = LinkLogic.sanitizeFileName((info.title == null || info.title.trim().isEmpty()
+            ? "Zyro-Downloader-image" : info.title) + "." + ext);
+        it.kind = LinkLogic.IMAGE;
+        it.mime = LinkLogic.mimeForExtension(ext);
+        it.total = img.size > 0 ? img.size : -1;
+        it.extra = extra;
+        it.status = Db.QUEUED;
+        db.insert(it);
+        DownloadService.start(this, it.id);
+        toast("Image added to queue. Saved to Download/Zyro/Images.");
+        afterQueued();
+    }
+
+    /** Playlist screen: bulk best-video/audio download, plus per-item format choices. */
+    private void showPlaylistSheet(YtDlpMediaEngine.Info info) {
+        String title = info.playlistTitle == null || info.playlistTitle.trim().isEmpty()
+            ? (info.title == null || info.title.trim().isEmpty() ? info.provider : info.title)
+            : info.playlistTitle;
+        LinearLayout box = openSheet(title);
+        String meta = (info.provider == null || info.provider.isEmpty() ? "Online platform" : info.provider)
+            + "  •  Playlist  •  " + info.playlistCount + " item(s)";
+        box.addView(ui.text(this, meta, 12, ui.muted, false));
+        if (info.message != null && !info.message.isEmpty()) {
+            box.addView(ui.spacer(this, 4));
+            box.addView(ui.text(this, info.message, 12, ui.accent, false));
+        }
+        box.addView(ui.spacer(this, 12));
+        Button allVideo = ui.primaryButton(this, "Download all (best video)");
+        allVideo.setOnClickListener(v -> queuePlaylistBulk(info, true));
+        box.addView(allVideo, ui.matchWrap());
+        Button allAudio = ui.ghostButton(this, "Download all (audio only)");
+        allAudio.setOnClickListener(v -> queuePlaylistBulk(info, false));
+        LinearLayout.LayoutParams aap = ui.matchWrap();
+        aap.setMargins(0, dp(8), 0, 0);
+        box.addView(allAudio, aap);
+        box.addView(ui.spacer(this, 14));
+        box.addView(ui.text(this, "ITEMS — tap Formats for each item's qualities:", 12, ui.muted, false));
+        for (int i = 0; i < info.entries.size(); i++) {
+            final YtDlpMediaEngine.PlaylistEntry entry = info.entries.get(i);
+            final int number = i + 1;
+            String label = number + ". " + (entry.title == null || entry.title.trim().isEmpty()
+                ? "Item " + number : entry.title)
+                + (entry.duration > 0 ? "  •  " + LinkLogic.formatDuration(entry.duration * 1000L) : "");
+            box.addView(ui.spacer(this, 8));
+            box.addView(ui.text(this, label, 13, ui.text, true));
+            Button formats = ui.ghostButton(this, "Formats");
+            formats.setTextSize(13);
+            formats.setMinHeight(dp(40));
+            formats.setOnClickListener(v -> showPlaylistEntrySheet(info, entry, number));
+            LinearLayout.LayoutParams fp = ui.matchWrap();
+            fp.setMargins(0, dp(4), 0, 0);
+            box.addView(formats, fp);
+        }
+        sheet.show();
+    }
+
+    private void showPlaylistEntrySheet(YtDlpMediaEngine.Info playlist,
+                                        YtDlpMediaEngine.PlaylistEntry entry, int number) {
+        String title = entry.title == null || entry.title.trim().isEmpty()
+            ? "Item " + number : entry.title;
+        LinearLayout box = openSheet(title);
+        YtDlpMediaEngine.Info single = new YtDlpMediaEngine.Info();
+        single.url = entry.url;
+        single.title = entry.title;
+        single.provider = playlist.provider;
+        single.videos.addAll(entry.videos);
+        single.audios.addAll(entry.audios);
+        single.images.addAll(entry.images);
+        if (!single.videos.isEmpty()) {
+            box.addView(ui.text(this, "VIDEO", 14, ui.accent, true));
+            box.addView(ui.spacer(this, 6));
+            for (int i = 0; i < single.videos.size(); i++) {
+                YtDlpMediaEngine.VideoOption option = single.videos.get(i);
+                Button b = i == 0 ? ui.primaryButton(this,
+                    (i == 0 ? "Best quality  •  " : "") + option.label)
+                    : ui.ghostButton(this, option.label);
+                b.setTextSize(13);
+                b.setMinHeight(dp(42));
+                b.setOnClickListener(v -> startYtDlpDownload(single, option, null));
+                LinearLayout.LayoutParams lp = ui.matchWrap();
+                lp.setMargins(0, dp(6), 0, 0);
+                box.addView(b, lp);
+            }
+            box.addView(ui.spacer(this, 12));
+        }
+        if (!single.audios.isEmpty()) {
+            box.addView(ui.text(this, "AUDIO ONLY", 14, ui.accent, true));
+            box.addView(ui.spacer(this, 5));
+            box.addView(ui.text(this, single.audios.get(0).label, 12, ui.muted, false));
+            LinearLayout formats = ui.row(this);
+            String[] names = {"MP3", "M4A", "WAV", "OPUS"};
+            String[] values = {"mp3", "m4a", "wav", "opus"};
+            for (int i = 0; i < values.length; i++) {
+                final String format = values[i];
+                Button b = ui.ghostButton(this, names[i]);
+                b.setTextSize(12);
+                b.setMinWidth(0);
+                b.setMinimumWidth(0);
+                b.setMinHeight(dp(38));
+                b.setPadding(dp(8), dp(2), dp(8), dp(2));
+                b.setOnClickListener(v -> startYtDlpDownload(single, null, format));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+                lp.setMargins(dp(2), dp(8), dp(2), 0);
+                formats.addView(b, lp);
+            }
+            box.addView(formats);
+            box.addView(ui.spacer(this, 12));
+        }
+        if (!single.images.isEmpty()) {
+            box.addView(ui.text(this, "IMAGES", 14, ui.accent, true));
+            box.addView(ui.spacer(this, 5));
+            for (int i = 0; i < single.images.size(); i++) {
+                YtDlpMediaEngine.ImageOption img = single.images.get(i);
+                Button b = i == 0 ? ui.primaryButton(this,
+                    (i == 0 ? "Best image  •  " : "") + img.label)
+                    : ui.ghostButton(this, img.label);
+                b.setTextSize(13);
+                b.setMinHeight(dp(42));
+                b.setOnClickListener(v -> startImageDownload(single, img));
+                LinearLayout.LayoutParams lp = ui.matchWrap();
+                lp.setMargins(0, dp(6), 0, 0);
+                box.addView(b, lp);
+            }
+        }
+        if (single.videos.isEmpty() && single.audios.isEmpty() && single.images.isEmpty()) {
+            box.addView(ui.text(this, "No downloadable formats were exposed for this item.", 13, ui.muted, false));
+        }
+        sheet.show();
+    }
+
+    /** Queue every playlist item at its best video (or best audio). Respects the concurrency limit. */
+    private void queuePlaylistBulk(YtDlpMediaEngine.Info info, boolean video) {
+        int queued = 0;
+        int skipped = 0;
+        for (YtDlpMediaEngine.PlaylistEntry entry : info.entries) {
+            if (entry.url == null || entry.url.trim().isEmpty()) { skipped++; continue; }
+            String base = entry.title == null || entry.title.trim().isEmpty()
+                ? "Zyro-Downloader-playlist-item" : entry.title;
+            if (video) {
+                if (entry.videos.isEmpty()) { skipped++; continue; }
+                YtDlpMediaEngine.VideoOption option = entry.videos.get(0);
+                String extra = YtDlpMediaEngine.videoExtra(option);
+                if (db.hasActiveUrl(entry.url, extra)) { skipped++; continue; }
+                String ext = YtDlpMediaEngine.videoOutputExtension(option);
+                Db.Item it = new Db.Item();
+                it.url = entry.url;
+                it.filename = LinkLogic.sanitizeFileName(base
+                    + (option.height > 0 ? "-" + option.height + "p" : "") + "." + ext);
+                it.kind = LinkLogic.VIDEO;
+                it.mime = "mp4".equals(ext) ? "video/mp4" : "m4v".equals(ext) ? "video/x-m4v"
+                    : "webm".equals(ext) ? "video/webm" : "video/x-matroska";
+                it.total = -1;
+                it.extra = extra;
+                it.status = Db.QUEUED;
+                db.insert(it);
+                DownloadService.start(this, it.id);
+                queued++;
+            } else {
+                if (entry.audios.isEmpty()) { skipped++; continue; }
+                String extra = YtDlpMediaEngine.audioExtra(entry.audios.get(0), "mp3");
+                if (db.hasActiveUrl(entry.url, extra)) { skipped++; continue; }
+                Db.Item it = new Db.Item();
+                it.url = entry.url;
+                it.filename = LinkLogic.sanitizeFileName(base + ".mp3");
+                it.kind = LinkLogic.AUDIO;
+                it.mime = "audio/mpeg";
+                it.total = -1;
+                it.extra = extra;
+                it.status = Db.QUEUED;
+                db.insert(it);
+                DownloadService.start(this, it.id);
+                queued++;
+            }
+        }
+        if (queued == 0) toast("No items could be queued from this playlist.");
+        else toast(queued + " item(s) added to queue" + (skipped > 0 ? " (" + skipped + " skipped)" : "") + ".");
+        if (queued > 0) afterQueued();
     }
 
     private void showResultSheet(Analyzer.Result r) {
@@ -1983,7 +2198,8 @@ public class MainActivity extends Activity {
     private static final String PRIVACY_TEXT =
         "Zyro Downloader does not require an account. Download history and settings are stored on your phone.\n\n"
         + "For platform downloads, the link is sent directly to the platform through the built-in yt-dlp engine. The platform may receive normal request metadata, such as your IP address and requested URL, and apply its own privacy policy. Media streams are downloaded to your phone without passing through a Zyro Downloader server.\n\n"
-        + "Offline Studio tools process selected local media on this device and do not upload it. This build does not include ads or analytics.";
+        + "Offline Studio tools process selected local media on this device and do not upload it. This build does not include ads or analytics.\n\n"
+        + "Please use this app responsibly and only download content you own or have permission to download. You are responsible for how you use the app and for following the terms and laws that apply in your country. The developer is not responsible for any misuse of the app by its users.";
 
     // ------------------------------------------------------------- Helpers
 
