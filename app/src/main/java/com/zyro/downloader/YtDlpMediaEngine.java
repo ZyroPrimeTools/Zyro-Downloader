@@ -647,18 +647,18 @@ public final class YtDlpMediaEngine {
         // yt-dlp can never fall back to its title-based default in the
         // read-only process working directory ([Errno 30]).
         try {
-            return fetchFormatOnce(url, cleanUrl, formatId, dir, temp, prefix, template, false, listener);
+            return fetchFormatOnce(context, url, cleanUrl, formatId, dir, temp, prefix, template, false, listener);
         } catch (DownloadFailure failure) {
             String raw = failure.debug.rawStderr == null ? "" : failure.debug.rawStderr.toLowerCase(Locale.US);
             boolean fsError = raw.contains("errno 30") || raw.contains("read-only file system")
                 || raw.contains("read only file system") || raw.contains("permission denied");
             if (!fsError) throw failure;
             cleanupPartFiles(dir, prefix);
-            return fetchFormatOnce(url, cleanUrl, formatId, dir, temp, prefix, template, true, listener);
+            return fetchFormatOnce(context, url, cleanUrl, formatId, dir, temp, prefix, template, true, listener);
         }
     }
 
-    private static File fetchFormatOnce(String url, String cleanUrl, String formatId, File dir, File temp,
+    private static File fetchFormatOnce(Context context, String url, String cleanUrl, String formatId, File dir, File temp,
                                         String prefix, String template, boolean explicitOutput,
                                         ProgressListener listener) throws Exception {
         YtDlpRequest request = new YtDlpRequest(cleanUrl);
