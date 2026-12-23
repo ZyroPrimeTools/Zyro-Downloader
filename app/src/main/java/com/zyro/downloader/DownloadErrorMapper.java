@@ -17,7 +17,8 @@ public final class DownloadErrorMapper {
 
     public enum Kind {
         STORAGE_READ_ONLY, PERMISSION_DENIED, NO_SPACE,
-        EXTRACTOR_OUTDATED, NETWORK, RATE_LIMITED,
+        EXTRACTOR_OUTDATED, NETWORK, NO_ACTIVE_NETWORK, NETWORK_UNVALIDATED,
+        NETWORK_UNREACHABLE, DNS_FAILURE, NETWORK_TIMEOUT, HTTP_ERROR, RATE_LIMITED,
         EXPIRED_URL, LOGIN_REQUIRED, DRM_PROTECTED,
         REMOVED_OR_404, GEO_BLOCKED, UNKNOWN
     }
@@ -56,6 +57,11 @@ public final class DownloadErrorMapper {
                 case NO_SPACE: return KIND_NO_SPACE;
                 case EXTRACTOR_OUTDATED: return KIND_EXTRACTOR_OUTDATED;
                 case NETWORK: return KIND_NETWORK_TIMEOUT;
+                case NO_ACTIVE_NETWORK: return "NO_ACTIVE_NETWORK";
+                case NETWORK_UNVALIDATED: return "NETWORK_UNVALIDATED";
+                case NETWORK_UNREACHABLE: return "NETWORK_UNREACHABLE";
+                case DNS_FAILURE: return "DNS_FAILURE";
+                case NETWORK_TIMEOUT: return "NETWORK_TIMEOUT";
                 case EXPIRED_URL: return KIND_HTTP_403_EXPIRED;
                 case LOGIN_REQUIRED: return KIND_LOGIN_REQUIRED;
                 case DRM_PROTECTED: return KIND_DRM_PROTECTED;
@@ -68,9 +74,42 @@ public final class DownloadErrorMapper {
     private DownloadErrorMapper() { }
 
     public static Mapped map(String rawError) {
+        return map(rawError, "UNKNOWN");
+    }
+
+    /** Network-state-aware overload; pass a NetworkDiagnostics.label(...) value. */
+    public static Mapped map(String rawError, String networkState) {
         String raw = rawError == null ? "" : rawError.trim();
         String tech = technicalDetails(raw);
         String lower = raw.toLowerCase(java.util.Locale.US);
+
+        boolean networkSignal = lower.contains("network") || lower.contains("connection")
+            || lower.contains("socket") || lower.contains("unreachable") || lower.contains("errno 101")
+            || lower.contains("ehostunreach") || lower.contains("enetunreach")
+            || lower.contains("dns") || lower.contains("timed out") || lower.contains("timeout");
+        String state = networkState == null ? "UNKNOWN" : networkState;
+        if (networkSignal && "NO_ACTIVE_NETWORK".equals(state)) {
+            return new Mapped(Kind.NO_ACTIVE_NETWORK,
+                "No active internet connection is available. Reconnect to Wi-Fi or mobile data, then tap Retry.", tech, true);
+        }
+        if (networkSignal && ("NO_INTERNET_CAPABILITY".equals(state) || "INTERNET_UNVALIDATED".equals(state))) {
+            return new Mapped(Kind.NETWORK_UNVALIDATED,
+                "Your device is connected, but internet access is not confirmed. Check the network, then tap Retry when it is back.", tech, true);
+        }
+        if (lower.contains("errno 101") || lower.contains("enetunreach") || lower.contains("network is unreachable")
+                || lower.contains("no route to host") || lower.contains("ehostunreach")) {
+            return new Mapped(Kind.NETWORK_UNREACHABLE,
+                "This device cannot reach the internet route right now. Reconnect or switch networks, then tap Retry. Zyro cannot repair the phone's network route.", tech, true);
+        }
+        if (lower.contains("name or service not known") || lower.contains("temporary failure in name resolution")
+                || lower.contains("getaddrinfo") || lower.contains("dns resolution") || lower.contains("unknown host")) {
+            return new Mapped(Kind.DNS_FAILURE,
+                "The network could not resolve the platform address. Check your connection or DNS settings, then tap Retry.", tech, true);
+        }
+        if (lower.contains("sign in to confirm") && lower.contains("bot")) {
+            return new Mapped(Kind.LOGIN_REQUIRED,
+                "The platform is asking for sign-in or a bot check. Zyro cannot bypass that restriction.", tech, false);
+        }
 
         // Storage first: [Errno 30] Read-only file system must never be
         // mislabelled as "Platform link unavailable" / HTTP 400.
@@ -149,16 +188,32 @@ public final class DownloadErrorMapper {
                 tech, false);
         }
 
+        java.util.regex.Matcher httpCode = java.util.regex.Pattern
+            .compile("(?:http(?: error)?\\s*|status\\s*)?([45][0-9]{2})\\b")
+            .matcher(lower);
+        if (httpCode.find()) {
+            String code = httpCode.group(1);
+            boolean retry = code.startsWith("5");
+            return new Mapped(Kind.HTTP_ERROR,
+                retry ? "The platform returned HTTP " + code + ". Wait a moment, then tap Retry."
+                    : "The platform rejected this request (HTTP " + code + "). Check the link or platform access.",
+                tech, retry);
+        }
+
         if (lower.contains("cannot parse data") || lower.contains("unexpected response")
                 || lower.contains("unable to extract") || lower.contains("failed to parse")
                 || lower.contains("unsupported url")) {
             return new Mapped(Kind.EXTRACTOR_OUTDATED,
-                "Could not read this link with the current extractor. Try updating the extractor or retry with Browser Fallback.",
+                "Could not read this link with the bundled extractor. Check for an app update or retry with Browser Fallback.",
                 tech, true);
         }
 
-        if (lower.contains("timed out") || lower.contains("timeout") || lower.contains("dns")
-                || lower.contains("connection") || lower.contains("network")
+        if (lower.contains("timed out") || lower.contains("timeout")) {
+            return new Mapped(Kind.NETWORK_TIMEOUT,
+                "The connection to the platform timed out. Check your connection, then tap Retry.", tech, true);
+        }
+
+        if (lower.contains("dns") || lower.contains("connection") || lower.contains("network")
                 || lower.contains("socket") || lower.contains("unreachable")) {
             return new Mapped(Kind.NETWORK,
                 "Connection failed. Check your internet connection and retry.",

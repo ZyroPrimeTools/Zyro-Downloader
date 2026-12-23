@@ -1966,16 +1966,14 @@ public class MainActivity extends Activity {
 
         LinearLayout appearance = ui.card(this);
         appearance.addView(ui.text(this, "Appearance", 16, ui.text, true));
-        appearance.addView(ui.spacer(this, 12));
+        appearance.addView(ui.spacer(this, 10));
         LinearLayout themeRow = ui.row(this);
         themeRow.addView(themeBtn("Dark", Prefs.THEME_DARK), ui.weight(1f));
         themeRow.addView(gap(8));
         themeRow.addView(themeBtn("Light", Prefs.THEME_LIGHT), ui.weight(1f));
         themeRow.addView(gap(8));
         themeRow.addView(themeBtn("System", Prefs.THEME_SYSTEM), ui.weight(1f));
-        appearance.addView(ui.spacer(this, 8));
-        appearance.addView(ui.text(this, "System follows your device appearance. Dark and Light stay selected until you change them.", 12, ui.muted, false));
-        appearance.addView(ui.spacer(this, 14));
+        appearance.addView(ui.spacer(this, 4));
         appearance.addView(themeRow);
         page.addView(appearance);
 
@@ -2039,8 +2037,8 @@ public class MainActivity extends Activity {
                 : "Limit: " + prefs.concurrentLimitLabel() + " simultaneous download(s).",
             12, ui.muted, false));
         downloads.addView(ui.spacer(this, 10));
-        downloads.addView(ui.text(this, "Automatic recovery: up to 3 retries per failed job", 12, ui.muted, false));
-        downloads.addView(ui.spacer(this, 14));
+        downloads.addView(ui.text(this, "Up to 3 automatic retries", 12, ui.muted, false));
+        downloads.addView(ui.spacer(this, 12));
         downloads.addView(switchRow("Wi-Fi only", "Wait for Wi-Fi before downloading",
             prefs.wifiOnly(), v -> prefs.setWifiOnly(v)));
         downloads.addView(ui.spacer(this, 10));
@@ -2049,69 +2047,45 @@ public class MainActivity extends Activity {
         page.addView(downloads);
 
         LinearLayout background = ui.card(this);
-        background.addView(ui.text(this, "Background performance", 17, ui.text, true));
-        background.addView(ui.spacer(this, 6));
+        background.addView(ui.text(this, "Background", 17, ui.text, true));
+        background.addView(ui.spacer(this, 8));
         background.addView(switchRow("Continue in background", "Keep downloading when the app is closed",
             prefs.backgroundDownloads(), v -> prefs.setBackgroundDownloads(v)));
-        background.addView(ui.spacer(this, 10));
+        background.addView(ui.spacer(this, 8));
         LinearLayout batteryRow = ui.row(this);
         boolean unrestricted = isBatteryUnrestricted();
-        TextView batteryLabel = ui.text(this, unrestricted ? "Battery usage: Unrestricted" : "Battery usage: Optimized", 14, ui.text, true);
+        TextView batteryLabel = ui.text(this, unrestricted ? "Battery optimization" : "Battery optimization is on", 14, ui.text, true);
         batteryRow.addView(batteryLabel, ui.weight(1f));
         if (unrestricted) {
-            TextView badge = ui.text(this, "Enabled", 11, ui.accent, true);
-            batteryRow.addView(badge);
+            batteryRow.addView(ui.text(this, "Off", 12, ui.accent, true));
         } else {
-            Button battery = ui.ghostButton(this, "Allow unrestricted");
-            battery.setTextSize(13);
-            battery.setMinHeight(dp(38)); battery.setMinimumHeight(dp(38));
-            battery.setPadding(dp(14), dp(4), dp(14), dp(4));
+            Button battery = ui.ghostButton(this, "Optional settings");
+            battery.setTextSize(12);
+            battery.setMinHeight(dp(36)); battery.setMinimumHeight(dp(36));
+            battery.setPadding(dp(12), dp(4), dp(12), dp(4));
             battery.setOnClickListener(v -> requestUnrestrictedBattery());
             batteryRow.addView(battery);
         }
         background.addView(batteryRow);
-        background.addView(ui.spacer(this, 12));
-        LinearLayout extractorRow = ui.row(this);
-        TextView extractorLabel = ui.text(this, "Extractor version: ", 14, ui.text, true);
-        extractorRow.addView(extractorLabel, ui.weight(1f));
-        TextView extractorVer = ui.text(this, "Checking…", 12, ui.muted, false);
-        extractorRow.addView(extractorVer);
-        background.addView(extractorRow);
-        background.addView(ui.spacer(this, 6));
-        Button updateExtractor = ui.ghostButton(this, "Update extractor");
-        updateExtractor.setTextSize(13);
-        updateExtractor.setMinHeight(dp(38)); updateExtractor.setMinimumHeight(dp(38));
-        updateExtractor.setPadding(dp(14), dp(4), dp(14), dp(4));
-        updateExtractor.setOnClickListener(v -> {
-            try {
-                updateExtractor.setEnabled(false);
-                extractorVer.setText("Checking…");
-                bg.execute(() -> {
-                    String ver = "Unknown";
-                    try { ver = YtDlpMediaEngine.extractorVersion(this); } catch (Exception ignored) { }
-                    final String fVer = ver == null || ver.isEmpty() ? "Unknown" : ver;
-                    runOnUiThread(() -> {
-                        try {
-                            updateExtractor.setEnabled(true);
-                            extractorVer.setText(fVer);
-                            toast("Extractor is up to date (yt-dlp " + fVer + "). This build cannot update yt-dlp separately from the app.");
-                        } catch (Exception ignored) { }
-                    });
-                });
-            } catch (Exception ignored) { }
-        });
-        background.addView(updateExtractor);
         page.addView(background);
-        new Thread(() -> {
-            String ver = "Unknown";
-            try { ver = YtDlpMediaEngine.extractorVersion(this); } catch (Exception ignored) { }
-            final String fVer = ver == null || ver.isEmpty() ? "Unknown" : ver;
-            try {
-                runOnUiThread(() -> {
-                    try { extractorVer.setText(fVer); } catch (Exception ignored) { }
-                });
-            } catch (Exception ignored) { }
-        }).start();
+
+        LinearLayout engine = ui.card(this);
+        engine.addView(ui.text(this, "Engine", 17, ui.text, true));
+        engine.addView(ui.spacer(this, 8));
+        LinearLayout extractorRow = ui.row(this);
+        extractorRow.addView(ui.text(this, "yt-dlp", 14, ui.text, true), ui.weight(1f));
+        TextView extractorVer = ui.text(this, "Checking…", 13, ui.muted, false);
+        extractorRow.addView(extractorVer);
+        engine.addView(extractorRow);
+        engine.addView(ui.spacer(this, 4));
+        engine.addView(ui.text(this, "Bundled with the app. Updates arrive with app updates.", 12, ui.muted, false));
+        page.addView(engine);
+        bg.execute(() -> {
+            String version = YtDlpMediaEngine.extractorVersion(this);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) extractorVer.setText(version);
+            });
+        });
 
         LinearLayout storage = ui.card(this);
         storage.addView(ui.text(this, "Storage", 17, ui.text, true));
@@ -2125,10 +2099,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
         storage.addView(ui.spacer(this, 8));
         storage.addView(ui.text(this,
-            "Videos: Download/Zyro/Videos\nAudio: Download/Zyro/Audio\n"
-                + "Images: Download/Zyro/Images\nDocuments: Download/Zyro/Documents\n"
-                + "Other: Download/Zyro/Other",
-            14, ui.muted, false));
+            "Videos, audio, images, documents and other files are saved under Download/Zyro.",
+            13, ui.muted, false));
         page.addView(storage);
 
         LinearLayout about = ui.card(this);
@@ -2141,7 +2113,7 @@ public class MainActivity extends Activity {
         aboutLogo.setContentDescription("Zyro Downloader logo");
         about.addView(aboutLogo, new LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)));
         about.addView(ui.spacer(this, 10));
-        about.addView(ui.text(this, "About Zyro Downloader", 17, ui.text, true));
+        about.addView(ui.text(this, "About & Updates", 17, ui.text, true));
         about.addView(ui.spacer(this, 6));
         about.addView(ui.text(this,
             "Zyro Downloader\nVersion " + versionName() + "\nEverything. One Tap.\n\n"

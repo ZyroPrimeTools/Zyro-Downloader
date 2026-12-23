@@ -47,8 +47,10 @@ public class DownloadService extends Service {
         volatile boolean pause = false;
         volatile boolean cancel = false;
         volatile boolean retryable = false;
+        volatile boolean waitForNetwork = false;
         volatile HttpURLConnection conn = null;
         volatile Future<?> extractionFuture = null;
+        volatile Future<?> retryFuture = null;
     }
 
     private static final ThreadLocal<Control> CURRENT = new ThreadLocal<>();
@@ -84,6 +86,8 @@ public class DownloadService extends Service {
             if (conn != null) conn.disconnect();
             Future<?> future = c.extractionFuture;
             if (future != null) future.cancel(true);
+            Future<?> retry = c.retryFuture;
+            if (retry != null) retry.cancel(true);
         } else {
             Db db = Db.get(ctx);
             Db.Item it = db.getItem(id);
@@ -101,6 +105,8 @@ public class DownloadService extends Service {
             if (conn != null) conn.disconnect();
             Future<?> future = c.extractionFuture;
             if (future != null) future.cancel(true);
+            Future<?> retry = c.retryFuture;
+            if (retry != null) retry.cancel(true);
         } else {
             Db db = Db.get(ctx);
             Db.Item it = db.getItem(id);
@@ -334,15 +340,24 @@ public class DownloadService extends Service {
                     if (YtDlpMediaEngine.isRequest(it.extra) && message != null && !message.trim().isEmpty()) {
                         // Honest English classification; raw yt-dlp text stays in
                         // the collapsed Technical details, never the primary message.
-                        DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(message);
+                        String networkState = NetworkDiagnostics.label(NetworkDiagnostics.state(this));
+                        DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(message, networkState);
+                        String userMessage = mapped.userMessage;
                         if (e instanceof YtDlpMediaEngine.DownloadFailure) {
                             YtDlpMediaEngine.DownloadFailure failure = (YtDlpMediaEngine.DownloadFailure) e;
+                            mapped = DownloadErrorMapper.map(failure.debug.rawStderr, failure.debug.networkState);
+                            userMessage = failure.getMessage();
                             it.debug = "Kind: " + failure.kind + "\n" + YtDlpMediaEngine.debugText(failure.debug);
                         } else if (YtDlpMediaEngine.lastDebug != null) {
                             it.debug = "Kind: " + mapped.kindName() + "\n" + YtDlpMediaEngine.debugText(YtDlpMediaEngine.lastDebug);
                         }
-                        boolean retry = mapped.retryable;
-                        fail(it, mapped.userMessage, retry);
+                        control.waitForNetwork = mapped.kind == DownloadErrorMapper.Kind.NETWORK
+                            || mapped.kind == DownloadErrorMapper.Kind.NO_ACTIVE_NETWORK
+                            || mapped.kind == DownloadErrorMapper.Kind.NETWORK_UNVALIDATED
+                            || mapped.kind == DownloadErrorMapper.Kind.NETWORK_UNREACHABLE
+                            || mapped.kind == DownloadErrorMapper.Kind.DNS_FAILURE
+                            || mapped.kind == DownloadErrorMapper.Kind.NETWORK_TIMEOUT;
+                        fail(it, userMessage, mapped.retryable);
                     } else fail(it, "Download failed. Check your connection and tap Retry.", true);
                 }
             }
@@ -359,24 +374,45 @@ public class DownloadService extends Service {
                 cur.speed = 0;
                 db.update(cur);
                 notifyProgress(cur, "Retrying download", true);
-                final boolean slot = slotTaken;
+                final boolean waitForNetwork = control.waitForNetwork;
+                control.waitForNetwork = false;
+                if (slotTaken) running.decrementAndGet();
                 final long backoffMs = Math.min(15000L, 2000L << attempt);
-                pool.execute(() -> {
-                    long waited = 0;
-                    while (waited < backoffMs && !control.pause && !control.cancel) {
-                        try { Thread.sleep(250); } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                            break;
+                control.retryFuture = pool.submit(() -> {
+                    try { Thread.sleep(backoffMs); }
+                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                    if (waitForNetwork && !control.pause && !control.cancel) {
+                        Db.Item waiting = db.getItem(id);
+                        if (waiting != null) {
+                            waiting.status = Db.QUEUED;
+                            waiting.error = "Waiting for internet. This download will retry when a validated connection returns.";
+                            db.update(waiting);
+                            notifyProgress(waiting, "Waiting for internet", true);
                         }
-                        waited += 250;
+                        boolean connected = false;
+                        try {
+                            connected = NetworkDiagnostics.awaitValidated(this,
+                                () -> control.pause || control.cancel, 10L * 60L * 1000L);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                        if (!connected && !control.pause && !control.cancel) {
+                            Db.Item failed = db.getItem(id);
+                            if (failed != null) {
+                                fail(failed, "Internet is still unavailable. Reconnect, then tap Retry.", false);
+                                alert(failed, "Download failed", failed.filename);
+                            }
+                            CONTROLS.remove(id);
+                            if (CONTROLS.isEmpty()) { stopForeground(true); stopSelf(); }
+                            return;
+                        }
                     }
                     if (control.pause || control.cancel) {
                         finishStopped(id, control);
                         CONTROLS.remove(id);
-                        if (slot) running.decrementAndGet();
                         if (CONTROLS.isEmpty()) { stopForeground(true); stopSelf(); }
                     } else {
-                        runDownloadAttempt(id, control, attempt + 1, slot);
+                        runDownloadAttempt(id, control, attempt + 1, false);
                     }
                 });
             } else {

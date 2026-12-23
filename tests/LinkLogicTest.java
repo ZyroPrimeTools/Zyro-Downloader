@@ -2,7 +2,10 @@ import com.zyro.downloader.Dash;
 import com.zyro.downloader.Hls;
 import com.zyro.downloader.LinkLogic;
 import com.zyro.downloader.ProviderResolver;
+import com.zyro.downloader.DownloadErrorMapper;
+import com.zyro.downloader.YtDlpOptionPolicy;
 
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Set;
 
@@ -200,6 +203,41 @@ public class LinkLogicTest {
         check("kind m4a", LinkLogic.kindForExtension("m4a"), LinkLogic.AUDIO);
         check("filename disposition plain",
             LinkLogic.fileNameFromDisposition("attachment; filename=movie.mp4"), "movie.mp4");
+
+        DownloadErrorMapper.Mapped route = DownloadErrorMapper.map(
+            "DownloadError: [Errno 101] Network is unreachable", "INTERNET_VALIDATED");
+        check("network route failure classified", route.kind, DownloadErrorMapper.Kind.NETWORK_UNREACHABLE);
+        check("network route is retryable", route.retryable, true);
+        check("network route message is honest", route.userMessage.contains("cannot repair the phone's network route"), true);
+        check("no active network classified",
+            DownloadErrorMapper.map("Connection failed", "NO_ACTIVE_NETWORK").kind,
+            DownloadErrorMapper.Kind.NO_ACTIVE_NETWORK);
+        check("unvalidated internet classified",
+            DownloadErrorMapper.map("Connection failed", "INTERNET_UNVALIDATED").kind,
+            DownloadErrorMapper.Kind.NETWORK_UNVALIDATED);
+        check("DNS failure classified",
+            DownloadErrorMapper.map("Temporary failure in name resolution").kind,
+            DownloadErrorMapper.Kind.DNS_FAILURE);
+        check("connection timeout classified",
+            DownloadErrorMapper.map("socket timed out").kind,
+            DownloadErrorMapper.Kind.NETWORK_TIMEOUT);
+        check("HTTP server error classified",
+            DownloadErrorMapper.map("HTTP Error 503: Service Unavailable").kind,
+            DownloadErrorMapper.Kind.HTTP_ERROR);
+        check("HTTP 5xx can retry",
+            DownloadErrorMapper.map("HTTP Error 503: Service Unavailable").retryable, true);
+        check("HTTP 4xx does not auto retry",
+            DownloadErrorMapper.map("HTTP Error 401: Unauthorized").retryable, false);
+        check("bot check is not a network retry",
+            DownloadErrorMapper.map("Sign in to confirm you're not a bot").retryable, false);
+
+        YtDlpOptionPolicy.validate(Arrays.asList("-f", "18", "--no-playlist",
+            "--user-agent", "Zyro", "--add-header", "Accept-Language:en-US", "--newline"));
+        check("supported 2.0.2 option contract", true, true);
+        boolean rejected = false;
+        try { YtDlpOptionPolicy.validate(Arrays.asList("--dump-single-json")); }
+        catch (IllegalArgumentException expected) { rejected = true; }
+        check("unsupported option rejected", rejected, true);
 
         System.out.println("Tests: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);

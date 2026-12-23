@@ -15,5 +15,7 @@ rm -rf build/test-classes && mkdir -p build/test-classes
   app/src/main/java/com/zyro/downloader/Dash.java \
   app/src/main/java/com/zyro/downloader/Analyzer.java \
   app/src/main/java/com/zyro/downloader/ProviderResolver.java \
+  app/src/main/java/com/zyro/downloader/DownloadErrorMapper.java \
+  app/src/main/java/com/zyro/downloader/YtDlpOptionPolicy.java \
   tests/LinkLogicTest.java
 "$JAVA" -cp build/test-classes LinkLogicTest

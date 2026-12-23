@@ -6,8 +6,8 @@
 
 - Single-module Android app, plain **Java** (no Kotlin), package `com.zyro.downloader`.
 - Root build files: `build.gradle` (AGP 8.7.3), `settings.gradle` (`rootProject.name = "Zyro Downloader"`, includes `:app`).
-- App module: `app/build.gradle` — `compileSdk 35`, `minSdk 29`, `targetSdk 34`, `versionName "1.6.0"`, `versionCode 12`. **Current version lives here and nowhere else.**
-- Dependencies (only these two): `dev.ffmpegkit-maintained:yt-dlp-android:2.0.2` and `dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9`.
+- App module: `app/build.gradle` — `compileSdk 35`, `minSdk 29`, `targetSdk 34`. Verify the current `versionName` and `versionCode` directly in this file; do not rely on stale version numbers in docs.
+- Key native dependencies: `dev.ffmpegkit-maintained:yt-dlp-android:2.0.2` and `dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9`. Check the Gradle file for the complete dependency list.
 - ABI filters: `arm64-v8a`, `x86_64` only. Do not add other ABIs.
 - Signing: release uses `signingConfigs.debug` → `signing/zyro-debug.keystore` (alias `zyrodebug`, store/key password `android`). Keep this unless the owner explicitly provides a release keystore. Never invent or commit a real release keystore/password.
 - Gradle wrapper is committed (`gradlew`, `gradle/wrapper/`). JDK 17+ required.
