@@ -555,7 +555,12 @@ public class MainActivity extends Activity {
                     toast("Copy a media link first.");
                     return;
                 }
-                input.setText(LinkLogic.cleanUrl(clip));
+                String extracted = LinkLogic.extractFirstHttpUrl(clip);
+                if (extracted.isEmpty()) {
+                    toast("The clipboard does not contain a valid HTTP or HTTPS link.");
+                    return;
+                }
+                input.setText(extracted);
             }
             analyze();
         });

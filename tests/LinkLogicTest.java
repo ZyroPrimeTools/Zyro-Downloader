@@ -26,6 +26,14 @@ public class LinkLogicTest {
         check("clean shared text",
             LinkLogic.cleanUrl("Watch this https://example.com/a.mp4 now"),
             "https://example.com/a.mp4");
+        check("extract first valid shared URL",
+            LinkLogic.extractFirstHttpUrl("note http://not-a-valid host then (https://youtu.be/abc?si=x)."),
+            "https://youtu.be/abc?si=x");
+        check("extract URL trims prose punctuation",
+            LinkLogic.extractFirstHttpUrl("Download: https://example.com/file.mp4, thanks"),
+            "https://example.com/file.mp4");
+        check("extract URL rejects non-http text",
+            LinkLogic.extractFirstHttpUrl("ftp://example.com/file.mp4 or not a link"), "");
         check("youtube platform", LinkLogic.platformName("https://www.youtube.com/watch?v=x"), "YouTube");
         check("youtu.be platform", LinkLogic.platformName("https://youtu.be/x"), "YouTube");
         check("instagram platform", LinkLogic.platformName("https://instagram.com/reel/x"), "Instagram");

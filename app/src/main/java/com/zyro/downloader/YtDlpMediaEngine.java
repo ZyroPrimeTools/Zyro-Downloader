@@ -164,11 +164,9 @@ public final class YtDlpMediaEngine {
         if (dir == null || !dir.isDirectory() || !dir.canWrite()) {
             throw new IOException("Could not prepare the " + what + " folder on this device.");
         }
-        try {
-            if (dir.getUsableSpace() <= 0) {
-                throw new IOException("Not enough free space on this device. Please free up space and try again.");
-            }
-        } catch (Exception ignored) { }
+        if (dir.getUsableSpace() <= 0) {
+            throw new IOException("Not enough free space on this device. Please free up space and try again.");
+        }
     }
 
     public static Info inspect(Context context, String url) {
