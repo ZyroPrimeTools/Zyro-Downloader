@@ -79,8 +79,47 @@ public class MainActivity extends Activity {
     private String studioKind = "";
     private boolean suppressBackgroundPause = false;
     private java.io.File pendingUpdateApk;
-    private final java.util.concurrent.atomic.AtomicBoolean updateCancelled =
-        new java.util.concurrent.atomic.AtomicBoolean(false);
+    private Uri pendingUpdateUri;
+    private String pendingUpdateVersion = "";
+    private UpdateManager.Release latestRelease;
+    private TextView updateStatusView;
+    private Button updateActionButton;
+    private final UpdateManager.Listener updateListener = new UpdateManager.Listener() {
+        @Override public void onStarted(String versionName) {
+            setUpdateStatus("Downloading v" + versionName + "… You can leave this screen — it continues in the background.");
+            if (updateActionButton != null) updateActionButton.setText("Cancel update download");
+        }
+        @Override public void onProgress(int percent, long downloaded, long total) {
+            String text = percent >= 0
+                ? "Downloading update… " + percent + "%  •  " + LinkLogic.formatSize(downloaded)
+                    + (total > 0 ? " of " + LinkLogic.formatSize(total) : "")
+                : "Downloading update…  " + LinkLogic.formatSize(downloaded);
+            setUpdateStatus(text);
+        }
+        @Override public void onComplete(String versionName, Uri apkUri) {
+            pendingUpdateUri = apkUri;
+            pendingUpdateVersion = versionName;
+            if (latestRelease != null && versionName.equals(latestRelease.versionName)) {
+                // keep release for offline install checks
+            }
+            setUpdateStatus("Update v" + versionName + " downloaded to Download/Zyro/Updates. Tap Install to update.");
+            if (updateActionButton != null) {
+                updateActionButton.setText("Install downloaded update");
+                updateActionButton.setEnabled(true);
+            }
+            toast("Update v" + versionName + " downloaded. Tap Install when ready.");
+        }
+        @Override public void onFailed(String versionName, String message) {
+            if (message != null && message.equals("cancelled")) {
+                setUpdateStatus("Update download cancelled.");
+            } else {
+                setUpdateStatus(message == null || message.isEmpty()
+                    ? "Update download failed. Please try again."
+                    : message);
+            }
+            refreshUpdateButton();
+        }
+    };
 
     private final Runnable refresher = new Runnable() {
         @Override public void run() {
@@ -121,6 +160,8 @@ public class MainActivity extends Activity {
         show(screen);
         handler.postDelayed(refresher, 1200);
         UpdateManager.cleanupOldUpdates(this);
+        UpdateManager.setListener(updateListener);
+        UpdateManager.resumeTrackedDownload(this);
         maybeAutoUpdateCheck();
         if (saved == null) handleShare(getIntent());
     }
@@ -163,14 +204,35 @@ public class MainActivity extends Activity {
             final boolean available = newer;
             final String text = message;
             runOnUiThread(() -> {
+                if (found != null) latestRelease = found;
                 button.setEnabled(true);
                 status.setText(text);
                 if (available && found != null) showUpdateSheet(found);
+                else refreshUpdateButton();
             });
         });
     }
 
     private void showUpdateSheet(UpdateManager.Release release) {
+        latestRelease = release;
+        // Already downloaded earlier? Offer offline install instead of re-download.
+        if (UpdateManager.hasDownloadedUpdate(this, release.versionName)) {
+            Uri uri = UpdateManager.mediaStoreUriFor(this, UpdateManager.apkFileName(release.versionName));
+            pendingUpdateUri = uri;
+            pendingUpdateVersion = release.versionName;
+            setUpdateStatus("Update v" + release.versionName
+                + " is already in Download/Zyro/Updates. Tap Install to update offline.");
+            refreshUpdateButton();
+            if (screen == SETTINGS) refreshUpdateArea();
+            return;
+        }
+        if (UpdateManager.activeDownloadId() > 0) {
+            setUpdateStatus("Downloading v" + UpdateManager.activeVersion()
+                + "… in the background (system Downloads). You can keep using the app.");
+            refreshUpdateButton();
+            if (screen == SETTINGS) refreshUpdateArea();
+            return;
+        }
         LinearLayout box = openSheet("Update available");
         String size = release.sizeBytes > 0 ? "  •  " + LinkLogic.formatSize(release.sizeBytes) : "";
         box.addView(ui.text(this,
@@ -179,6 +241,10 @@ public class MainActivity extends Activity {
             box.addView(ui.spacer(this, 8));
             box.addView(ui.text(this, release.releaseNotes.trim(), 13, ui.muted, false));
         }
+        box.addView(ui.spacer(this, 8));
+        box.addView(ui.text(this,
+            "Download runs in the background (system Downloads notification) and saves to Download/Zyro/Updates — you can leave this screen and use other apps.",
+            13, ui.muted, false));
         box.addView(ui.spacer(this, 14));
         Button updateNow = ui.liquidButton(this, "Update now");
         updateNow.setMinHeight(dp(52));
@@ -193,65 +259,123 @@ public class MainActivity extends Activity {
     }
 
     private void startUpdateDownload(UpdateManager.Release release) {
-        LinearLayout box = openSheet("Downloading update");
-        TextView status = ui.text(this, "0%", 13, ui.muted, false);
-        ProgressBar bar = progressBar(0);
-        bar.setIndeterminate(true);
-        box.addView(status);
-        box.addView(ui.spacer(this, 8));
-        box.addView(bar, ui.matchWrap());
-        box.addView(ui.spacer(this, 12));
-        Button cancel = ui.ghostButton(this, "Cancel");
-        cancel.setOnClickListener(v -> {
-            updateCancelled.set(true);
-            dismissSheet();
-        });
-        box.addView(cancel, ui.matchWrap());
-        sheet.show();
-        updateCancelled.set(false);
-        bg.execute(() -> {
-            try {
-                java.io.File apk = UpdateManager.downloadApk(this, release, new UpdateManager.Progress() {
-                    @Override public void onProgress(int percent, long done, long total) {
-                        runOnUiThread(() -> {
-                            if (percent >= 0) {
-                                bar.setIndeterminate(false);
-                                bar.setProgress(percent);
-                                status.setText(percent + "%  •  " + LinkLogic.formatSize(done)
-                                    + (total > 0 ? " of " + LinkLogic.formatSize(total) : ""));
-                            } else {
-                                status.setText("Downloading…  " + LinkLogic.formatSize(done));
-                            }
-                        });
-                    }
-                    @Override public void onDone(java.io.File file, String error) { }
-                }, updateCancelled);
-                runOnUiThread(() -> {
-                    dismissSheet();
-                    if (!UpdateManager.canInstall(this)) {
-                        pendingUpdateApk = apk;
-                        toast("Allow installs for Zyro Downloader, then the update will continue.");
-                        UpdateManager.openInstallPermission(this);
-                    } else {
-                        try { UpdateManager.installApk(this, apk); }
-                        catch (Exception e) { toast("Could not open the installer. Please try again."); }
-                    }
-                });
-            } catch (Exception e) {
-                final String msg = e.getMessage();
-                runOnUiThread(() -> {
-                    dismissSheet();
-                    if (msg != null && msg.equals("cancelled")) {
-                        toast("Update download cancelled.");
-                    } else {
-                        LinearLayout errBox = openSheet("Update failed");
-                        errBox.addView(ui.text(this, msg == null || msg.isEmpty()
-                            ? "The update could not be downloaded. Please try again later." : msg,
-                            14, ui.muted, false));
-                        sheet.show();
-                    }
-                });
+        dismissSheet();
+        latestRelease = release;
+        long id = UpdateManager.startDownload(this, release);
+        if (id < 0) {
+            setUpdateStatus("Could not start the update download. Please try again.");
+            refreshUpdateButton();
+            toast("Could not start the update download. Please try again.");
+            return;
+        }
+        setUpdateStatus("Downloading v" + release.versionName
+            + "… in the background (system Downloads). You can keep using the app.");
+        refreshUpdateButton();
+        if (screen == SETTINGS) refreshUpdateArea();
+        toast("Update downloading in the background — see the system Downloads notification.");
+    }
+
+    private void setUpdateStatus(String text) {
+        if (updateStatusView != null) updateStatusView.setText(text == null ? "" : text);
+    }
+
+    private void refreshUpdateButton() {
+        if (updateActionButton == null) return;
+        boolean downloading = UpdateManager.activeDownloadId() > 0;
+        boolean readyToInstall = pendingUpdateUri != null
+            || (latestRelease != null && UpdateManager.hasDownloadedUpdate(this, latestRelease.versionName));
+        if (downloading) {
+            updateActionButton.setText("Cancel update download");
+            updateActionButton.setEnabled(true);
+        } else if (readyToInstall) {
+            updateActionButton.setText("Install downloaded update");
+            updateActionButton.setEnabled(true);
+        } else if (latestRelease != null) {
+            updateActionButton.setText("Download update v" + latestRelease.versionName);
+            updateActionButton.setEnabled(true);
+        } else {
+            updateActionButton.setText("Check for updates");
+            updateActionButton.setEnabled(true);
+        }
+    }
+
+    private void refreshUpdateArea() {
+        refreshUpdateButton();
+        if (updateStatusView != null && UpdateManager.activeDownloadId() > 0) {
+            String cur = updateStatusView.getText() == null ? "" : updateStatusView.getText().toString();
+            if (cur.isEmpty()) {
+                setUpdateStatus("Downloading v" + UpdateManager.activeVersion()
+                    + "… in the background (system Downloads).");
             }
+        }
+    }
+
+    private void onUpdateActionClicked() {
+        if (UpdateManager.activeDownloadId() > 0) {
+            UpdateManager.cancelDownload(this);
+            return;
+        }
+        Uri uri = pendingUpdateUri;
+        String ver = pendingUpdateVersion;
+        if ((uri == null || ver == null || ver.isEmpty()) && latestRelease != null) {
+            ver = latestRelease.versionName;
+            uri = UpdateManager.mediaStoreUriFor(this, UpdateManager.apkFileName(ver));
+            if (uri != null) {
+                pendingUpdateUri = uri;
+                pendingUpdateVersion = ver;
+            }
+        }
+        if (uri != null) {
+            installPendingUpdate(uri, ver);
+            return;
+        }
+        if (latestRelease != null) {
+            startUpdateDownload(latestRelease);
+            return;
+        }
+        if (updateStatusView != null && updateActionButton != null) {
+            manualUpdateCheck(updateStatusView, updateActionButton);
+        }
+    }
+
+    private void installPendingUpdate(final Uri apkUri, final String versionName) {
+        if (apkUri == null) {
+            toast("Downloaded update not found. Please download it again.");
+            return;
+        }
+        if (!UpdateManager.canInstall(this)) {
+            pendingUpdateUri = apkUri;
+            pendingUpdateVersion = versionName;
+            toast("Allow installs for Zyro Downloader, then tap Install again.");
+            UpdateManager.openInstallPermission(this);
+            return;
+        }
+        // Verify first, then install via FileProvider copy (works for public Downloads files).
+        bg.execute(() -> {
+            String error;
+            java.io.File apk = null;
+            try {
+                String fileName = UpdateManager.apkFileName(versionName);
+                long expected = latestRelease != null && versionName != null
+                    && versionName.equals(latestRelease.versionName) ? latestRelease.sizeBytes : -1;
+                String sha = latestRelease != null && versionName != null
+                    && versionName.equals(latestRelease.versionName) ? latestRelease.sha256 : "";
+                error = UpdateManager.verifyDownloadedApk(this, apkUri, fileName, expected, sha);
+                if (error == null) apk = UpdateManager.copyToCacheForInstall(this, apkUri);
+            } catch (Exception e) {
+                error = "Could not open the downloaded update. Please try again.";
+            }
+            final String fError = error;
+            final java.io.File fApk = apk;
+            runOnUiThread(() -> {
+                if (fError != null) {
+                    setUpdateStatus(fError);
+                    toast(fError);
+                    return;
+                }
+                try { UpdateManager.installApk(this, fApk); }
+                catch (Exception e) { toast("Could not open the installer. Please try again."); }
+            });
         });
     }
 
@@ -1668,15 +1792,17 @@ public class MainActivity extends Activity {
                 + "Free to use. No login. No subscription.",
             14, ui.muted, false));
         about.addView(ui.spacer(this, 12));
-        TextView updateStatus = ui.text(this, "", 12, ui.muted, false);
+        updateStatusView = ui.text(this, "", 12, ui.muted, false);
         Button checkUpdates = ui.ghostButton(this, "Check for updates");
         checkUpdates.setTextSize(13);
         checkUpdates.setMinHeight(dp(40));
         checkUpdates.setMinimumHeight(dp(40));
-        checkUpdates.setOnClickListener(v -> manualUpdateCheck(updateStatus, checkUpdates));
-        about.addView(updateStatus);
+        updateActionButton = checkUpdates;
+        checkUpdates.setOnClickListener(v -> onUpdateActionClicked());
+        about.addView(updateStatusView);
         about.addView(ui.spacer(this, 8));
         about.addView(checkUpdates, ui.matchWrap());
+        refreshUpdateArea();
         about.addView(ui.spacer(this, 12));
         Button privacy = ui.ghostButton(this, "Privacy policy");
         privacy.setTextSize(13);
