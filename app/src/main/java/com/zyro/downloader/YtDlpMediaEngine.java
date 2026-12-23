@@ -451,10 +451,33 @@ public final class YtDlpMediaEngine {
                                     ProgressListener listener) throws Exception {
         if (formatId == null || formatId.trim().isEmpty()) throw new IOException("The selected media format is no longer available.");
         String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
+        String template = new File(dir, prefix + "-%(id)s.%(ext)s").getAbsolutePath();
+        // First attempt uses the absolute ID-only template. If it still fails
+        // with a filesystem error, retry once with an explicit -o template so
+        // yt-dlp can never fall back to its title-based default in the
+        // read-only process working directory ([Errno 30]).
+        try {
+            return fetchFormatOnce(url, cleanUrl, formatId, dir, temp, prefix, template, false, listener);
+        } catch (DownloadFailure failure) {
+            String raw = failure.debug.rawStderr == null ? "" : failure.debug.rawStderr.toLowerCase(Locale.US);
+            boolean fsError = raw.contains("errno 30") || raw.contains("read-only file system")
+                || raw.contains("read only file system") || raw.contains("permission denied");
+            if (!fsError) throw failure;
+            cleanupPartFiles(dir, prefix);
+            return fetchFormatOnce(url, cleanUrl, formatId, dir, temp, prefix, template, true, listener);
+        }
+    }
+
+    private static File fetchFormatOnce(String url, String cleanUrl, String formatId, File dir, File temp,
+                                        String prefix, String template, boolean explicitOutput,
+                                        ProgressListener listener) throws Exception {
         YtDlpRequest request = new YtDlpRequest(cleanUrl);
         // Safe ID-only filename during download: titles with |, middle-dot,
         // emojis or long text can never break filesystem writes.
-        request.setOutputTemplate(new File(dir, prefix + "-%(id)s.%(ext)s").getAbsolutePath());
+        // The AAR runner only sets outtmpl when this is non-null; always set
+        // it so yt-dlp never uses its title-based default template.
+        request.setOutputTemplate(template);
+        if (explicitOutput) request.addOption("-o", template);
         request.addOption("-P", "temp:" + temp.getAbsolutePath());
         request.addOption("-P", "home:" + dir.getAbsolutePath());
         request.addOption("--no-cache-dir");
@@ -680,12 +703,19 @@ public final class YtDlpMediaEngine {
 
     private static volatile String cachedVersion;
 
-    /** Actual runtime yt-dlp version, queried once via --version and cached. */
+    /**
+     * Actual runtime yt-dlp version, queried once and cached.
+     * The AAR runner treats the request URL as the video URL, so --version
+     * must go in the options list (not the URL slot) or yt-dlp tries to
+     * download a file literally named "--version" and fails.
+     */
     public static String cachedVersion() {
         String v = cachedVersion;
         if (v != null && !v.isEmpty()) return v;
         try {
-            YtDlpResponse r = YtDlp.execute(new YtDlpRequest("--version"), null);
+            YtDlpRequest req = new YtDlpRequest("https://www.youtube.com/watch?v=BaW_jenozKc");
+            req.addOption("--version");
+            YtDlpResponse r = YtDlp.execute(req, null);
             String out = r == null ? "" : r.getOutput();
             if (out != null && !out.trim().isEmpty()) {
                 v = out.trim().split("\\s+")[0];

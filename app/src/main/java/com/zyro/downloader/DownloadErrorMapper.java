@@ -77,13 +77,13 @@ public final class DownloadErrorMapper {
         if (lower.contains("errno 30") || lower.contains("read-only file system")
                 || lower.contains("read only file system")) {
             return new Mapped(Kind.STORAGE_READ_ONLY,
-                "Storage error: Unable to save file to device storage. Please check storage permissions or free space.",
+                "Storage error: the download could not write its temporary file. Delete this failed item and download it again — the updated app saves to a writable folder.",
                 tech, false);
         }
         if (lower.contains("permission denied") || lower.contains("eacces")
                 || lower.contains("not allowed to write")) {
             return new Mapped(Kind.PERMISSION_DENIED,
-                "Storage permission denied. Please check storage permissions or free space.",
+                "Storage permission denied. Please check storage permissions or free space, then download again.",
                 tech, false);
         }
         if (lower.contains("no space left") || lower.contains("enospc")
