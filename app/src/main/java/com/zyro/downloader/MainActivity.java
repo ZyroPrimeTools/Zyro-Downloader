@@ -1983,8 +1983,7 @@ public class MainActivity extends Activity {
     private static final String PRIVACY_TEXT =
         "Zyro Downloader does not require an account. Download history and settings are stored on your phone.\n\n"
         + "For platform downloads, the link is sent directly to the platform through the built-in yt-dlp engine. The platform may receive normal request metadata, such as your IP address and requested URL, and apply its own privacy policy. Media streams are downloaded to your phone without passing through a Zyro Downloader server.\n\n"
-        + "Offline Studio tools process selected local media on this device and do not upload it. This build does not include ads or analytics.\n\n"
-        + "Only download files you have the right to download. Zyro Downloader detects DRM-protected or paywalled content and shows a clear message when it cannot be downloaded; it does not decrypt DRM or bypass paywalls. Private content is only accessible when the platform itself allows public access or when you sign in with your own account in the browser.";
+        + "Offline Studio tools process selected local media on this device and do not upload it. This build does not include ads or analytics.";
 
     // ------------------------------------------------------------- Helpers
 
