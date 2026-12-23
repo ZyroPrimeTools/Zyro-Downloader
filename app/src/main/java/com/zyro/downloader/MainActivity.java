@@ -84,6 +84,8 @@ public class MainActivity extends Activity {
     private UpdateManager.Release latestRelease;
     private TextView updateStatusView;
     private Button updateActionButton;
+    private boolean startupRequirementsActive;
+    private boolean waitingForBatterySettings;
     private final UpdateManager.Listener updateListener = new UpdateManager.Listener() {
         @Override public void onStarted(String versionName) {
             try {
@@ -146,11 +148,6 @@ public class MainActivity extends Activity {
             getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5);
-        }
         if (saved != null) {
             screen = saved.getInt("screen", HOME);
             urlText = saved.getString("url", "");
@@ -169,10 +166,15 @@ public class MainActivity extends Activity {
         UpdateManager.resumeTrackedDownload(this);
         maybeAutoUpdateCheck();
         if (saved == null) handleShare(getIntent());
+        handler.post(this::showStartupRequirements);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (waitingForBatterySettings) {
+            waitingForBatterySettings = false;
+            showStorageReadyDialog();
+        }
         // Returning from "install unknown apps" settings: resume the installer.
         try {
             if (pendingUpdateApk != null && pendingUpdateApk.isFile() && UpdateManager.canInstall(this)) {
@@ -184,6 +186,78 @@ public class MainActivity extends Activity {
             pendingUpdateApk = null;
         }
         maybeAutoUpdateCheck();
+    }
+
+    /**
+     * Show first-launch operational requirements before the user starts downloads.
+     * Android 10+ scoped storage is already available through MediaStore and does
+     * not need the deprecated broad storage permission.
+     */
+    private void showStartupRequirements() {
+        if (startupRequirementsActive || isFinishing() || isDestroyed()) return;
+        boolean notificationsReady = Build.VERSION.SDK_INT < 33
+            || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean batteryReady = Build.VERSION.SDK_INT < 23 || isBatteryUnrestricted();
+        boolean storageAcknowledged = getSharedPreferences("zyro_startup", MODE_PRIVATE)
+            .getBoolean("storage_ack", false);
+        if (storageAcknowledged && notificationsReady && batteryReady) {
+            return;
+        }
+        startupRequirementsActive = true;
+        if (!notificationsReady) {
+            new AlertDialog.Builder(this)
+                .setTitle("Allow notifications")
+                .setMessage("Allow notifications so download progress, completed downloads, and update status can be shown reliably in the background.")
+                .setCancelable(false)
+                .setPositiveButton("Allow", (dialog, which) -> requestPermissions(
+                    new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5))
+                .setNegativeButton("Not now", (dialog, which) -> continueStartupRequirements())
+                .show();
+            return;
+        }
+        continueStartupRequirements();
+    }
+
+    private void continueStartupRequirements() {
+        if (Build.VERSION.SDK_INT >= 23 && !isBatteryUnrestricted()) {
+            new AlertDialog.Builder(this)
+                .setTitle("Allow background downloads")
+                .setMessage("Set Zyro Downloader battery usage to Unrestricted so downloads can continue when the screen is off or you leave the app.")
+                .setCancelable(false)
+                .setPositiveButton("Open battery settings", (dialog, which) -> {
+                    waitingForBatterySettings = true;
+                    requestUnrestrictedBattery();
+                })
+                .setNegativeButton("Not now", (dialog, which) -> showStorageReadyDialog())
+                .show();
+            return;
+        }
+        showStorageReadyDialog();
+    }
+
+    private void showStorageReadyDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        if (getSharedPreferences("zyro_startup", MODE_PRIVATE)
+                .getBoolean("storage_ack", false)) {
+            startupRequirementsActive = false;
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Storage is ready")
+            .setMessage("This Android version uses protected scoped storage. Zyro Downloader can save downloads safely to Download/Zyro without requesting broad storage access.")
+            .setCancelable(false)
+            .setPositiveButton("Continue", (dialog, which) -> {
+                getSharedPreferences("zyro_startup", MODE_PRIVATE).edit()
+                    .putBoolean("storage_ack", true).apply();
+                startupRequirementsActive = false;
+            })
+            .show();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 5) continueStartupRequirements();
     }
 
     /** Silent background update check (throttled to once every 6 hours). */
