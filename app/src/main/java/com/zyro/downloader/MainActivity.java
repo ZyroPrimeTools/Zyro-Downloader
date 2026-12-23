@@ -226,8 +226,8 @@ public class MainActivity extends Activity {
                 .setMessage("Set Zyro Downloader battery usage to Unrestricted so downloads can continue when the screen is off or you leave the app.")
                 .setCancelable(false)
                 .setPositiveButton("Open battery settings", (dialog, which) -> {
-                    waitingForBatterySettings = true;
-                    requestUnrestrictedBattery();
+                    waitingForBatterySettings = requestUnrestrictedBattery();
+                    if (!waitingForBatterySettings) showStorageReadyDialog();
                 })
                 .setNegativeButton("Not now", (dialog, which) -> showStorageReadyDialog())
                 .show();
@@ -2179,26 +2179,29 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void requestUnrestrictedBattery() {
+    private boolean requestUnrestrictedBattery() {
         if (Build.VERSION.SDK_INT < 23) {
             toast("Battery optimization controls are not available on this Android version.");
-            return;
+            return false;
         }
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         String pkg = getPackageName();
         if (pm != null && pm.isIgnoringBatteryOptimizations(pkg)) {
             toast("Zyro Downloader is already unrestricted.");
-            return;
+            return false;
         }
         try {
             Intent request = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
             request.setData(Uri.parse("package:" + pkg));
             startActivity(request);
+            return true;
         } catch (Exception e) {
             try {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                return true;
             } catch (Exception ignored) {
                 toast("Open Android Settings → Apps → Zyro Downloader → Battery → Unrestricted.");
+                return false;
             }
         }
     }
