@@ -6,6 +6,8 @@ import java.net.URLDecoder;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Pure link logic. No Android imports, so it can be unit tested on a desktop JVM. */
 public final class LinkLogic {
@@ -37,6 +39,7 @@ public final class LinkLogic {
 
     private static final Map<String, String> EXT_KIND = new HashMap<>();
     private static final Map<String, String> EXT_MIME = new HashMap<>();
+    private static final Pattern HTTP_URL = Pattern.compile("https?://[^\\s<>\"']+", Pattern.CASE_INSENSITIVE);
     static {
         String[][] rows = {
             {"mp4", VIDEO, "video/mp4"}, {"webm", VIDEO, "video/webm"},
@@ -76,8 +79,21 @@ public final class LinkLogic {
 
     private LinkLogic() {}
 
+    /** Extract the first valid HTTP(S) URL from pasted or shared text. */
+    public static String extractFirstHttpUrl(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return "";
+        Matcher matcher = HTTP_URL.matcher(raw);
+        while (matcher.find()) {
+            String candidate = trimUrlPunctuation(matcher.group());
+            if (isValidHttpUrl(candidate)) return candidate;
+        }
+        return "";
+    }
+
     public static String cleanUrl(String raw) {
         if (raw == null) return "";
+        String extracted = extractFirstHttpUrl(raw);
+        if (!extracted.isEmpty()) return extracted;
         String s = raw.trim();
         // Shared text often wraps the link in words; take the first http(s) token.
         int i = s.toLowerCase(Locale.US).indexOf("http");
@@ -87,7 +103,23 @@ public final class LinkLogic {
             char c = s.charAt(k);
             if (Character.isWhitespace(c) || c == '"' || c == '<' || c == '>') { end = k; break; }
         }
-        return s.substring(0, end).trim();
+        return trimUrlPunctuation(s.substring(0, end).trim());
+    }
+
+    private static String trimUrlPunctuation(String value) {
+        String s = value == null ? "" : value.trim();
+        while (!s.isEmpty() && ".,!?;:".indexOf(s.charAt(s.length() - 1)) >= 0) {
+            s = s.substring(0, s.length() - 1);
+        }
+        while (s.endsWith(")") && count(s, '(') < count(s, ')')) s = s.substring(0, s.length() - 1);
+        while (s.endsWith("]") && count(s, '[') < count(s, ']')) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+
+    private static int count(String value, char needle) {
+        int count = 0;
+        for (int i = 0; i < value.length(); i++) if (value.charAt(i) == needle) count++;
+        return count;
     }
 
     public static boolean isValidHttpUrl(String s) {

@@ -84,6 +84,8 @@ public class MainActivity extends Activity {
     private UpdateManager.Release latestRelease;
     private TextView updateStatusView;
     private Button updateActionButton;
+    private boolean startupRequirementsActive;
+    private boolean waitingForBatterySettings;
     private final UpdateManager.Listener updateListener = new UpdateManager.Listener() {
         @Override public void onStarted(String versionName) {
             try {
@@ -146,11 +148,6 @@ public class MainActivity extends Activity {
             getWindow().getDecorView().setSystemUiVisibility(
                 View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5);
-        }
         if (saved != null) {
             screen = saved.getInt("screen", HOME);
             urlText = saved.getString("url", "");
@@ -169,10 +166,15 @@ public class MainActivity extends Activity {
         UpdateManager.resumeTrackedDownload(this);
         maybeAutoUpdateCheck();
         if (saved == null) handleShare(getIntent());
+        handler.post(this::showStartupRequirements);
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (waitingForBatterySettings) {
+            waitingForBatterySettings = false;
+            showStorageReadyDialog();
+        }
         // Returning from "install unknown apps" settings: resume the installer.
         try {
             if (pendingUpdateApk != null && pendingUpdateApk.isFile() && UpdateManager.canInstall(this)) {
@@ -184,6 +186,78 @@ public class MainActivity extends Activity {
             pendingUpdateApk = null;
         }
         maybeAutoUpdateCheck();
+    }
+
+    /**
+     * Show first-launch operational requirements before the user starts downloads.
+     * Android 10+ scoped storage is already available through MediaStore and does
+     * not need the deprecated broad storage permission.
+     */
+    private void showStartupRequirements() {
+        if (startupRequirementsActive || isFinishing() || isDestroyed()) return;
+        boolean notificationsReady = Build.VERSION.SDK_INT < 33
+            || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        boolean batteryReady = Build.VERSION.SDK_INT < 23 || isBatteryUnrestricted();
+        boolean storageAcknowledged = getSharedPreferences("zyro_startup", MODE_PRIVATE)
+            .getBoolean("storage_ack", false);
+        if (storageAcknowledged && notificationsReady && batteryReady) {
+            return;
+        }
+        startupRequirementsActive = true;
+        if (!notificationsReady) {
+            new AlertDialog.Builder(this)
+                .setTitle("Allow notifications")
+                .setMessage("Allow notifications so download progress, completed downloads, and update status can be shown reliably in the background.")
+                .setCancelable(false)
+                .setPositiveButton("Allow", (dialog, which) -> requestPermissions(
+                    new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 5))
+                .setNegativeButton("Not now", (dialog, which) -> continueStartupRequirements())
+                .show();
+            return;
+        }
+        continueStartupRequirements();
+    }
+
+    private void continueStartupRequirements() {
+        if (Build.VERSION.SDK_INT >= 23 && !isBatteryUnrestricted()) {
+            new AlertDialog.Builder(this)
+                .setTitle("Allow background downloads")
+                .setMessage("Set Zyro Downloader battery usage to Unrestricted so downloads can continue when the screen is off or you leave the app.")
+                .setCancelable(false)
+                .setPositiveButton("Open battery settings", (dialog, which) -> {
+                    waitingForBatterySettings = requestUnrestrictedBattery();
+                    if (!waitingForBatterySettings) showStorageReadyDialog();
+                })
+                .setNegativeButton("Not now", (dialog, which) -> showStorageReadyDialog())
+                .show();
+            return;
+        }
+        showStorageReadyDialog();
+    }
+
+    private void showStorageReadyDialog() {
+        if (isFinishing() || isDestroyed()) return;
+        if (getSharedPreferences("zyro_startup", MODE_PRIVATE)
+                .getBoolean("storage_ack", false)) {
+            startupRequirementsActive = false;
+            return;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Storage is ready")
+            .setMessage("This Android version uses protected scoped storage. Zyro Downloader can save downloads safely to Download/Zyro without requesting broad storage access.")
+            .setCancelable(false)
+            .setPositiveButton("Continue", (dialog, which) -> {
+                getSharedPreferences("zyro_startup", MODE_PRIVATE).edit()
+                    .putBoolean("storage_ack", true).apply();
+                startupRequirementsActive = false;
+            })
+            .show();
+    }
+
+    @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == 5) continueStartupRequirements();
     }
 
     /** Silent background update check (throttled to once every 6 hours). */
@@ -278,20 +352,26 @@ public class MainActivity extends Activity {
     }
 
     private void startUpdateDownload(UpdateManager.Release release) {
-        dismissSheet();
-        latestRelease = release;
-        long id = UpdateManager.startDownload(this, release);
-        if (id < 0) {
+        try {
+            dismissSheet();
+            latestRelease = release;
+            long id = UpdateManager.startDownload(this, release);
+            if (id < 0) {
+                setUpdateStatus("Could not start the update download. Please try again.");
+                refreshUpdateButton();
+                toast("Could not start the update download. Please try again.");
+                return;
+            }
+            setUpdateStatus("Downloading v" + release.versionName
+                + "… in the background (system Downloads). You can keep using the app.");
+            refreshUpdateButton();
+            if (screen == SETTINGS) refreshUpdateArea();
+            toast("Update downloading in the background — see the system Downloads notification.");
+        } catch (Exception ignored) {
             setUpdateStatus("Could not start the update download. Please try again.");
             refreshUpdateButton();
             toast("Could not start the update download. Please try again.");
-            return;
         }
-        setUpdateStatus("Downloading v" + release.versionName
-            + "… in the background (system Downloads). You can keep using the app.");
-        refreshUpdateButton();
-        if (screen == SETTINGS) refreshUpdateArea();
-        toast("Update downloading in the background — see the system Downloads notification.");
     }
 
     private void setUpdateStatus(String text) {
@@ -555,7 +635,12 @@ public class MainActivity extends Activity {
                     toast("Copy a media link first.");
                     return;
                 }
-                input.setText(LinkLogic.cleanUrl(clip));
+                String extracted = LinkLogic.extractFirstHttpUrl(clip);
+                if (extracted.isEmpty()) {
+                    toast("The clipboard does not contain a valid HTTP or HTTPS link.");
+                    return;
+                }
+                input.setText(extracted);
             }
             analyze();
         });
@@ -1881,16 +1966,14 @@ public class MainActivity extends Activity {
 
         LinearLayout appearance = ui.card(this);
         appearance.addView(ui.text(this, "Appearance", 16, ui.text, true));
-        appearance.addView(ui.spacer(this, 12));
+        appearance.addView(ui.spacer(this, 10));
         LinearLayout themeRow = ui.row(this);
         themeRow.addView(themeBtn("Dark", Prefs.THEME_DARK), ui.weight(1f));
         themeRow.addView(gap(8));
         themeRow.addView(themeBtn("Light", Prefs.THEME_LIGHT), ui.weight(1f));
         themeRow.addView(gap(8));
         themeRow.addView(themeBtn("System", Prefs.THEME_SYSTEM), ui.weight(1f));
-        appearance.addView(ui.spacer(this, 8));
-        appearance.addView(ui.text(this, "System follows your device appearance. Dark and Light stay selected until you change them.", 12, ui.muted, false));
-        appearance.addView(ui.spacer(this, 14));
+        appearance.addView(ui.spacer(this, 4));
         appearance.addView(themeRow);
         page.addView(appearance);
 
@@ -1954,8 +2037,8 @@ public class MainActivity extends Activity {
                 : "Limit: " + prefs.concurrentLimitLabel() + " simultaneous download(s).",
             12, ui.muted, false));
         downloads.addView(ui.spacer(this, 10));
-        downloads.addView(ui.text(this, "Automatic recovery: up to 3 retries per failed job", 12, ui.muted, false));
-        downloads.addView(ui.spacer(this, 14));
+        downloads.addView(ui.text(this, "Up to 3 automatic retries", 12, ui.muted, false));
+        downloads.addView(ui.spacer(this, 12));
         downloads.addView(switchRow("Wi-Fi only", "Wait for Wi-Fi before downloading",
             prefs.wifiOnly(), v -> prefs.setWifiOnly(v)));
         downloads.addView(ui.spacer(this, 10));
@@ -1964,69 +2047,45 @@ public class MainActivity extends Activity {
         page.addView(downloads);
 
         LinearLayout background = ui.card(this);
-        background.addView(ui.text(this, "Background performance", 17, ui.text, true));
-        background.addView(ui.spacer(this, 6));
+        background.addView(ui.text(this, "Background", 17, ui.text, true));
+        background.addView(ui.spacer(this, 8));
         background.addView(switchRow("Continue in background", "Keep downloading when the app is closed",
             prefs.backgroundDownloads(), v -> prefs.setBackgroundDownloads(v)));
-        background.addView(ui.spacer(this, 10));
+        background.addView(ui.spacer(this, 8));
         LinearLayout batteryRow = ui.row(this);
         boolean unrestricted = isBatteryUnrestricted();
-        TextView batteryLabel = ui.text(this, unrestricted ? "Battery usage: Unrestricted" : "Battery usage: Optimized", 14, ui.text, true);
+        TextView batteryLabel = ui.text(this, unrestricted ? "Battery optimization" : "Battery optimization is on", 14, ui.text, true);
         batteryRow.addView(batteryLabel, ui.weight(1f));
         if (unrestricted) {
-            TextView badge = ui.text(this, "Enabled", 11, ui.accent, true);
-            batteryRow.addView(badge);
+            batteryRow.addView(ui.text(this, "Off", 12, ui.accent, true));
         } else {
-            Button battery = ui.ghostButton(this, "Allow unrestricted");
-            battery.setTextSize(13);
-            battery.setMinHeight(dp(38)); battery.setMinimumHeight(dp(38));
-            battery.setPadding(dp(14), dp(4), dp(14), dp(4));
+            Button battery = ui.ghostButton(this, "Optional settings");
+            battery.setTextSize(12);
+            battery.setMinHeight(dp(36)); battery.setMinimumHeight(dp(36));
+            battery.setPadding(dp(12), dp(4), dp(12), dp(4));
             battery.setOnClickListener(v -> requestUnrestrictedBattery());
             batteryRow.addView(battery);
         }
         background.addView(batteryRow);
-        background.addView(ui.spacer(this, 12));
-        LinearLayout extractorRow = ui.row(this);
-        TextView extractorLabel = ui.text(this, "Extractor version: ", 14, ui.text, true);
-        extractorRow.addView(extractorLabel, ui.weight(1f));
-        TextView extractorVer = ui.text(this, "Checking…", 12, ui.muted, false);
-        extractorRow.addView(extractorVer);
-        background.addView(extractorRow);
-        background.addView(ui.spacer(this, 6));
-        Button updateExtractor = ui.ghostButton(this, "Update extractor");
-        updateExtractor.setTextSize(13);
-        updateExtractor.setMinHeight(dp(38)); updateExtractor.setMinimumHeight(dp(38));
-        updateExtractor.setPadding(dp(14), dp(4), dp(14), dp(4));
-        updateExtractor.setOnClickListener(v -> {
-            try {
-                updateExtractor.setEnabled(false);
-                extractorVer.setText("Checking…");
-                bg.execute(() -> {
-                    String ver = "Unknown";
-                    try { ver = YtDlpMediaEngine.extractorVersion(this); } catch (Exception ignored) { }
-                    final String fVer = ver == null || ver.isEmpty() ? "Unknown" : ver;
-                    runOnUiThread(() -> {
-                        try {
-                            updateExtractor.setEnabled(true);
-                            extractorVer.setText(fVer);
-                            toast("Extractor is up to date (yt-dlp " + fVer + "). This build cannot update yt-dlp separately from the app.");
-                        } catch (Exception ignored) { }
-                    });
-                });
-            } catch (Exception ignored) { }
-        });
-        background.addView(updateExtractor);
         page.addView(background);
-        new Thread(() -> {
-            String ver = "Unknown";
-            try { ver = YtDlpMediaEngine.extractorVersion(this); } catch (Exception ignored) { }
-            final String fVer = ver == null || ver.isEmpty() ? "Unknown" : ver;
-            try {
-                runOnUiThread(() -> {
-                    try { extractorVer.setText(fVer); } catch (Exception ignored) { }
-                });
-            } catch (Exception ignored) { }
-        }).start();
+
+        LinearLayout engine = ui.card(this);
+        engine.addView(ui.text(this, "Engine", 17, ui.text, true));
+        engine.addView(ui.spacer(this, 8));
+        LinearLayout extractorRow = ui.row(this);
+        extractorRow.addView(ui.text(this, "yt-dlp", 14, ui.text, true), ui.weight(1f));
+        TextView extractorVer = ui.text(this, "Checking…", 13, ui.muted, false);
+        extractorRow.addView(extractorVer);
+        engine.addView(extractorRow);
+        engine.addView(ui.spacer(this, 4));
+        engine.addView(ui.text(this, "Bundled with the app. Updates arrive with app updates.", 12, ui.muted, false));
+        page.addView(engine);
+        bg.execute(() -> {
+            String version = YtDlpMediaEngine.extractorVersion(this);
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) extractorVer.setText(version);
+            });
+        });
 
         LinearLayout storage = ui.card(this);
         storage.addView(ui.text(this, "Storage", 17, ui.text, true));
@@ -2040,10 +2099,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) { }
         storage.addView(ui.spacer(this, 8));
         storage.addView(ui.text(this,
-            "Videos: Download/Zyro/Videos\nAudio: Download/Zyro/Audio\n"
-                + "Images: Download/Zyro/Images\nDocuments: Download/Zyro/Documents\n"
-                + "Other: Download/Zyro/Other",
-            14, ui.muted, false));
+            "Videos, audio, images, documents and other files are saved under Download/Zyro.",
+            13, ui.muted, false));
         page.addView(storage);
 
         LinearLayout about = ui.card(this);
@@ -2056,7 +2113,7 @@ public class MainActivity extends Activity {
         aboutLogo.setContentDescription("Zyro Downloader logo");
         about.addView(aboutLogo, new LinearLayout.LayoutParams(Ui.dp(this, 72), Ui.dp(this, 72)));
         about.addView(ui.spacer(this, 10));
-        about.addView(ui.text(this, "About Zyro Downloader", 17, ui.text, true));
+        about.addView(ui.text(this, "About & Updates", 17, ui.text, true));
         about.addView(ui.spacer(this, 6));
         about.addView(ui.text(this,
             "Zyro Downloader\nVersion " + versionName() + "\nEverything. One Tap.\n\n"
@@ -2094,26 +2151,29 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void requestUnrestrictedBattery() {
+    private boolean requestUnrestrictedBattery() {
         if (Build.VERSION.SDK_INT < 23) {
             toast("Battery optimization controls are not available on this Android version.");
-            return;
+            return false;
         }
         android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
         String pkg = getPackageName();
         if (pm != null && pm.isIgnoringBatteryOptimizations(pkg)) {
             toast("Zyro Downloader is already unrestricted.");
-            return;
+            return false;
         }
         try {
             Intent request = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
             request.setData(Uri.parse("package:" + pkg));
             startActivity(request);
+            return true;
         } catch (Exception e) {
             try {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                return true;
             } catch (Exception ignored) {
                 toast("Open Android Settings → Apps → Zyro Downloader → Battery → Unrestricted.");
+                return false;
             }
         }
     }

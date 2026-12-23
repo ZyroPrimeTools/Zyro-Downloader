@@ -9,6 +9,7 @@ import android.content.ContentValues;
 import android.content.IntentFilter;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
@@ -208,54 +209,54 @@ public final class UpdateManager {
                 || !rel.apkUrl.toLowerCase(Locale.US).startsWith("https://")) {
             return -1;
         }
-        DownloadManager dm = downloadManager(ctx);
-        if (dm == null) return -1;
-        String ver = rel.versionName == null ? "" : rel.versionName.trim();
-        // Already running for this version? Just re-attach tracking.
-        if (activeDownloadId > 0 && ver.equals(activeVersion)) {
+        try {
+            DownloadManager dm = downloadManager(ctx);
+            if (dm == null) return -1;
+            String ver = rel.versionName == null ? "" : rel.versionName.trim();
+            // Already running for this version? Just re-attach tracking.
+            if (activeDownloadId > 0 && ver.equals(activeVersion)) {
+                ensureTracking(ctx);
+                notifyStarted(ver);
+                pollNow(ctx);
+                return activeDownloadId;
+            }
+            String fileName = apkFileName(ver);
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(rel.apkUrl));
+            req.setTitle("Zyro Downloader v" + ver);
+            req.setDescription("App update download");
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setAllowedOverMetered(true);
+            req.setAllowedOverRoaming(true);
+            // The first argument is a standard Environment directory type, not a relative path.
+            // Passing "Download/Zyro/Updates" here can throw on Android 10+ and crash the app.
+            if (Build.VERSION.SDK_INT < 29) {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "Zyro/Updates");
+                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) return -1;
+            }
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
+                "Zyro/Updates/" + fileName);
+            long id = dm.enqueue(req);
+            activeDownloadId = id;
+            activeVersion = ver;
+            activeApkUrl = rel.apkUrl;
+            activeExpectedSize = rel.sizeBytes;
+            activeSha256 = rel.sha256 == null ? "" : rel.sha256;
+            prefs(ctx.getApplicationContext()).edit()
+                .putLong("dl_id", id)
+                .putString("dl_version", ver)
+                .putString("dl_url", rel.apkUrl)
+                .putLong("dl_size", rel.sizeBytes)
+                .putString("dl_sha256", activeSha256)
+                .apply();
             ensureTracking(ctx);
             notifyStarted(ver);
             pollNow(ctx);
-            return activeDownloadId;
-        }
-        String fileName = apkFileName(ver);
-        DownloadManager.Request req = new DownloadManager.Request(Uri.parse(rel.apkUrl));
-        req.setTitle("Zyro Downloader v" + ver);
-        req.setDescription("App update download");
-        req.setMimeType("application/vnd.android.package-archive");
-        req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-        req.setAllowedOverMetered(true);
-        req.setAllowedOverRoaming(true);
-        if (Build.VERSION.SDK_INT >= 29) {
-            req.setDestinationInExternalPublicDir(UPDATE_RELATIVE_DIR, fileName);
-        } else {
-            File dir = new File(Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS), "Zyro/Updates");
-            if (!dir.exists()) dir.mkdirs();
-            req.setDestinationInExternalPublicDir(UPDATE_RELATIVE_DIR, fileName);
-        }
-        long id;
-        try {
-            id = dm.enqueue(req);
-        } catch (Exception e) {
+            return id;
+        } catch (Exception ignored) {
             return -1;
         }
-        activeDownloadId = id;
-        activeVersion = ver;
-        activeApkUrl = rel.apkUrl;
-        activeExpectedSize = rel.sizeBytes;
-        activeSha256 = rel.sha256 == null ? "" : rel.sha256;
-        prefs(ctx.getApplicationContext()).edit()
-            .putLong("dl_id", id)
-            .putString("dl_version", ver)
-            .putString("dl_url", rel.apkUrl)
-            .putLong("dl_size", rel.sizeBytes)
-            .putString("dl_sha256", activeSha256)
-            .apply();
-        ensureTracking(ctx);
-        notifyStarted(ver);
-        pollNow(ctx);
-        return id;
     }
 
     /** Re-attach to a download persisted from a previous app session. */
@@ -324,12 +325,19 @@ public final class UpdateManager {
             } catch (Exception ignored) { }
         }
         if (poller == null) {
-            poller = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "zyro-update-poll");
-                t.setDaemon(true);
-                return t;
-            });
-            poller.scheduleWithFixedDelay(() -> pollNow(app), 2, 2, TimeUnit.SECONDS);
+            try {
+                poller = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "zyro-update-poll");
+                    t.setDaemon(true);
+                    return t;
+                });
+                poller.scheduleWithFixedDelay(() -> pollNow(app), 2, 2, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                if (poller != null) {
+                    poller.shutdownNow();
+                    poller = null;
+                }
+            }
         }
     }
 
@@ -452,14 +460,18 @@ public final class UpdateManager {
                     return "Update file failed its security check (SHA-256 mismatch). Please download it again.";
                 }
             }
-            PackageInfo info = ctx.getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(), 0);
+            int archiveFlags = Build.VERSION.SDK_INT >= 28
+                ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
+            PackageInfo info = ctx.getPackageManager().getPackageArchiveInfo(file.getAbsolutePath(), archiveFlags);
             if (info == null || info.packageName == null || !info.packageName.equals(ctx.getPackageName())) {
                 return "Downloaded file is not a Zyro Downloader update. Please download it again.";
             }
-            int apkTag = versionCodeOf(info.versionName);
-            int curTag = versionCodeOf(currentVersionName(ctx));
-            if (apkTag > 0 && curTag > 0 && apkTag <= curTag) {
+            PackageInfo installed = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), archiveFlags);
+            if (info.versionCode <= installed.versionCode) {
                 return "This downloaded version is not newer than the installed app. You can delete it from Downloads.";
+            }
+            if (!sameSigningCertificate(installed, info)) {
+                return "This update was signed by a different certificate and cannot replace the installed app.";
             }
             return null;
         } catch (Exception e) {
@@ -467,12 +479,52 @@ public final class UpdateManager {
         }
     }
 
-    /** Map a DownloadManager local URI to a readable File when possible. */
+    /** Require the downloaded APK to retain the installed app signing identity. */
+    private static boolean sameSigningCertificate(PackageInfo installed, PackageInfo archive) {
+        try {
+            Signature[] current;
+            Signature[] candidate;
+            if (Build.VERSION.SDK_INT >= 28) {
+                if (installed.signingInfo == null || archive.signingInfo == null) return false;
+                current = installed.signingInfo.hasMultipleSigners()
+                    ? installed.signingInfo.getApkContentsSigners()
+                    : installed.signingInfo.getSigningCertificateHistory();
+                candidate = archive.signingInfo.hasMultipleSigners()
+                    ? archive.signingInfo.getApkContentsSigners()
+                    : archive.signingInfo.getSigningCertificateHistory();
+            } else {
+                current = installed.signatures;
+                candidate = archive.signatures;
+            }
+            if (current == null || candidate == null || current.length == 0 || candidate.length == 0) return false;
+            String expected = certificateDigest(current[0]);
+            for (Signature signature : candidate) {
+                if (expected.equals(certificateDigest(signature))) return true;
+            }
+        } catch (Exception ignored) { }
+        return false;
+    }
+
+    private static String certificateDigest(Signature signature) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] bytes = digest.digest(signature.toByteArray());
+        StringBuilder out = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) out.append(String.format(Locale.US, "%02x", b));
+        return out.toString();
+    }
+
+    /** Map a DownloadManager local URI to a readable local file. Content URIs are staged in cache. */
     public static File fileForPublicUri(Context ctx, Uri uri, String fileName) {
         try {
             if (uri != null && "file".equals(uri.getScheme())) {
                 File f = new File(uri.getPath());
                 if (f.isFile()) return f;
+            }
+        } catch (Exception ignored) { }
+        try {
+            if (uri != null && "content".equals(uri.getScheme())) {
+                File staged = stageUriForVerification(ctx, uri, fileName);
+                if (staged != null && staged.isFile()) return staged;
             }
         } catch (Exception ignored) { }
         try {
@@ -723,15 +775,39 @@ public final class UpdateManager {
         String name = "zyro_update_install.apk";
         File out = new File(dir, name);
         if (out.exists()) out.delete();
-        try (InputStream in = ctx.getContentResolver().openInputStream(apkUri);
+        try (InputStream in = openUriInputStream(ctx, apkUri);
              java.io.OutputStream os = new java.io.FileOutputStream(out)) {
             if (in == null) throw new Exception("Downloaded update file could not be opened.");
             byte[] buf = new byte[64 * 1024];
             int n;
             while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
-            os.flush();
         }
-        if (!out.isFile() || out.length() <= 0) throw new Exception("Downloaded update file is empty.");
+        if (!out.isFile() || out.length() <= 0) throw new Exception("Downloaded update file was empty.");
         return out;
+    }
+
+    /** Stage a content:// APK into private cache so PackageManager can inspect its archive path. */
+    private static File stageUriForVerification(Context ctx, Uri apkUri, String fileName) throws Exception {
+        File dir = updatesDir(ctx);
+        String safe = fileName == null ? "latest.apk" : fileName.replaceAll("[^0-9A-Za-z._-]", "_");
+        File out = new File(dir, "verify_" + safe);
+        if (out.exists()) out.delete();
+        try (InputStream in = openUriInputStream(ctx, apkUri);
+             java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+            if (in == null) throw new Exception("Downloaded update file could not be opened.");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
+        }
+        if (!out.isFile() || out.length() <= 0) throw new Exception("Downloaded update file was empty.");
+        return out;
+    }
+
+    private static InputStream openUriInputStream(Context ctx, Uri uri) throws Exception {
+        if (uri == null) throw new Exception("Downloaded update URI was empty.");
+        if ("file".equals(uri.getScheme())) return new java.io.FileInputStream(new File(uri.getPath()));
+        InputStream in = ctx.getContentResolver().openInputStream(uri);
+        if (in == null) throw new Exception("Downloaded update file could not be opened.");
+        return in;
     }
 }

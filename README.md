@@ -1,6 +1,6 @@
 # Zyro Downloader
 
-Android app for downloading supported files and media. Version **1.6.0** (English, NoAI, System Light/Dark, Functionality-First).
+Android app for downloading supported files and media. Version **1.6.13** (English, NoAI, System Light/Dark, Functionality-First).
 
 - Package: `com.zyro.downloader`
 - minSdk 29 · targetSdk 34 · compileSdk 35
@@ -18,7 +18,7 @@ Android app for downloading supported files and media. Version **1.6.0** (Englis
 build-apk.bat
 ```
 
-Output: `dist/Zyro-Downloader-v<versionName>.apk` (currently `dist/Zyro-Downloader-v1.6.0.apk`), verified with `zipalign` + `apksigner`.
+Output: `dist/Zyro-Downloader-v<versionName>.apk` (currently `dist/Zyro-Downloader-v1.6.13.apk`), verified with `zipalign` + `apksigner`.
 
 Requirements: JDK 17+, Android SDK platform 35, Build Tools 35.0.0, network access for Maven artifacts on first build.
 
