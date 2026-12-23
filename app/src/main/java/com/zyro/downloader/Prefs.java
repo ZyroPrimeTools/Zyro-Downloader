@@ -8,6 +8,10 @@ public final class Prefs {
     public static final String THEME_DARK = "dark";
     public static final String THEME_LIGHT = "light";
     public static final String THEME_SYSTEM = "system";
+    /** Sentinel for "no limit": every queued download may run at once. */
+    public static final int LIMIT_UNLIMITED = -1;
+    /** Highest numeric custom value accepted by the dialog. */
+    public static final int MAX_CUSTOM_LIMIT = 100;
 
     private final SharedPreferences sp;
 
@@ -26,11 +30,31 @@ public final class Prefs {
         return mode == Configuration.UI_MODE_NIGHT_YES;
     }
 
+    /**
+     * Simultaneous download limit. {@link #LIMIT_UNLIMITED} (-1) means no
+     * limit. Older builds capped the stored value at 10; values above the
+     * old cap are now honoured up to {@link #MAX_CUSTOM_LIMIT}.
+     */
     public int concurrentLimit() {
         int v = sp.getInt("concurrent", 2);
-        return Math.max(1, Math.min(10, v));
+        if (v == LIMIT_UNLIMITED || v == Integer.MAX_VALUE) return LIMIT_UNLIMITED;
+        if (v < 1) return 1;
+        return Math.min(MAX_CUSTOM_LIMIT, v);
     }
-    public void setConcurrentLimit(int v) { sp.edit().putInt("concurrent", v).apply(); }
+    public boolean isUnlimited() { return concurrentLimit() == LIMIT_UNLIMITED; }
+    public void setConcurrentLimit(int v) {
+        int stored;
+        if (v == LIMIT_UNLIMITED || v == Integer.MAX_VALUE) stored = LIMIT_UNLIMITED;
+        else stored = Math.max(1, Math.min(MAX_CUSTOM_LIMIT, v));
+        sp.edit().putInt("concurrent", stored).apply();
+    }
+    public void setUnlimited(boolean unlimited) {
+        sp.edit().putInt("concurrent", unlimited ? LIMIT_UNLIMITED : 2).apply();
+    }
+    /** Short label for settings UI: "Unlimited" or the number. */
+    public String concurrentLimitLabel() {
+        return isUnlimited() ? "Unlimited" : String.valueOf(concurrentLimit());
+    }
 
     public boolean wifiOnly() { return sp.getBoolean("wifi_only", false); }
     public void setWifiOnly(boolean v) { sp.edit().putBoolean("wifi_only", v).apply(); }

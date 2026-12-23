@@ -1682,6 +1682,21 @@ public class MainActivity extends Activity {
                 if (i < end - 1) limitRow.addView(gap(8));
             }
             if (rowIndex == 1) {
+                boolean unlimitedSel = selectedLimit == Prefs.LIMIT_UNLIMITED;
+                Button unlimited = unlimitedSel
+                    ? ui.primaryButton(this, "Unlimited")
+                    : ui.ghostButton(this, "Unlimited");
+                unlimited.setTextSize(12);
+                unlimited.setMinWidth(0); unlimited.setMinimumWidth(0);
+                unlimited.setMinHeight(dp(36)); unlimited.setMinimumHeight(dp(36));
+                unlimited.setPadding(dp(6), dp(2), dp(6), dp(2));
+                unlimited.setOnClickListener(v -> {
+                    prefs.setUnlimited(true);
+                    show(SETTINGS);
+                    toast("Unlimited simultaneous downloads enabled.");
+                });
+                limitRow.addView(unlimited, new LinearLayout.LayoutParams(0, dp(36), 1f));
+                limitRow.addView(gap(8));
                 Button custom = ui.ghostButton(this, "Custom");
                 custom.setTextSize(12);
                 custom.setMinWidth(0); custom.setMinimumWidth(0);
@@ -1693,6 +1708,12 @@ public class MainActivity extends Activity {
             downloads.addView(limitRow);
             if (rowIndex == 0) downloads.addView(ui.spacer(this, 7));
         }
+        downloads.addView(ui.spacer(this, 6));
+        downloads.addView(ui.text(this,
+            prefs.isUnlimited()
+                ? "Limit: Unlimited — all queued downloads can run at once."
+                : "Limit: " + prefs.concurrentLimitLabel() + " simultaneous download(s).",
+            12, ui.muted, false));
         downloads.addView(ui.spacer(this, 10));
         downloads.addView(ui.text(this, "Automatic recovery: up to 3 retries per failed job", 12, ui.muted, false));
         downloads.addView(ui.spacer(this, 14));
@@ -1886,28 +1907,38 @@ public class MainActivity extends Activity {
     private void chooseCustomConcurrency() {
         EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
-        input.setText(String.valueOf(prefs.concurrentLimit()));
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        input.setHint("1–100, or type: unlimited");
+        input.setText(prefs.isUnlimited() ? "unlimited" : String.valueOf(prefs.concurrentLimit()));
         input.setSelectAllOnFocus(true);
         int pad = dp(18);
         input.setPadding(pad, dp(10), pad, dp(10));
         new AlertDialog.Builder(this)
             .setTitle("Custom simultaneous downloads")
-            .setMessage("Choose a value from 1 to 10. Higher values use more memory and network resources.")
+            .setMessage("Choose a value from 1 to 100, or type \"unlimited\" to remove the limit completely. Higher values use more memory and network resources.")
             .setView(input)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save", (dialog, which) -> {
                 String raw = input.getText() == null ? "" : input.getText().toString().trim();
+                String lowered = raw.toLowerCase(java.util.Locale.US);
+                if (lowered.equals("unlimited") || lowered.equals("no limit")
+                        || lowered.equals("none") || lowered.equals("0")
+                        || lowered.equals("-1") || lowered.equals("∞")) {
+                    prefs.setUnlimited(true);
+                    show(SETTINGS);
+                    toast("Unlimited simultaneous downloads enabled.");
+                    return;
+                }
                 try {
                     int value = Integer.parseInt(raw);
-                    if (value < 1 || value > 10) {
-                        toast("Enter a value from 1 to 10.");
+                    if (value < 1 || value > Prefs.MAX_CUSTOM_LIMIT) {
+                        toast("Enter a value from 1 to 100, or type: unlimited.");
                         return;
                     }
                     prefs.setConcurrentLimit(value);
                     show(SETTINGS);
                 } catch (NumberFormatException e) {
-                    toast("Enter a valid number from 1 to 10.");
+                    toast("Enter a value from 1 to 100, or type: unlimited.");
                 }
             }).show();
     }

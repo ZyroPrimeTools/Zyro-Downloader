@@ -54,7 +54,10 @@ public class DownloadService extends Service {
     private static final ThreadLocal<Control> CURRENT = new ThreadLocal<>();
 
     private static final ConcurrentHashMap<Long, Control> CONTROLS = new ConcurrentHashMap<>();
-    private final ExecutorService pool = Executors.newFixedThreadPool(10);
+    // Cached pool: the old fixed pool of 10 threads silently capped even
+    // "unlimited" mode at 10 running downloads. A cached pool grows on
+    // demand, so the user's concurrency setting is the only gate.
+    private final ExecutorService pool = Executors.newCachedThreadPool();
     private final AtomicInteger running = new AtomicInteger(0);
     private final Object slotLock = new Object();
     private volatile long foregroundId = -1;
@@ -151,7 +154,9 @@ public class DownloadService extends Service {
             // Queue: wait for a free slot under the user's concurrency limit.
             while (!slotTaken && !control.cancel && !control.pause) {
                 synchronized (slotLock) {
-                    if (running.get() < new Prefs(this).concurrentLimit()) {
+                    Prefs prefs = new Prefs(this);
+                    int limit = prefs.concurrentLimit();
+                    if (limit == Prefs.LIMIT_UNLIMITED || running.get() < limit) {
                         running.incrementAndGet();
                         slotTaken = true;
                         break;
