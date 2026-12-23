@@ -95,9 +95,20 @@ public final class DownloadErrorMapper {
 
         // DRM before generic 403 handling: never retry a DRM stream.
         if (lower.contains("drm") || lower.contains("widevine") || lower.contains("fairplay")
-                || lower.contains("contentprotection") || lower.contains("license")) {
+                || lower.contains("contentprotection") || lower.contains("paywall")
+                || lower.contains("paid content") || lower.contains("license")) {
             return new Mapped(Kind.DRM_PROTECTED,
-                "This content is DRM-protected and cannot be downloaded.",
+                "This content is DRM-protected or paywalled and cannot be downloaded.",
+                tech, false);
+        }
+
+        // Facebook login/checkpoint redirects are sign-in walls, not HTTP 400
+        // and not generic unsupported URLs.
+        if (lower.contains("facebook.com/login") || lower.contains("m.facebook.com/login")
+                || lower.contains("/checkpoint/") || lower.contains("login.php")
+                || lower.contains("fb://profile/")) {
+            return new Mapped(Kind.LOGIN_REQUIRED,
+                "This platform requires sign-in to open this link.",
                 tech, false);
         }
 

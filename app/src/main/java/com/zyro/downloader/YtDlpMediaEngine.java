@@ -84,11 +84,13 @@ public final class YtDlpMediaEngine {
 
     /** Diagnostic bundle attached to failures so the UI can show a collapsed "Debug details" box. */
     public static final class DebugInfo {
+        public String inputUrl = "";
         public String resolvedUrl = "";
         public String ytDlpVersion = "";
         public String stagingDir = "";
         public String httpStatus = "";
         public String rawStderr = "";
+        public String loginRedirect = "";
     }
 
     /** Thrown for extractor/download failures; carries raw stderr for the Debug details box. */
@@ -99,11 +101,13 @@ public final class YtDlpMediaEngine {
             super(message);
             this.kind = kind;
             if (debug != null) {
+                this.debug.inputUrl = debug.inputUrl;
                 this.debug.resolvedUrl = debug.resolvedUrl;
                 this.debug.ytDlpVersion = debug.ytDlpVersion;
                 this.debug.stagingDir = debug.stagingDir;
                 this.debug.httpStatus = debug.httpStatus;
                 this.debug.rawStderr = debug.rawStderr;
+                this.debug.loginRedirect = debug.loginRedirect;
             }
         }
     }
@@ -147,7 +151,23 @@ public final class YtDlpMediaEngine {
         }
         try {
             ensureInitialized(context);
+            if (UrlNormalizer.isFacebookProfileUrl(url)) {
+                info.message = "This looks like a profile link, not a video or reel. Please paste a specific public video, reel, or post link.";
+                info.debug = buildDebug(url, url, stagingDir(context).getAbsolutePath(), info.message);
+                return info;
+            }
             String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
+            if (UrlNormalizer.isFacebookLoginUrl(url) || UrlNormalizer.isFacebookLoginUrl(cleanUrl)) {
+                String next = UrlNormalizer.facebookNextUrl(cleanUrl);
+                if (next.isEmpty()) next = UrlNormalizer.facebookNextUrl(url);
+                if (next.isEmpty() || UrlNormalizer.isFacebookLoginUrl(next)) {
+                    info.message = "This platform requires sign-in to open this link.";
+                    info.debug = buildDebug(url, cleanUrl, stagingDir(context).getAbsolutePath(), info.message);
+                    info.debug.loginRedirect = "yes (Facebook login/checkpoint redirect detected)";
+                    return info;
+                }
+                cleanUrl = UrlNormalizer.stripTracking(next);
+            }
             YtDlpRequest request = new YtDlpRequest(cleanUrl);
             request.addOption("--dump-single-json");
             request.addOption("--skip-download");
@@ -164,15 +184,21 @@ public final class YtDlpMediaEngine {
             String output = response == null ? "" : response.getOutput();
             if (response == null || !response.isSuccess() || output == null || output.trim().isEmpty()) {
                 String err = response == null ? "No response from the extractor." : response.getErrorOutput();
+                if (UrlNormalizer.isFacebookLoginUrl(err) || UrlNormalizer.isFacebookLoginUrl(cleanUrl)) {
+                    info.message = "This platform requires sign-in to open this link.";
+                    info.debug = buildDebug(url, cleanUrl, stagingDir(context).getAbsolutePath(), err);
+                    info.debug.loginRedirect = "yes (Facebook login/checkpoint redirect detected)";
+                    return info;
+                }
                 DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(err);
                 info.message = mapped.userMessage;
-                info.debug = buildDebug(cleanUrl, stagingDir(context).getAbsolutePath(), err);
+                info.debug = buildDebug(url, cleanUrl, stagingDir(context).getAbsolutePath(), err);
                 return info;
             }
             JSONObject root = lastJsonObject(output);
             if (root == null) {
                 info.message = "The platform returned metadata that Zyro Downloader could not read.";
-                info.debug = buildDebug(cleanUrl, stagingDir(context).getAbsolutePath(), output);
+                info.debug = buildDebug(url, cleanUrl, stagingDir(context).getAbsolutePath(), output);
                 return info;
             }
             info.title = root.optString("title", "").trim();
@@ -460,8 +486,14 @@ public final class YtDlpMediaEngine {
             String rawDetail = response == null ? "The extractor stopped without a result."
                 : response.getErrorOutput();
             cleanupPartFiles(dir, prefix);
+            if (UrlNormalizer.isFacebookLoginUrl(rawDetail) || UrlNormalizer.isFacebookLoginUrl(cleanUrl)) {
+                DebugInfo debug = buildDebug(url, cleanUrl, dir.getAbsolutePath(), rawDetail);
+                debug.loginRedirect = "yes (Facebook login/checkpoint redirect detected)";
+                lastDebug = debug;
+                throw new DownloadFailure("This platform requires sign-in to open this link.", "LOGIN_REQUIRED", debug);
+            }
             DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(rawDetail);
-            DebugInfo debug = buildDebug(cleanUrl, dir.getAbsolutePath(), rawDetail);
+            DebugInfo debug = buildDebug(url, cleanUrl, dir.getAbsolutePath(), rawDetail);
             lastDebug = debug;
             throw new DownloadFailure(mapped.userMessage, mapped.kind.name(), debug);
         }
@@ -541,32 +573,38 @@ public final class YtDlpMediaEngine {
         }
     }
 
-    private static DebugInfo buildDebug(String resolvedUrl, String stagingPath, String raw) {
+    private static DebugInfo buildDebug(String inputUrl, String resolvedUrl, String stagingPath, String raw) {
         DebugInfo d = new DebugInfo();
+        d.inputUrl = inputUrl == null ? "" : inputUrl;
         d.resolvedUrl = resolvedUrl == null ? "" : resolvedUrl;
         d.stagingDir = stagingPath == null ? "" : stagingPath;
         d.rawStderr = raw == null ? "" : raw.trim();
+        if (UrlNormalizer.isFacebookLoginUrl(d.resolvedUrl) || UrlNormalizer.isFacebookLoginUrl(d.rawStderr)) {
+            d.loginRedirect = "yes (Facebook login/checkpoint redirect detected)";
+        }
         java.util.regex.Matcher m = java.util.regex.Pattern.compile("http[ /]?([0-9]{3})")
             .matcher(d.rawStderr.toLowerCase(Locale.US));
         if (m.find()) d.httpStatus = m.group(1);
-        try {
-            YtDlpResponse r = YtDlp.execute(new YtDlpRequest("--version"), null);
-            String out = r == null ? "" : r.getOutput();
-            if (out != null && !out.trim().isEmpty()) d.ytDlpVersion = out.trim().split("\\s+")[0];
-        } catch (Exception ignored) { }
-        if (d.ytDlpVersion.isEmpty()) d.ytDlpVersion = "Bundled (see Settings)";
+        d.ytDlpVersion = cachedVersion();
+        if (d.httpStatus.isEmpty()) d.httpStatus = "N/A";
         return d;
+    }
+
+    private static DebugInfo buildDebug(String resolvedUrl, String stagingPath, String raw) {
+        return buildDebug(resolvedUrl, resolvedUrl, stagingPath, raw);
     }
 
     public static String debugText(DebugInfo d) {
         if (d == null) return "";
         StringBuilder sb = new StringBuilder();
+        if (!d.inputUrl.isEmpty()) sb.append("Input URL: ").append(d.inputUrl).append('\n');
         if (!d.resolvedUrl.isEmpty()) sb.append("Resolved URL: ").append(d.resolvedUrl).append('\n');
+        if (!d.loginRedirect.isEmpty()) sb.append("Login redirect: ").append(d.loginRedirect).append('\n');
         if (!d.ytDlpVersion.isEmpty()) sb.append("yt-dlp version: ").append(d.ytDlpVersion).append('\n');
         if (!d.stagingDir.isEmpty()) sb.append("Staging dir: ").append(d.stagingDir).append('\n');
         if (!d.httpStatus.isEmpty()) sb.append("HTTP status: ").append(d.httpStatus).append('\n');
         if (!d.rawStderr.isEmpty()) {
-            String raw = d.rawStderr.length() > 1500 ? d.rawStderr.substring(0, 1500) : d.rawStderr;
+            String raw = d.rawStderr.length() > 4000 ? d.rawStderr.substring(0, 4000) : d.rawStderr;
             sb.append("Raw error: ").append(raw);
         }
         return sb.toString().trim();
@@ -640,17 +678,31 @@ public final class YtDlpMediaEngine {
         }
     }
 
-    /** Bundled yt-dlp version for the Settings "Extractor version" row (best-effort). */
+    private static volatile String cachedVersion;
+
+    /** Actual runtime yt-dlp version, queried once via --version and cached. */
+    public static String cachedVersion() {
+        String v = cachedVersion;
+        if (v != null && !v.isEmpty()) return v;
+        try {
+            YtDlpResponse r = YtDlp.execute(new YtDlpRequest("--version"), null);
+            String out = r == null ? "" : r.getOutput();
+            if (out != null && !out.trim().isEmpty()) {
+                v = out.trim().split("\\s+")[0];
+                cachedVersion = v;
+                return v;
+            }
+        } catch (Exception ignored) { }
+        return "Unknown";
+    }
+
+    /** Actual runtime yt-dlp version for the Settings "Extractor version" row. */
     public static String extractorVersion(Context context) {
         try {
             ensureInitialized(context);
-            YtDlpRequest request = new YtDlpRequest("--version");
-            request.addOption("--version");
-            YtDlpResponse response = YtDlp.execute(request, null);
-            String out = response == null ? "" : response.getOutput();
-            if (out != null && !out.trim().isEmpty()) return out.trim().split("\\s+")[0];
+            return cachedVersion();
         } catch (Exception ignored) { }
-        return "Bundled";
+        return "Unknown";
     }
 
     private static String tail(String value, int max) {

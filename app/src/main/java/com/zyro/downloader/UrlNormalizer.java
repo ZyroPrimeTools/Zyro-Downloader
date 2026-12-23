@@ -23,6 +23,48 @@ public final class UrlNormalizer {
 
     private UrlNormalizer() { }
 
+    /** True when a URL points at a Facebook login/checkpoint wall instead of media. */
+    public static boolean isFacebookLoginUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim().toLowerCase(Locale.US);
+        String h = hostOf(url).toLowerCase(Locale.US);
+        boolean fbHost = h.equals("facebook.com") || h.endsWith(".facebook.com") || h.equals("fb.watch");
+        if (!fbHost) return false;
+        return u.contains("/login") || u.contains("/checkpoint/") || u.contains("login.php");
+    }
+
+    /** True when a URL is a Facebook profile page rather than a video/reel/post/watch link. */
+    public static boolean isFacebookProfileUrl(String url) {
+        if (url == null) return false;
+        String u = url.trim().toLowerCase(Locale.US);
+        String h = hostOf(url).toLowerCase(Locale.US);
+        boolean fbHost = h.equals("facebook.com") || h.endsWith(".facebook.com");
+        if (!fbHost) return false;
+        if (u.contains("fb://profile/")) return true;
+        String path = "";
+        try { path = new URL(url).getPath().toLowerCase(Locale.US); } catch (Exception ignored) { }
+        if (path.contains("/watch") || path.contains("/reel") || path.contains("/reels")
+                || path.contains("/share/r/") || path.contains("/share/v/") || path.contains("/share/p/")
+                || path.contains("/video") || path.contains("/posts/") || path.contains("/photo")) return false;
+        return path.startsWith("/profile.php") || path.startsWith("/people/") || path.startsWith("/profile/");
+    }
+
+    /** Extract the unescaped next= target from a Facebook login redirect, if present. */
+    public static String facebookNextUrl(String loginUrl) {
+        if (loginUrl == null) return "";
+        int q = loginUrl.indexOf('?');
+        if (q < 0) return "";
+        for (String part : loginUrl.substring(q + 1).split("&")) {
+            int eq = part.indexOf('=');
+            if (eq > 0 && part.substring(0, eq).equalsIgnoreCase("next")) {
+                String v = part.substring(eq + 1);
+                try { v = java.net.URLDecoder.decode(v, "UTF-8"); } catch (Exception ignored) { }
+                return v;
+            }
+        }
+        return "";
+    }
+
     /** True for hosts whose short/share URLs must be redirect-resolved first. */
     public static boolean needsRedirectResolution(String url) {
         if (url == null) return false;
@@ -117,7 +159,15 @@ public final class UrlNormalizer {
     public static String normalizeForExtractor(String rawInput) {
         String first = LinkLogic.cleanUrl(rawInput == null ? "" : rawInput);
         if (first.isEmpty()) return first;
+        if (isFacebookProfileUrl(first)) return first;
         String resolved = needsRedirectResolution(first) ? resolveRedirects(first) : first;
+        if (isFacebookLoginUrl(resolved)) {
+            String next = facebookNextUrl(resolved);
+            if (!next.isEmpty() && !isFacebookLoginUrl(next) && !isFacebookProfileUrl(next)) {
+                return stripTracking(next);
+            }
+            return first;
+        }
         return stripTracking(resolved);
     }
 
