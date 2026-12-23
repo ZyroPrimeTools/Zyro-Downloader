@@ -513,12 +513,18 @@ public final class UpdateManager {
         return out.toString();
     }
 
-    /** Map a DownloadManager local URI to a readable File when possible. */
+    /** Map a DownloadManager local URI to a readable local file. Content URIs are staged in cache. */
     public static File fileForPublicUri(Context ctx, Uri uri, String fileName) {
         try {
             if (uri != null && "file".equals(uri.getScheme())) {
                 File f = new File(uri.getPath());
                 if (f.isFile()) return f;
+            }
+        } catch (Exception ignored) { }
+        try {
+            if (uri != null && "content".equals(uri.getScheme())) {
+                File staged = stageUriForVerification(ctx, uri, fileName);
+                if (staged != null && staged.isFile()) return staged;
             }
         } catch (Exception ignored) { }
         try {
@@ -769,15 +775,39 @@ public final class UpdateManager {
         String name = "zyro_update_install.apk";
         File out = new File(dir, name);
         if (out.exists()) out.delete();
-        try (InputStream in = ctx.getContentResolver().openInputStream(apkUri);
+        try (InputStream in = openUriInputStream(ctx, apkUri);
              java.io.OutputStream os = new java.io.FileOutputStream(out)) {
             if (in == null) throw new Exception("Downloaded update file could not be opened.");
             byte[] buf = new byte[64 * 1024];
             int n;
             while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
-            os.flush();
         }
-        if (!out.isFile() || out.length() <= 0) throw new Exception("Downloaded update file is empty.");
+        if (!out.isFile() || out.length() <= 0) throw new Exception("Downloaded update file was empty.");
         return out;
+    }
+
+    /** Stage a content:// APK into private cache so PackageManager can inspect its archive path. */
+    private static File stageUriForVerification(Context ctx, Uri apkUri, String fileName) throws Exception {
+        File dir = updatesDir(ctx);
+        String safe = fileName == null ? "latest.apk" : fileName.replaceAll("[^0-9A-Za-z._-]", "_");
+        File out = new File(dir, "verify_" + safe);
+        if (out.exists()) out.delete();
+        try (InputStream in = openUriInputStream(ctx, apkUri);
+             java.io.OutputStream os = new java.io.FileOutputStream(out)) {
+            if (in == null) throw new Exception("Downloaded update file could not be opened.");
+            byte[] buf = new byte[64 * 1024];
+            int n;
+            while ((n = in.read(buf)) != -1) os.write(buf, 0, n);
+        }
+        if (!out.isFile() || out.length() <= 0) throw new Exception("Downloaded update file was empty.");
+        return out;
+    }
+
+    private static InputStream openUriInputStream(Context ctx, Uri uri) throws Exception {
+        if (uri == null) throw new Exception("Downloaded update URI was empty.");
+        if ("file".equals(uri.getScheme())) return new java.io.FileInputStream(new File(uri.getPath()));
+        InputStream in = ctx.getContentResolver().openInputStream(uri);
+        if (in == null) throw new Exception("Downloaded update file could not be opened.");
+        return in;
     }
 }
