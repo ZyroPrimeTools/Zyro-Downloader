@@ -86,38 +86,43 @@ public class MainActivity extends Activity {
     private Button updateActionButton;
     private final UpdateManager.Listener updateListener = new UpdateManager.Listener() {
         @Override public void onStarted(String versionName) {
-            setUpdateStatus("Downloading v" + versionName + "… You can leave this screen — it continues in the background.");
-            if (updateActionButton != null) updateActionButton.setText("Cancel update download");
+            try {
+                setUpdateStatus("Downloading v" + versionName + "… You can leave this screen — it continues in the background.");
+                if (updateActionButton != null) updateActionButton.setText("Cancel update download");
+            } catch (Exception ignored) { }
         }
         @Override public void onProgress(int percent, long downloaded, long total) {
-            String text = percent >= 0
-                ? "Downloading update… " + percent + "%  •  " + LinkLogic.formatSize(downloaded)
-                    + (total > 0 ? " of " + LinkLogic.formatSize(total) : "")
-                : "Downloading update…  " + LinkLogic.formatSize(downloaded);
-            setUpdateStatus(text);
+            try {
+                String text = percent >= 0
+                    ? "Downloading update… " + percent + "%  •  " + LinkLogic.formatSize(downloaded)
+                        + (total > 0 ? " of " + LinkLogic.formatSize(total) : "")
+                    : "Downloading update…  " + LinkLogic.formatSize(downloaded);
+                setUpdateStatus(text);
+            } catch (Exception ignored) { }
         }
         @Override public void onComplete(String versionName, Uri apkUri) {
-            pendingUpdateUri = apkUri;
-            pendingUpdateVersion = versionName;
-            if (latestRelease != null && versionName.equals(latestRelease.versionName)) {
-                // keep release for offline install checks
-            }
-            setUpdateStatus("Update v" + versionName + " downloaded to Download/Zyro/Updates. Tap Install to update.");
-            if (updateActionButton != null) {
-                updateActionButton.setText("Install downloaded update");
-                updateActionButton.setEnabled(true);
-            }
-            toast("Update v" + versionName + " downloaded. Tap Install when ready.");
+            try {
+                pendingUpdateUri = apkUri;
+                pendingUpdateVersion = versionName;
+                setUpdateStatus("Update v" + versionName + " downloaded to Download/Zyro/Updates. Tap Install to update.");
+                if (updateActionButton != null) {
+                    updateActionButton.setText("Install downloaded update");
+                    updateActionButton.setEnabled(true);
+                }
+                toast("Update v" + versionName + " downloaded. Tap Install when ready.");
+            } catch (Exception ignored) { }
         }
         @Override public void onFailed(String versionName, String message) {
-            if (message != null && message.equals("cancelled")) {
-                setUpdateStatus("Update download cancelled.");
-            } else {
-                setUpdateStatus(message == null || message.isEmpty()
-                    ? "Update download failed. Please try again."
-                    : message);
-            }
-            refreshUpdateButton();
+            try {
+                if (message != null && message.equals("cancelled")) {
+                    setUpdateStatus("Update download cancelled.");
+                } else {
+                    setUpdateStatus(message == null || message.isEmpty()
+                        ? "Update download failed. Please try again."
+                        : message);
+                }
+                refreshUpdateButton();
+            } catch (Exception ignored) { }
         }
     };
 
@@ -169,20 +174,28 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         // Returning from "install unknown apps" settings: resume the installer.
-        if (pendingUpdateApk != null && pendingUpdateApk.isFile() && UpdateManager.canInstall(this)) {
-            java.io.File apk = pendingUpdateApk;
+        try {
+            if (pendingUpdateApk != null && pendingUpdateApk.isFile() && UpdateManager.canInstall(this)) {
+                java.io.File apk = pendingUpdateApk;
+                pendingUpdateApk = null;
+                UpdateManager.installApk(this, apk);
+            }
+        } catch (Exception ignored) {
             pendingUpdateApk = null;
-            try { UpdateManager.installApk(this, apk); } catch (Exception ignored) { }
         }
         maybeAutoUpdateCheck();
     }
 
     /** Silent background update check (throttled to once every 6 hours). */
     private void maybeAutoUpdateCheck() {
-        if (!UpdateManager.autoCheckDue(this)) return;
-        UpdateManager.checkSilently(this, (release, newer, error) -> {
-            if (newer && release != null) runOnUiThread(() -> showUpdateSheet(release));
-        });
+        try {
+            if (!UpdateManager.autoCheckDue(this)) return;
+            UpdateManager.checkSilently(this, (release, newer, error) -> {
+                if (newer && release != null) {
+                    try { runOnUiThread(() -> showUpdateSheet(release)); } catch (Exception ignored) { }
+                }
+            });
+        } catch (Exception ignored) { }
     }
 
     private void manualUpdateCheck(TextView status, Button button) {
@@ -214,48 +227,54 @@ public class MainActivity extends Activity {
     }
 
     private void showUpdateSheet(UpdateManager.Release release) {
-        latestRelease = release;
-        // Already downloaded earlier? Offer offline install instead of re-download.
-        if (UpdateManager.hasDownloadedUpdate(this, release.versionName)) {
-            Uri uri = UpdateManager.mediaStoreUriFor(this, UpdateManager.apkFileName(release.versionName));
-            pendingUpdateUri = uri;
-            pendingUpdateVersion = release.versionName;
-            setUpdateStatus("Update v" + release.versionName
-                + " is already in Download/Zyro/Updates. Tap Install to update offline.");
-            refreshUpdateButton();
-            if (screen == SETTINGS) refreshUpdateArea();
-            return;
-        }
-        if (UpdateManager.activeDownloadId() > 0) {
-            setUpdateStatus("Downloading v" + UpdateManager.activeVersion()
-                + "… in the background (system Downloads). You can keep using the app.");
-            refreshUpdateButton();
-            if (screen == SETTINGS) refreshUpdateArea();
-            return;
-        }
-        LinearLayout box = openSheet("Update available");
-        String size = release.sizeBytes > 0 ? "  •  " + LinkLogic.formatSize(release.sizeBytes) : "";
-        box.addView(ui.text(this,
-            "v" + versionName() + "  ->  v" + release.versionName + size, 14, ui.accent, true));
-        if (release.releaseNotes != null && !release.releaseNotes.trim().isEmpty()) {
+        try {
+            if (release == null) return;
+            latestRelease = release;
+            // Already downloaded earlier? Offer offline install instead of re-download.
+            if (UpdateManager.hasDownloadedUpdate(this, release.versionName)) {
+                Uri uri = UpdateManager.mediaStoreUriFor(this, UpdateManager.apkFileName(release.versionName));
+                pendingUpdateUri = uri;
+                pendingUpdateVersion = release.versionName;
+                setUpdateStatus("Update v" + release.versionName
+                    + " is already in Download/Zyro/Updates. Tap Install to update offline.");
+                refreshUpdateButton();
+                if (screen == SETTINGS) refreshUpdateArea();
+                return;
+            }
+            if (UpdateManager.activeDownloadId() > 0) {
+                setUpdateStatus("Downloading v" + UpdateManager.activeVersion()
+                    + "… in the background (system Downloads). You can keep using the app.");
+                refreshUpdateButton();
+                if (screen == SETTINGS) refreshUpdateArea();
+                return;
+            }
+            if (isFinishing() || isDestroyed()) return;
+            LinearLayout box = openSheet("Update available");
+            String size = release.sizeBytes > 0 ? "  •  " + LinkLogic.formatSize(release.sizeBytes) : "";
+            box.addView(ui.text(this,
+                "v" + versionName() + "  ->  v" + release.versionName + size, 14, ui.accent, true));
+            if (release.releaseNotes != null && !release.releaseNotes.trim().isEmpty()) {
+                box.addView(ui.spacer(this, 8));
+                box.addView(ui.text(this, release.releaseNotes.trim(), 13, ui.muted, false));
+            }
             box.addView(ui.spacer(this, 8));
-            box.addView(ui.text(this, release.releaseNotes.trim(), 13, ui.muted, false));
+            box.addView(ui.text(this,
+                "Download runs in the background (system Downloads notification) and saves to Download/Zyro/Updates — you can leave this screen and use other apps.",
+                13, ui.muted, false));
+            box.addView(ui.spacer(this, 14));
+            Button updateNow = ui.liquidButton(this, "Update now");
+            updateNow.setMinHeight(dp(52));
+            ui.pressEffect(updateNow);
+            updateNow.setOnClickListener(v -> startUpdateDownload(release));
+            box.addView(updateNow, ui.matchWrap());
+            box.addView(ui.spacer(this, 8));
+            Button later = ui.ghostButton(this, "Later");
+            later.setOnClickListener(v -> dismissSheet());
+            box.addView(later, ui.matchWrap());
+            if (sheet != null && !isFinishing() && !isDestroyed()) sheet.show();
+        } catch (Exception ignored) {
+            // An update dialog must never crash or close the app.
         }
-        box.addView(ui.spacer(this, 8));
-        box.addView(ui.text(this,
-            "Download runs in the background (system Downloads notification) and saves to Download/Zyro/Updates — you can leave this screen and use other apps.",
-            13, ui.muted, false));
-        box.addView(ui.spacer(this, 14));
-        Button updateNow = ui.liquidButton(this, "Update now");
-        updateNow.setMinHeight(dp(52));
-        ui.pressEffect(updateNow);
-        updateNow.setOnClickListener(v -> startUpdateDownload(release));
-        box.addView(updateNow, ui.matchWrap());
-        box.addView(ui.spacer(this, 8));
-        Button later = ui.ghostButton(this, "Later");
-        later.setOnClickListener(v -> dismissSheet());
-        box.addView(later, ui.matchWrap());
-        sheet.show();
     }
 
     private void startUpdateDownload(UpdateManager.Release release) {
@@ -373,8 +392,13 @@ public class MainActivity extends Activity {
                     toast(fError);
                     return;
                 }
-                try { UpdateManager.installApk(this, fApk); }
-                catch (Exception e) { toast("Could not open the installer. Please try again."); }
+                try {
+                    if (!UpdateManager.installApk(this, fApk)) {
+                        toast("Could not open the installer. Please try again.");
+                    }
+                } catch (Exception e) {
+                    toast("Could not open the installer. Please try again.");
+                }
             });
         });
     }
@@ -1974,22 +1998,34 @@ public class MainActivity extends Activity {
         updateExtractor.setMinHeight(dp(38)); updateExtractor.setMinimumHeight(dp(38));
         updateExtractor.setPadding(dp(14), dp(4), dp(14), dp(4));
         updateExtractor.setOnClickListener(v -> {
-            updateExtractor.setEnabled(false);
-            extractorVer.setText("Checking…");
-            bg.execute(() -> {
-                String ver = YtDlpMediaEngine.extractorVersion(this);
-                runOnUiThread(() -> {
-                    updateExtractor.setEnabled(true);
-                    extractorVer.setText(ver);
-                    toast("Extractor is up to date (yt-dlp " + ver + "). This build cannot update yt-dlp separately from the app.");
+            try {
+                updateExtractor.setEnabled(false);
+                extractorVer.setText("Checking…");
+                bg.execute(() -> {
+                    String ver = "Unknown";
+                    try { ver = YtDlpMediaEngine.extractorVersion(this); } catch (Exception ignored) { }
+                    final String fVer = ver == null || ver.isEmpty() ? "Unknown" : ver;
+                    runOnUiThread(() -> {
+                        try {
+                            updateExtractor.setEnabled(true);
+                            extractorVer.setText(fVer);
+                            toast("Extractor is up to date (yt-dlp " + fVer + "). This build cannot update yt-dlp separately from the app.");
+                        } catch (Exception ignored) { }
+                    });
                 });
-            });
+            } catch (Exception ignored) { }
         });
         background.addView(updateExtractor);
         page.addView(background);
         new Thread(() -> {
-            String ver = YtDlpMediaEngine.extractorVersion(this);
-            runOnUiThread(() -> extractorVer.setText(ver));
+            String ver = "Unknown";
+            try { ver = YtDlpMediaEngine.extractorVersion(this); } catch (Exception ignored) { }
+            final String fVer = ver == null || ver.isEmpty() ? "Unknown" : ver;
+            try {
+                runOnUiThread(() -> {
+                    try { extractorVer.setText(fVer); } catch (Exception ignored) { }
+                });
+            } catch (Exception ignored) { }
         }).start();
 
         LinearLayout storage = ui.card(this);

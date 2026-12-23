@@ -680,21 +680,41 @@ public final class UpdateManager {
         }
     }
 
-    /** Launch the system installer for a verified APK via FileProvider. */
-    public static void installApk(Context ctx, File apk) {
-        Uri uri = FileProvider.getUriForFile(ctx, AUTHORITY, apk);
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.setDataAndType(uri, "application/vnd.android.package-archive");
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(intent);
+    /**
+     * Launch the system installer for a verified APK via FileProvider.
+     * Returns false instead of crashing when the file is missing, the
+     * FileProvider authority is unavailable, or no installer can handle the
+     * intent (ActivityNotFoundException must never kill the app).
+     */
+    public static boolean installApk(Context ctx, File apk) {
+        try {
+            if (ctx == null || apk == null || !apk.isFile() || apk.length() <= 0) return false;
+            Uri uri = FileProvider.getUriForFile(ctx, AUTHORITY, apk);
+            if (uri == null) return false;
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (intent.resolveActivity(ctx.getPackageManager()) == null) return false;
+            ctx.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** Launch the system installer for an APK already in Download/Zyro/Updates. */
-    public static void installDownloadedApk(Context ctx, Uri apkUri) {
-        Intent intent = new Intent(Intent.ACTION_VIEW);
-        intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
-        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-        ctx.startActivity(intent);
+    public static boolean installDownloadedApk(Context ctx, Uri apkUri) {
+        try {
+            if (ctx == null || apkUri == null) return false;
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(apkUri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            if (intent.resolveActivity(ctx.getPackageManager()) == null) return false;
+            ctx.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** Copy a public Downloads APK into cacheDir/updates for FileProvider install. */
