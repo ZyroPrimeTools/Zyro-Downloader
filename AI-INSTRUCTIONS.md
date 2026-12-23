@@ -36,7 +36,7 @@ When the owner asks to "update / fix / push" something:
 7. Build APK: `./build-apk.sh` (produces `dist/Zyro-Downloader-v<versionName>.apk`).
 8. Verify APK exists and is non-trivial in size; report its path + SHA-256 (script prints it).
 9. Commit with a clear message, e.g. `feat: ...` / `fix: ...` + version bump, then `git push`.
-10. If the owner wants a published release, push tag `v<versionName>` — GitHub Actions (`.github/workflows/build-apk.yml`) rebuilds and attaches the APK to a GitHub Release. Also attach the locally built APK if asked.
+10. **Always push tag `v<versionName>` with every update — small or big (owner rule, 2026-12-23).** Never push code-only updates. The tag triggers GitHub Actions (`.github/workflows/build-apk.yml`), which rebuilds the APK and attaches it to a GitHub Release. The in-app updater (`UpdateManager`) reads `https://api.github.com/repos/ZyroPrimeTools/Zyro-Downloader/releases/latest`, so users only receive the update inside the app when a tagged release exists. Steps: `git tag v<versionName>` then `git push origin v<versionName>`, then wait for the Actions run to succeed and confirm the Release asset (`Zyro-Downloader-v<versionName>.apk`) is attached before telling the owner the update is live. Also attach the locally built APK if asked.
 
 If Android SDK / JDK is unavailable in your sandbox, still commit and push the code change, state clearly that the APK was built by GitHub Actions instead, and give the Actions run link. Do not claim an APK exists if you did not build or verify it.
 
