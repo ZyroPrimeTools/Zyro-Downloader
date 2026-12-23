@@ -23,3 +23,7 @@ Thumbs.db
 *.keystore
 !signing/zyro-debug.keystore
 *.jks
+
+# v2 Kotlin core (local build output)
+v2/build/
+v2/.gradle/
