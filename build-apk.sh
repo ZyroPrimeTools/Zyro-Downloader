@@ -40,6 +40,6 @@ rm -f dist/*.apk
 cp "$APK" "dist/$OUT_NAME"
 "$BT/zipalign" -c 4 "dist/$OUT_NAME"
 "$BT/apksigner" verify --verbose "dist/$OUT_NAME"
-"$BT/aapt" dump badging "dist/$OUT_NAME" | head -5
+"$BT/aapt" dump badging "dist/$OUT_NAME" | sed -n '1,5p'
 sha256sum "dist/$OUT_NAME"
 ls -lh "dist/$OUT_NAME"
