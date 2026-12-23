@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Zyro Downloader v1.6.3. Requires JDK 17+, Gradle 8.9,
+# Build Zyro Downloader (version read from app/build.gradle). Requires JDK 17+, Gradle 8.9,
 # Android SDK platform 35, Build Tools 35.0.0, and network access for Maven artifacts.
 set -Eeuo pipefail
 cd "$(dirname "$0")"
@@ -32,10 +32,14 @@ BT="$SDK/build-tools/35.0.0"
 
 APK="app/build/outputs/apk/release/app-release.apk"
 [ -s "$APK" ] || fail "Gradle reported success but release APK was not created."
+VERSION_NAME="$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\1/')"
+[ -n "$VERSION_NAME" ] || fail "Could not read versionName from app/build.gradle."
+OUT_NAME="Zyro-Downloader-v${VERSION_NAME}.apk"
 mkdir -p dist
-cp "$APK" dist/Zyro-Downloader-v1.6.3.apk
-"$BT/zipalign" -c 4 dist/Zyro-Downloader-v1.6.3.apk
-"$BT/apksigner" verify --verbose dist/Zyro-Downloader-v1.6.3.apk
-"$BT/aapt" dump badging dist/Zyro-Downloader-v1.6.3.apk | head -5
-sha256sum dist/Zyro-Downloader-v1.6.3.apk
-ls -lh dist/Zyro-Downloader-v1.6.3.apk
+rm -f dist/*.apk
+cp "$APK" "dist/$OUT_NAME"
+"$BT/zipalign" -c 4 "dist/$OUT_NAME"
+"$BT/apksigner" verify --verbose "dist/$OUT_NAME"
+"$BT/aapt" dump badging "dist/$OUT_NAME" | head -5
+sha256sum "dist/$OUT_NAME"
+ls -lh "dist/$OUT_NAME"
