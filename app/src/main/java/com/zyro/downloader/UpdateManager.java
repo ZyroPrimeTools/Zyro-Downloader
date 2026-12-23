@@ -209,54 +209,54 @@ public final class UpdateManager {
                 || !rel.apkUrl.toLowerCase(Locale.US).startsWith("https://")) {
             return -1;
         }
-        DownloadManager dm = downloadManager(ctx);
-        if (dm == null) return -1;
-        String ver = rel.versionName == null ? "" : rel.versionName.trim();
-        // Already running for this version? Just re-attach tracking.
-        if (activeDownloadId > 0 && ver.equals(activeVersion)) {
+        try {
+            DownloadManager dm = downloadManager(ctx);
+            if (dm == null) return -1;
+            String ver = rel.versionName == null ? "" : rel.versionName.trim();
+            // Already running for this version? Just re-attach tracking.
+            if (activeDownloadId > 0 && ver.equals(activeVersion)) {
+                ensureTracking(ctx);
+                notifyStarted(ver);
+                pollNow(ctx);
+                return activeDownloadId;
+            }
+            String fileName = apkFileName(ver);
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(rel.apkUrl));
+            req.setTitle("Zyro Downloader v" + ver);
+            req.setDescription("App update download");
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setAllowedOverMetered(true);
+            req.setAllowedOverRoaming(true);
+            // The first argument is a standard Environment directory type, not a relative path.
+            // Passing "Download/Zyro/Updates" here can throw on Android 10+ and crash the app.
+            if (Build.VERSION.SDK_INT < 29) {
+                File dir = new File(Environment.getExternalStoragePublicDirectory(
+                    Environment.DIRECTORY_DOWNLOADS), "Zyro/Updates");
+                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) return -1;
+            }
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
+                "Zyro/Updates/" + fileName);
+            long id = dm.enqueue(req);
+            activeDownloadId = id;
+            activeVersion = ver;
+            activeApkUrl = rel.apkUrl;
+            activeExpectedSize = rel.sizeBytes;
+            activeSha256 = rel.sha256 == null ? "" : rel.sha256;
+            prefs(ctx.getApplicationContext()).edit()
+                .putLong("dl_id", id)
+                .putString("dl_version", ver)
+                .putString("dl_url", rel.apkUrl)
+                .putLong("dl_size", rel.sizeBytes)
+                .putString("dl_sha256", activeSha256)
+                .apply();
             ensureTracking(ctx);
             notifyStarted(ver);
             pollNow(ctx);
-            return activeDownloadId;
-        }
-        String fileName = apkFileName(ver);
-        DownloadManager.Request req = new DownloadManager.Request(Uri.parse(rel.apkUrl));
-        req.setTitle("Zyro Downloader v" + ver);
-        req.setDescription("App update download");
-        req.setMimeType("application/vnd.android.package-archive");
-        req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
-        req.setAllowedOverMetered(true);
-        req.setAllowedOverRoaming(true);
-        if (Build.VERSION.SDK_INT >= 29) {
-            req.setDestinationInExternalPublicDir(UPDATE_RELATIVE_DIR, fileName);
-        } else {
-            File dir = new File(Environment.getExternalStoragePublicDirectory(
-                Environment.DIRECTORY_DOWNLOADS), "Zyro/Updates");
-            if (!dir.exists()) dir.mkdirs();
-            req.setDestinationInExternalPublicDir(UPDATE_RELATIVE_DIR, fileName);
-        }
-        long id;
-        try {
-            id = dm.enqueue(req);
-        } catch (Exception e) {
+            return id;
+        } catch (Exception ignored) {
             return -1;
         }
-        activeDownloadId = id;
-        activeVersion = ver;
-        activeApkUrl = rel.apkUrl;
-        activeExpectedSize = rel.sizeBytes;
-        activeSha256 = rel.sha256 == null ? "" : rel.sha256;
-        prefs(ctx.getApplicationContext()).edit()
-            .putLong("dl_id", id)
-            .putString("dl_version", ver)
-            .putString("dl_url", rel.apkUrl)
-            .putLong("dl_size", rel.sizeBytes)
-            .putString("dl_sha256", activeSha256)
-            .apply();
-        ensureTracking(ctx);
-        notifyStarted(ver);
-        pollNow(ctx);
-        return id;
     }
 
     /** Re-attach to a download persisted from a previous app session. */
@@ -325,12 +325,19 @@ public final class UpdateManager {
             } catch (Exception ignored) { }
         }
         if (poller == null) {
-            poller = Executors.newSingleThreadScheduledExecutor(r -> {
-                Thread t = new Thread(r, "zyro-update-poll");
-                t.setDaemon(true);
-                return t;
-            });
-            poller.scheduleWithFixedDelay(() -> pollNow(app), 2, 2, TimeUnit.SECONDS);
+            try {
+                poller = Executors.newSingleThreadScheduledExecutor(r -> {
+                    Thread t = new Thread(r, "zyro-update-poll");
+                    t.setDaemon(true);
+                    return t;
+                });
+                poller.scheduleWithFixedDelay(() -> pollNow(app), 2, 2, TimeUnit.SECONDS);
+            } catch (Exception ignored) {
+                if (poller != null) {
+                    poller.shutdownNow();
+                    poller = null;
+                }
+            }
         }
     }
 

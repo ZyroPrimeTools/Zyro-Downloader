@@ -278,20 +278,26 @@ public class MainActivity extends Activity {
     }
 
     private void startUpdateDownload(UpdateManager.Release release) {
-        dismissSheet();
-        latestRelease = release;
-        long id = UpdateManager.startDownload(this, release);
-        if (id < 0) {
+        try {
+            dismissSheet();
+            latestRelease = release;
+            long id = UpdateManager.startDownload(this, release);
+            if (id < 0) {
+                setUpdateStatus("Could not start the update download. Please try again.");
+                refreshUpdateButton();
+                toast("Could not start the update download. Please try again.");
+                return;
+            }
+            setUpdateStatus("Downloading v" + release.versionName
+                + "… in the background (system Downloads). You can keep using the app.");
+            refreshUpdateButton();
+            if (screen == SETTINGS) refreshUpdateArea();
+            toast("Update downloading in the background — see the system Downloads notification.");
+        } catch (Exception ignored) {
             setUpdateStatus("Could not start the update download. Please try again.");
             refreshUpdateButton();
             toast("Could not start the update download. Please try again.");
-            return;
         }
-        setUpdateStatus("Downloading v" + release.versionName
-            + "… in the background (system Downloads). You can keep using the app.");
-        refreshUpdateButton();
-        if (screen == SETTINGS) refreshUpdateArea();
-        toast("Update downloading in the background — see the system Downloads notification.");
     }
 
     private void setUpdateStatus(String text) {
