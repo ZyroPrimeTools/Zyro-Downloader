@@ -82,8 +82,8 @@ public class YtDlp {
     public static void updateYtDlp(Context context, UpdateCallback callback) {
         executor.execute(() -> {
             if (callback != null) {
-                callback.onError("In-app yt-dlp update not supported. " +
-                        "Update the yt-dlp-android dependency to get the latest yt-dlp.");
+                callback.onError("In-app yt-dlp update is not supported. " +
+                        "Install a newer Zyro Downloader app version to update the bundled extractor.");
             }
         });
     }
