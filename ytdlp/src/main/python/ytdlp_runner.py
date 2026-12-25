@@ -72,6 +72,17 @@ def runtime_diagnostics():
 def runtime_diagnostics_json():
     return json.dumps(runtime_diagnostics(), sort_keys=True)
 
+
+def extract_metadata_json(url, options):
+    """Extract and sanitize metadata using the same transport policy as downloads."""
+    opts = dict(options or {})
+    _apply_provider_impersonation(url, opts)
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=False)
+        if info is None:
+            return ""
+        return json.dumps(ydl.sanitize_info(info), sort_keys=True)
+
 # ---------------------------------------------------------------------------
 # CLI flag → YoutubeDL option mapping
 # ---------------------------------------------------------------------------
@@ -230,22 +241,20 @@ def execute_debug(url, output_template, cli_flags,
 # ---------------------------------------------------------------------------
 
 def _apply_provider_impersonation(url, opts):
-    """Require curl_cffi browser impersonation for TikTok and Instagram URLs."""
+    """Require the pinned desktop Chrome transport for supported social providers."""
     from urllib.parse import urlsplit
     parsed_url = urlsplit(str(url))
     host = (parsed_url.hostname or "").lower()
-    path = (parsed_url.path or "").lower()
-    required = (
-        (host == "tiktok.com" or host.endswith(".tiktok.com"))
-        and ("/video/" in path or path.startswith("/t/") or path.startswith("/share/video/"))
-    ) or (
-        (host == "instagram.com" or host.endswith(".instagram.com"))
-        and path.startswith("/reel/")
+    social_hosts = (
+        "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
+        "twitter.com", "x.com", "snapchat.com", "threads.com", "threads.net",
     )
+    required = any(host == domain or host.endswith("." + domain) for domain in social_hosts)
     if not required:
         return
     try:
         import curl_cffi  # noqa: F401
+        from curl_cffi import requests as curl_requests  # noqa: F401
         from yt_dlp.networking._curlcffi import CurlCFFIRH
         from yt_dlp.networking.impersonate import ImpersonateTarget
         target = ImpersonateTarget.from_str(DEFAULT_IMPERSONATE_TARGET)
@@ -255,18 +264,25 @@ def _apply_provider_impersonation(url, opts):
         ):
             raise RuntimeError("Required curl_cffi target unavailable: " + DEFAULT_IMPERSONATE_TARGET)
         opts["impersonate"] = [target]
-        # Chaquopy routes Python stdout into Android logcat; make the selected
-        # native handler and browser fingerprint explicit for field diagnostics.
+        headers = dict(opts.get("http_headers") or {})
+        headers["User-Agent"] = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+        )
+        headers.setdefault("Accept-Language", "en-US,en;q=0.9")
+        if "instagram.com" in host:
+            headers["Referer"] = "https://www.instagram.com/"
+            headers["Origin"] = "https://www.instagram.com"
+        opts["http_headers"] = headers
         print(
             "ZYRO_IMPERSONATION active_request_handler=curl_cffi "
-            f"target={DEFAULT_IMPERSONATE_TARGET} provider={host}"
+            f"native_requests=loaded target={DEFAULT_IMPERSONATE_TARGET} provider={host}"
         )
     except Exception as exc:
         raise RuntimeError(
             "Required curl_cffi impersonation unavailable: "
             + type(exc).__name__ + ": " + str(exc)[:200]
         ) from exc
-
 
 def _run(url, output_template, cli_flags, progress_callback):
     opts = _cli_to_opts(cli_flags or [])
