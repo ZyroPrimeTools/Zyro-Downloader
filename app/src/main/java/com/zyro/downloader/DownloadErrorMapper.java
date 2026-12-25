@@ -204,6 +204,15 @@ public final class DownloadErrorMapper {
                 tech, true);
         }
 
+        // Snapchat Spotlight 403 is tracked separately: the status alone does
+        // not prove whether the cause is session, region, IP, WAF, or request policy.
+        if ((lower.contains("snapchat") || lower.contains("snap.com"))
+                && (lower.contains("403") || lower.contains("forbidden"))) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "Snapchat refused this Spotlight request (HTTP 403). The cause is not yet established; it may be session, network/IP, region, or platform access policy. The same rejected request will not be retried automatically.",
+                tech, false);
+        }
+
         // HTTP 403 is a refusal, not proof that a signed URL expired.
         if (lower.contains("403") || lower.contains("forbidden")) {
             return new Mapped(Kind.REQUEST_FORBIDDEN,
