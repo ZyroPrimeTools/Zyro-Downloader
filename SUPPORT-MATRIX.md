@@ -1,6 +1,6 @@
 # Zyro Downloader 1.6.20 support matrix
 
-| Source / feature | 1.4.0 implementation | Guarantee / limitation |
+| Source / feature | 1.6.20 implementation | Guarantee / limitation |
 |---|---|---|
 | Direct HTTP/HTTPS files | Existing Analyzer + native download engine | Supported when public server permits direct access. |
 | Public platform pages | yt-dlp Android 2.0.2 extractor | Broad provider catalogue; not every post is guaranteed. Site changes, TLS blocks, geo restrictions, rate limits and signed links can fail. |
