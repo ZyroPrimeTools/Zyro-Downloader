@@ -58,11 +58,14 @@ def _cli_to_opts(cli_flags):
             i += 1
         else:
             if i + 1 >= len(flags):
-                i += 1
-                continue
+                raise ValueError('Missing value for yt-dlp option: ' + str(flag))
             val = flags[i + 1]
+            if val is None or not str(val).strip():
+                raise ValueError('Empty value for yt-dlp option: ' + str(flag))
             if key == '_header':
-                name, _, value = val.partition(':')
+                name, sep, value = val.partition(':')
+                if not sep or not name.strip():
+                    raise ValueError('Invalid --add-header value')
                 opts.setdefault('http_headers', {})[name.strip()] = value.strip()
             elif key == '_user_agent':
                 opts.setdefault('http_headers', {})['User-Agent'] = val
@@ -78,11 +81,14 @@ def _cli_to_opts(cli_flags):
                 # Narrow, explicit parser for yt-dlp's namespace:key=value form.
                 # Values become lists, matching the YoutubeDL extractor_args API.
                 namespace, sep, arguments = val.partition(':')
-                if not sep or not namespace or not arguments:
+                namespace = namespace.strip()
+                if not sep or not namespace or not arguments.strip():
                     raise ValueError('Invalid --extractor-args value')
                 namespace_opts = opts.setdefault('extractor_args', {}).setdefault(namespace, {})
                 for argument in arguments.split(','):
                     name, eq, raw_value = argument.partition('=')
+                    name = name.strip()
+                    raw_value = raw_value.strip()
                     if not name or not eq or not raw_value:
                         raise ValueError('Invalid extractor argument: ' + argument)
                     namespace_opts[name] = raw_value.split(',')
