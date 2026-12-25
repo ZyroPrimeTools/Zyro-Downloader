@@ -40,5 +40,24 @@ class RunnerOptionsTest(unittest.TestCase):
             ytdlp_runner._cli_to_opts(["--extractor-args", "twitter"])
 
 
+    def test_missing_option_value_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Missing value"):
+            ytdlp_runner._cli_to_opts(["--format"])
+
+    def test_empty_option_value_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Empty value"):
+            ytdlp_runner._cli_to_opts(["--format", ""])
+
+    def test_invalid_header_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Invalid --add-header"):
+            ytdlp_runner._cli_to_opts(["--add-header", "Referer"])
+
+    def test_extractor_argument_whitespace_is_normalized(self):
+        options = ytdlp_runner._cli_to_opts([
+            "--extractor-args", " twitter : api = legacy "
+        ])
+        self.assertEqual(options["extractor_args"], {"twitter": {"api": ["legacy"]}})
+
+
 if __name__ == "__main__":
     unittest.main()
