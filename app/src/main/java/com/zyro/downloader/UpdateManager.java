@@ -93,6 +93,7 @@ public final class UpdateManager {
     private static volatile String activeApkUrl = "";
     private static volatile long activeExpectedSize = -1;
     private static volatile String activeSha256 = "";
+    private static volatile String lastStartError = "";
     private static BroadcastReceiver completionReceiver;
     private static ScheduledExecutorService poller;
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -175,6 +176,9 @@ public final class UpdateManager {
     /** Version of the update being downloaded, or "" when idle. */
     public static String activeVersion() { return activeVersion == null ? "" : activeVersion; }
 
+    /** Last actionable reason an update download could not be queued. */
+    public static String lastStartError() { return lastStartError == null ? "" : lastStartError; }
+
     /** Attach (or replace) the UI listener for download events. */
     public static void setListener(Listener l) { listener = l; }
 
@@ -205,13 +209,18 @@ public final class UpdateManager {
      * an existing running/failed download is resumed instead of duplicated.
      */
     public static long startDownload(Context ctx, Release rel) {
+        lastStartError = "";
         if (rel == null || rel.apkUrl == null
                 || !rel.apkUrl.toLowerCase(Locale.US).startsWith("https://")) {
+            lastStartError = "The update link is missing or is not a secure HTTPS link.";
             return -1;
         }
         try {
             DownloadManager dm = downloadManager(ctx);
-            if (dm == null) return -1;
+            if (dm == null) {
+                lastStartError = "Android Download Manager is unavailable. Enable it in system apps, then try again.";
+                return -1;
+            }
             String ver = rel.versionName == null ? "" : rel.versionName.trim();
             // Already running for this version? Just re-attach tracking.
             if (activeDownloadId > 0 && ver.equals(activeVersion)) {
@@ -233,7 +242,10 @@ public final class UpdateManager {
             if (Build.VERSION.SDK_INT < 29) {
                 File dir = new File(Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_DOWNLOADS), "Zyro/Updates");
-                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) return -1;
+                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
+                    lastStartError = "Could not create Download/Zyro/Updates. Check available storage and folder access.";
+                    return -1;
+                }
             }
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
                 "Zyro/Updates/" + fileName);
@@ -254,9 +266,16 @@ public final class UpdateManager {
             notifyStarted(ver);
             pollNow(ctx);
             return id;
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            lastStartError = "Could not start the update download: " + safeMessage(e);
             return -1;
         }
+    }
+
+    private static String safeMessage(Exception e) {
+        String message = e == null ? null : e.getMessage();
+        if (message == null || message.trim().isEmpty()) return e == null ? "unknown system error" : e.getClass().getSimpleName();
+        return message.length() > 140 ? message.substring(0, 140) : message;
     }
 
     /** Re-attach to a download persisted from a previous app session. */
@@ -382,6 +401,30 @@ public final class UpdateManager {
         }
     }
 
+    private static String updateFailureMessage(int reason) {
+        switch (reason) {
+            case DownloadManager.ERROR_CANNOT_RESUME:
+                return "The update connection was interrupted and could not resume. Tap Download update to try again.";
+            case DownloadManager.ERROR_INSUFFICIENT_SPACE:
+                return "Not enough free storage for the update. Free some space, then try again.";
+            case DownloadManager.ERROR_DEVICE_NOT_FOUND:
+                return "The download storage is unavailable. Check your phone storage and try again.";
+            case DownloadManager.ERROR_FILE_ALREADY_EXISTS:
+                return "An update file with this name already exists. Remove the older update file and try again.";
+            case DownloadManager.ERROR_UNHANDLED_HTTP_CODE:
+                return "The update server returned an unsupported response. Try again later.";
+            case DownloadManager.ERROR_HTTP_DATA_ERROR:
+                return "The update data was interrupted or incomplete. Check your connection and retry.";
+            case DownloadManager.ERROR_TOO_MANY_REDIRECTS:
+                return "The update link redirected too many times. Try again later.";
+            case DownloadManager.ERROR_FILE_ERROR:
+                return "Android could not write the update file. Check storage access and free space.";
+            case DownloadManager.ERROR_UNKNOWN:
+            default:
+                return "Update download failed (system error " + reason + "). Check your connection and storage, then retry.";
+        }
+    }
+
     private static void handleStatus(Context ctx, long id, int status,
                                      long done, long total, String uriStr, int reason) {
         if (id != activeDownloadId) return;
@@ -397,9 +440,7 @@ public final class UpdateManager {
             return;
         }
         if (status == DownloadManager.STATUS_FAILED) {
-            String msg = reason == DownloadManager.ERROR_CANNOT_RESUME
-                ? "Update download was interrupted. Please try again."
-                : "Update download failed. Please try again.";
+            String msg = updateFailureMessage(reason);
             clearActive(ctx);
             notifyFailed(ver, msg);
             return;
