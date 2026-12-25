@@ -233,7 +233,8 @@ public class DownloadService extends Service {
             notifyProgress(it, "Downloading", true);
 
             HttpURLConnection conn = Analyzer.open(it.url, "GET",
-                offset > 0 ? "bytes=" + offset + "-" : null);
+                offset > 0 ? "bytes=" + offset + "-" : null,
+                Analyzer.refererFromExtra(it.extra));
             control.conn = conn;
             int code = conn.getResponseCode();
             if (code == 416 && it.total > 0 && offset >= it.total) {
@@ -803,7 +804,8 @@ public class DownloadService extends Service {
     private long fetchSegment(String url, String byteRange, OutputStream out,
                               Control control, Db.Item it, long baseBytes) throws Exception {
         HttpURLConnection conn = Analyzer.open(url, "GET",
-            byteRange != null ? "bytes=" + byteRange : null);
+            byteRange != null ? "bytes=" + byteRange : null,
+            Analyzer.refererFromExtra(it.extra));
         control.conn = conn;
         try {
             int code = conn.getResponseCode();
