@@ -201,16 +201,22 @@ def verify_arm64(apk, readelf):
     required = {
         "curl_cffi Python package": any(re.search(r"(^|!/)curl_cffi/", n) for n in package_files),
         "cffi Python package": any(re.search(r"(^|!/)cffi/", n) for n in package_files),
-        "_cffi_backend native extension": any("_cffi_backend" in n and n.endswith(".so") for n in arm_files),
-        "curl-cffi wrapper native extension": any("curl_cffi" in n and n.endswith(".so") for n in arm_files),
+        # Chaquopy may place ABI-tagged native wheel members in the common
+        # requirements archive. Their actual ELF machine is verified below.
+        "_cffi_backend native extension": any("_cffi_backend" in n and n.endswith(".so") for n in all_files),
+        "curl-cffi wrapper native extension": any("curl_cffi" in n and n.endswith(".so") for n in all_files),
     }
     for label, present in required.items():
         print(f"{apk}: {label}: {'PRESENT' if present else 'MISSING'}")
         if not present:
             raise RuntimeError(f"{apk}: mandatory ARM64 payload missing: {label}")
-    native_names = [n for n in arm_files if n.endswith(".so")]
-    if not any("curl" in n.lower() for n in native_names):
-        raise RuntimeError(f"{apk}: no native libcurl shared object in ARM64 Python archive")
+    native_names = [n for n in all_files if n.endswith(".so")]
+    if not any("curl" in n.lower() and "_wrapper" in n.lower() for n in native_names):
+        raise RuntimeError(f"{apk}: no native curl-cffi wrapper shared object in Chaquopy archives")
+    # Android's official wheel may statically link libcurl-impersonate into
+    # curl_cffi/_wrapper.abi3.so rather than ship a separate libcurl .so.
+    # verify_elfs requires curl_easy_impersonate to be exported by that native
+    # shared object and validates its AArch64 machine and DT_NEEDED closure.
     verify_elfs(apk, "arm64-v8a", readelf)
 
 
