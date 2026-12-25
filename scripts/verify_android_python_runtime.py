@@ -84,6 +84,10 @@ def verify_elfs(apk, abi, readelf):
                 raise RuntimeError(f"{apk}: conflicting native libraries share SONAME {soname}")
             soname_hashes[soname] = digest
             elf_info[name] = (path, needed)
+            print(f"ELF: {name}")
+            print(f"  Machine: {machine.group(1) if machine else 'UNKNOWN'}")
+            print(f"  SONAME: {soname}")
+            print(f"  DT_NEEDED: {needed}")
             if "curl" in name.lower() and name.lower().endswith(".so"):
                 curl_libs.append((name, path))
         available = sonames | {Path(name.split("!/")[-1]).name for name in paths}
@@ -123,6 +127,20 @@ def verify_arm64(apk, readelf):
     arm_files = archive_entries(apk, arm)
     if not any(n.startswith("yt_dlp/") for n in common_files):
         raise RuntimeError(f"{apk}: yt-dlp package missing")
+    handler_sources = [
+        data for name, data in common_files.items()
+        if name.endswith("yt_dlp/networking/_curlcffi.py")
+    ]
+    if not handler_sources:
+        raise RuntimeError(f"{apk}: yt-dlp curl_cffi request-handler source missing")
+    handler_source = handler_sources[0].decode("utf-8", "replace")
+    for marker in ("@register_rh", "class CurlCFFIRH", "BROWSER_TARGETS"):
+        if marker not in handler_source:
+            raise RuntimeError(f"{apk}: yt-dlp curl_cffi handler registration marker missing: {marker}")
+    if "chrome152" not in handler_source:
+        raise RuntimeError(f"{apk}: yt-dlp runtime does not expose Chrome 152 target")
+    print(f"{apk}: yt-dlp CurlCFFIRH registration source: PRESENT")
+    print(f"{apk}: yt-dlp Chrome 152 target source: PRESENT")
     required = {
         "curl_cffi Python package": any(n.startswith("curl_cffi/") for n in arm_files),
         "cffi Python package": any(n.startswith("cffi/") for n in arm_files),
