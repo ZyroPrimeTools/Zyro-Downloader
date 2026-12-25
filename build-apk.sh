@@ -30,16 +30,22 @@ BT="$SDK/build-tools/35.0.0"
 "${GRADLE[@]}" --version | grep -qE 'Gradle 8\.(9|[1-9][0-9])|Gradle 9\.' || fail "Gradle 8.9 or newer is required."
 "${GRADLE[@]}" --no-daemon --stacktrace clean :app:assembleRelease
 
-APK="app/build/outputs/apk/release/app-release.apk"
-[ -s "$APK" ] || fail "Gradle reported success but release APK was not created."
+ARM64_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*arm64-v8a*.apk" -print -quit)"
+X86_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*x86_64*.apk" -print -quit)"
+[ -n "$ARM64_APK" ] && [ -s "$ARM64_APK" ] || fail "arm64-v8a release APK was not created."
+[ -n "$X86_APK" ] && [ -s "$X86_APK" ] || fail "x86_64 release APK was not created."
 VERSION_NAME="$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\1/')"
 [ -n "$VERSION_NAME" ] || fail "Could not read versionName from app/build.gradle."
-OUT_NAME="Zyro-Downloader-v${VERSION_NAME}.apk"
 mkdir -p dist
 rm -f dist/*.apk
-cp "$APK" "dist/$OUT_NAME"
-"$BT/zipalign" -c 4 "dist/$OUT_NAME"
-"$BT/apksigner" verify --verbose "dist/$OUT_NAME"
-"$BT/aapt" dump badging "dist/$OUT_NAME" | sed -n '1,5p'
-sha256sum "dist/$OUT_NAME"
-ls -lh "dist/$OUT_NAME"
+ARM64_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-arm64-v8a.apk"
+X86_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-x86_64.apk"
+cp "$ARM64_APK" "$ARM64_OUT"
+cp "$X86_APK" "$X86_OUT"
+for APK in "$ARM64_OUT" "$X86_OUT"; do
+  "$BT/zipalign" -c 4 "$APK"
+  "$BT/apksigner" verify --verbose "$APK"
+  "$BT/aapt" dump badging "$APK" | sed -n '1,5p'
+  sha256sum "$APK"
+  ls -lh "$APK"
+done
