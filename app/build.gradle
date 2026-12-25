@@ -10,8 +10,8 @@ android {
         applicationId "com.zyro.downloader"
         minSdk 29
         targetSdk 34
-        versionCode 32
-        versionName "1.6.20"
+        versionCode 33
+        versionName "1.7.0"
     }
 
     // Produce device-specific APKs instead of one APK carrying both native ABIs.
@@ -46,7 +46,7 @@ android {
 }
 
 dependencies {
-    implementation 'dev.ffmpegkit-maintained:yt-dlp-android:2.0.2'
+    implementation project(':ytdlp')
     implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9'
     // FileProvider for the in-app updater installer (direct distribution only).
     implementation 'androidx.core:core:1.13.1'
