@@ -21,9 +21,12 @@ if not defined ARM64APK (echo BUILD ERROR: arm64-v8a APK missing.& exit /b 2)
 if not defined X86APK (echo BUILD ERROR: x86_64 APK missing.& exit /b 2)
 if not exist "%ARM64APK%" (echo BUILD ERROR: arm64-v8a APK path is invalid.& exit /b 2)
 if not exist "%X86APK%" (echo BUILD ERROR: x86_64 APK path is invalid.& exit /b 2)
+set "VERSION_NAME="
+for /f "tokens=2" %%V in ('findstr /R /C:"^[ ]*versionName " app\build.gradle') do set "VERSION_NAME=%%~V"
+if not defined VERSION_NAME (echo BUILD ERROR: Could not read versionName from app\build.gradle.& exit /b 2)
 if not exist dist mkdir dist
-copy /y "%ARM64APK%" "dist\Zyro-Downloader-v1.6.16-arm64-v8a.apk" >nul
-copy /y "%X86APK%" "dist\Zyro-Downloader-v1.6.16-x86_64.apk" >nul
+copy /y "%ARM64APK%" "dist\Zyro-Downloader-v%VERSION_NAME%-arm64-v8a.apk" >nul
+copy /y "%X86APK%" "dist\Zyro-Downloader-v%VERSION_NAME%-x86_64.apk" >nul
 for %%F in (dist\*.apk) do (
   "%SDK%\build-tools\35.0.0\zipalign.exe" -c 4 "%%F" || exit /b 2
   if exist "%SDK%\build-tools\35.0.0\apksigner.bat" (call "%SDK%\build-tools\35.0.0\apksigner.bat" verify --verbose "%%F") else ("%SDK%\build-tools\35.0.0\apksigner.exe" verify --verbose "%%F")
