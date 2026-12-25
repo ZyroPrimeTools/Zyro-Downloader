@@ -244,6 +244,9 @@ public final class YtDlpMediaEngine {
             info.thumbnail = root.optString("thumbnail", "");
             info.duration = Math.max(0, root.optLong("duration", 0));
             fillFormatsAndImages(root, info.videos, info.audios, info.images);
+            if (info.videos.isEmpty() && info.audios.isEmpty() && info.images.isEmpty()) {
+                addImageOnlyFallback(url, cleanUrl, root, info.images);
+            }
             info.isImage = !info.images.isEmpty() && info.videos.isEmpty() && info.audios.isEmpty();
             info.ok = !info.videos.isEmpty() || !info.audios.isEmpty() || !info.images.isEmpty();
             if (!info.ok) {
@@ -266,6 +269,61 @@ public final class YtDlpMediaEngine {
     }
 
     private static final class FormatRow {
+    /**
+     * Image-only post fallback. yt-dlp may correctly report "There is no video
+     * in this post" while still exposing a best-available thumbnail or an
+     * Open Graph image. These are explicitly labelled as fallback images.
+     */
+    private static void addImageOnlyFallback(String originalUrl, String cleanUrl,
+                                             JSONObject root, List<ImageOption> images) {
+        String platform = LinkLogic.platformName(cleanUrl);
+        boolean instagram = "Instagram".equalsIgnoreCase(platform);
+        boolean facebookPhotoShare = "Facebook".equalsIgnoreCase(platform)
+            && cleanUrl.toLowerCase(Locale.US).contains("/share/p/");
+        if (!instagram && !facebookPhotoShare) return;
+
+        String candidate = "";
+        if (facebookPhotoShare) {
+            candidate = UrlNormalizer.facebookOpenGraphImage(cleanUrl);
+        }
+        if (candidate.isEmpty() && instagram) {
+            JSONArray thumbnails = root.optJSONArray("thumbnails");
+            JSONObject best = null;
+            long bestArea = -1;
+            if (thumbnails != null) {
+                for (int i = 0; i < thumbnails.length(); i++) {
+                    JSONObject item = thumbnails.optJSONObject(i);
+                    if (item == null) continue;
+                    String u = item.optString("url", "");
+                    if (!u.startsWith("https://")) continue;
+                    long area = (long) item.optInt("width", 0) * item.optInt("height", 0);
+                    if (area >= bestArea) {
+                        bestArea = area;
+                        best = item;
+                    }
+                }
+            }
+            if (best != null) candidate = best.optString("url", "");
+        }
+        if (candidate.isEmpty() && instagram) {
+            candidate = root.optString("display_url", "");
+        }
+        if (!candidate.startsWith("https://")) return;
+
+        ImageOption image = new ImageOption();
+        image.url = candidate;
+        image.ext = extensionOfUrl(candidate);
+        if (!isImageExtension(image.ext)) image.ext = "jpg";
+        image.width = root.optInt("width", 0);
+        image.height = root.optInt("height", 0);
+        image.size = -1;
+        image.label = instagram
+            ? "Best available post image (fallback; original resolution not guaranteed)"
+            : "Facebook post image (Open Graph fallback)";
+        images.add(image);
+    }
+
+
         String id, ext, videoCodec, audioCodec, note, extractorProfile;
         boolean video, audio;
         int height, width;
