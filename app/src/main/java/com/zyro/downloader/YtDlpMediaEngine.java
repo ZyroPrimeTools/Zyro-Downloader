@@ -1137,8 +1137,23 @@ public final class YtDlpMediaEngine {
         return false;
     }
 
+    private static volatile boolean runtimeDiagnosticsLogged;
+
     private static String extractMetadataJsonOnce(Context context, String url, boolean singleVideo, boolean twitterLegacy) {
         Python python = Python.getInstance();
+        if (!runtimeDiagnosticsLogged) {
+            synchronized (YtDlpMediaEngine.class) {
+                if (!runtimeDiagnosticsLogged) {
+                    try {
+                        android.util.Log.i("ZyroYtDlpRuntime", YtDlp.runtimeDiagnostics());
+                    } catch (Exception diagnosticError) {
+                        android.util.Log.w("ZyroYtDlpRuntime",
+                            "Runtime diagnostics unavailable: " + diagnosticError.getClass().getSimpleName());
+                    }
+                    runtimeDiagnosticsLogged = true;
+                }
+            }
+        }
         PyObject options = python.getBuiltins().callAttr("dict");
         setPythonItem(options, "quiet", Boolean.TRUE);
         setPythonItem(options, "no_warnings", Boolean.TRUE);
