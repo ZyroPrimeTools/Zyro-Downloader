@@ -276,7 +276,11 @@ public final class YtDlpMediaEngine {
     private static void addImageOnlyFallback(String originalUrl, String cleanUrl,
                                              JSONObject root, List<ImageOption> images) {
         String platform = LinkLogic.platformName(cleanUrl);
-        boolean instagram = "Instagram".equalsIgnoreCase(platform);
+        String path = "";
+        try { path = new java.net.URL(cleanUrl).getPath().toLowerCase(Locale.US); }
+        catch (Exception ignored) { }
+        boolean instagram = "Instagram".equalsIgnoreCase(platform)
+            && (path.contains("/p/") || path.contains("/share/"));
         boolean facebookPhotoShare = "Facebook".equalsIgnoreCase(platform)
             && cleanUrl.toLowerCase(Locale.US).contains("/share/p/");
         if (!instagram && !facebookPhotoShare) return;
