@@ -38,6 +38,9 @@ def _cli_to_opts(cli_flags):
     """Convert a list of CLI-style flag strings to a YoutubeDL opts dict."""
     opts = {}
     flags = list(cli_flags)
+    extract_audio = False
+    audio_format = 'mp3'
+    audio_quality = '192'
     i = 0
     while i < len(flags):
         flag = flags[i]
@@ -47,12 +50,7 @@ def _cli_to_opts(cli_flags):
         key, needs_value = mapping
         if not needs_value:
             if key == '_extract_audio':
-                opts.setdefault('postprocessors', []).append({
-                    'key': 'FFmpegExtractAudio',
-                    'preferredcodec': 'mp3',
-                    'preferredquality': '192',
-                })
-                opts['extractaudio'] = True
+                extract_audio = True
             else:
                 opts[key] = True
             i += 1
@@ -70,13 +68,9 @@ def _cli_to_opts(cli_flags):
             elif key == '_user_agent':
                 opts.setdefault('http_headers', {})['User-Agent'] = val
             elif key == '_audio_format':
-                for pp in opts.get('postprocessors', []):
-                    if pp.get('key') == 'FFmpegExtractAudio':
-                        pp['preferredcodec'] = val
+                audio_format = val
             elif key == '_audio_quality':
-                for pp in opts.get('postprocessors', []):
-                    if pp.get('key') == 'FFmpegExtractAudio':
-                        pp['preferredquality'] = val
+                audio_quality = val
             elif key == '_extractor_args':
                 # Narrow, explicit parser for yt-dlp's namespace:key=value form.
                 # Values become lists, matching the YoutubeDL extractor_args API.
@@ -91,10 +85,23 @@ def _cli_to_opts(cli_flags):
                     raw_value = raw_value.strip()
                     if not name or not eq or not raw_value:
                         raise ValueError('Invalid extractor argument: ' + argument)
-                    namespace_opts[name] = raw_value.split(',')
+                    namespace_opts[name] = [raw_value]
             else:
                 opts[key] = val
             i += 2
+
+    # CLI option order must not affect postprocessor configuration. The app may
+    # emit --audio-format/--audio-quality before -x; apply them after parsing.
+    if extract_audio:
+        opts['extractaudio'] = True
+        opts.setdefault('postprocessors', []).append({
+            'key': 'FFmpegExtractAudio',
+            'preferredcodec': audio_format,
+            'preferredquality': audio_quality,
+        })
+    elif any(flag in ('--audio-format', '--audio-quality') for flag in flags):
+        raise ValueError('--audio-format and --audio-quality require -x/--extract-audio')
+
     return opts
 
 
