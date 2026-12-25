@@ -68,6 +68,23 @@ public final class UrlNormalizer {
         return "";
     }
 
+    /**
+     * A usable TikTok URL must identify an individual video or a supported
+     * short/share route. Homepage redirects such as /?_r=1 are not media URLs.
+     */
+    public static boolean isTikTokMediaUrl(String url) {
+        if (url == null || !"TikTok".equalsIgnoreCase(LinkLogic.platformName(url))) return false;
+        try {
+            String path = new URL(url).getPath().toLowerCase(Locale.US);
+            return path.matches("/@[^/]+/video/\\d+/?")
+                || path.matches("/share/video/\\d+/?")
+                || path.matches("/t/[a-z0-9]+/?")
+                || path.matches("/(?:embed|v)/\\d+/?");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     /** True for hosts whose short/share URLs must be redirect-resolved first. */
     public static boolean needsRedirectResolution(String url) {
         if (url == null) return false;
@@ -269,6 +286,13 @@ public final class UrlNormalizer {
         String resolvedPlatform = LinkLogic.platformName(resolved);
         if (sourcePlatform != null && resolvedPlatform != null
                 && !sourcePlatform.equalsIgnoreCase(resolvedPlatform)) {
+            return first;
+        }
+        // Short-link anti-bot redirects sometimes land on the TikTok homepage
+        // with tracking query parameters. Keep the original vm/vt link so yt-dlp's
+        // dedicated TikTokVMIE can perform its own canonical resolution.
+        if ("TikTok".equalsIgnoreCase(sourcePlatform)
+                && !isTikTokMediaUrl(resolved)) {
             return first;
         }
         if (isFacebookLoginUrl(resolved)) {
