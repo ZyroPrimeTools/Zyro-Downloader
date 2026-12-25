@@ -55,6 +55,8 @@ public final class YtDlpMediaEngine {
         public String label = "";
         public String videoCodec = "";
         public String audioCodec = "";
+        public String videoExtractorProfile = "";
+        public String audioExtractorProfile = "";
         public int height;
         public int width;
         public double fps;
@@ -67,6 +69,7 @@ public final class YtDlpMediaEngine {
         public String formatId = "";
         public String ext = "";
         public String label = "";
+        public String extractorProfile = "";
         public double bitrate;
         public long size = -1;
         /** True when the selected source format is muxed video+audio; FFmpeg must strip video for audio-only output. */
@@ -246,7 +249,7 @@ public final class YtDlpMediaEngine {
     }
 
     private static final class FormatRow {
-        String id, ext, videoCodec, audioCodec, note;
+        String id, ext, videoCodec, audioCodec, note, extractorProfile;
         boolean video, audio;
         int height, width;
         double fps, tbr, abr;
@@ -383,6 +386,7 @@ public final class YtDlpMediaEngine {
                 FormatRow row = new FormatRow();
                 row.id = id;
                 row.ext = ext.isEmpty() ? "mp4" : ext;
+                row.extractorProfile = root.optString("_zyro_extractor_profile", "");
                 row.video = video;
                 row.audio = audio;
                 row.videoCodec = vc;
@@ -461,6 +465,7 @@ public final class YtDlpMediaEngine {
             option.bitrate = row.abr > 0 ? row.abr : row.tbr;
             option.size = row.size;
             option.sourceHasVideo = row.video;
+            option.extractorProfile = row.extractorProfile;
             String rate = option.bitrate > 0 ? "  •  " + Math.round(option.bitrate) + " kbps" : "";
             option.label = (i == 0 ? "Best audio" : "Audio") + rate + "  •  " + row.ext.toUpperCase(Locale.US);
             out.add(option);
@@ -492,6 +497,9 @@ public final class YtDlpMediaEngine {
             VideoOption option = new VideoOption();
             option.formatId = row.id;
             option.audioFormatId = row.audio ? "" : bestAudioId;
+            option.videoExtractorProfile = row.extractorProfile;
+            option.audioExtractorProfile = row.audio ? row.extractorProfile
+                : (bestAudio == null ? "" : bestAudio.extractorProfile);
             option.ext = row.ext;
             option.videoCodec = row.videoCodec;
             option.audioCodec = row.audio ? row.audioCodec : (bestAudio == null ? "" : bestAudio.audioCodec);
@@ -537,6 +545,8 @@ public final class YtDlpMediaEngine {
             json.put("height", option.height);
             json.put("videoCodec", option.videoCodec);
             json.put("audioCodec", option.audioCodec);
+            json.put("videoExtractorProfile", option.videoExtractorProfile);
+            json.put("audioExtractorProfile", option.audioExtractorProfile);
         } catch (Exception ignored) { }
         return PREFIX + json;
     }
@@ -549,6 +559,7 @@ public final class YtDlpMediaEngine {
             json.put("output", normalizeAudioFormat(outputFormat));
             json.put("sourceExt", option.ext);
             json.put("sourceHasVideo", option.sourceHasVideo);
+            json.put("extractorProfile", option.extractorProfile);
         } catch (Exception ignored) { }
         return PREFIX + json;
     }
@@ -605,7 +616,8 @@ public final class YtDlpMediaEngine {
             if ("audio".equals(mode)) {
                 String id = spec.optString("formatId", "");
                 String output = normalizeAudioFormat(spec.optString("output", "mp3"));
-                File source = fetchFormat(context, url, id, root, temp, "audio", listener);
+                String extractorProfile = spec.optString("extractorProfile", "");
+                File source = fetchFormat(context, url, id, extractorProfile, root, temp, "audio", listener);
                 String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
                 File target = new File(root, safeBase + "." + output);
                 boolean sourceHasVideo = spec.optBoolean("sourceHasVideo", false);
@@ -621,7 +633,9 @@ public final class YtDlpMediaEngine {
             String videoId = spec.optString("formatId", "");
             String audioId = spec.optString("audioId", "");
             String sourceExt = safeExtension(spec.optString("ext", "mp4"));
-            File video = fetchFormat(context, url, videoId, root, temp, "video", listener);
+            String videoProfile = spec.optString("videoExtractorProfile", "");
+            String audioProfile = spec.optString("audioExtractorProfile", videoProfile);
+            File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
             if (audioId.isEmpty()) {
                 File target = new File(root, safeBase + "." + sourceExt);
                 String actualExt = extensionOfFile(video);
@@ -633,7 +647,7 @@ public final class YtDlpMediaEngine {
                 }
                 return requireOutput(target);
             }
-            File audio = fetchFormat(context, url, audioId, root, temp, "audio", listener);
+            File audio = fetchFormat(context, url, audioId, audioProfile, root, temp, "audio", listener);
             String outExt = chooseMuxExtension(sourceExt, spec.optString("videoCodec", ""), spec.optString("audioCodec", ""));
             File target = new File(root, safeBase + "." + outExt);
             String command = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
@@ -650,8 +664,8 @@ public final class YtDlpMediaEngine {
         }
     }
 
-    private static File fetchFormat(Context context, String url, String formatId, File dir, File temp,
-                                    String prefix,
+    private static File fetchFormat(Context context, String url, String formatId, String extractorProfile,
+                                    File dir, File temp, String prefix,
                                     ProgressListener listener) throws Exception {
         if (formatId == null || formatId.trim().isEmpty()) throw new IOException("The selected media format is no longer available.");
         String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
@@ -661,18 +675,19 @@ public final class YtDlpMediaEngine {
         // yt-dlp can never fall back to its title-based default in the
         // read-only process working directory ([Errno 30]).
         try {
-            return fetchFormatOnce(context, url, cleanUrl, formatId, dir, temp, prefix, template, false, listener);
+            return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, false, listener);
         } catch (DownloadFailure failure) {
             String raw = failure.debug.rawStderr == null ? "" : failure.debug.rawStderr.toLowerCase(Locale.US);
             boolean fsError = raw.contains("errno 30") || raw.contains("read-only file system")
                 || raw.contains("read only file system") || raw.contains("permission denied");
             if (!fsError) throw failure;
             cleanupPartFiles(dir, prefix);
-            return fetchFormatOnce(context, url, cleanUrl, formatId, dir, temp, prefix, template, true, listener);
+            return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, true, listener);
         }
     }
 
-    private static File fetchFormatOnce(Context context, String url, String cleanUrl, String formatId, File dir, File temp,
+    private static File fetchFormatOnce(Context context, String url, String cleanUrl, String formatId,
+                                        String extractorProfile, File dir, File temp,
                                         String prefix, String template, boolean explicitOutput,
                                         ProgressListener listener) throws Exception {
         YtDlpRequest request = new YtDlpRequest(cleanUrl);
@@ -692,6 +707,9 @@ public final class YtDlpMediaEngine {
         }
         request.addOption("--no-playlist");
         request.addOption("--newline");
+        if ("twitter_legacy".equals(extractorProfile)) {
+            request.addOption("--extractor-args", "twitter:api=legacy");
+        }
         request.addOption("-f", formatId);
         YtDlpOptionPolicy.validate(request.getOptions());
         StringBuilder errorLog = new StringBuilder();
@@ -982,7 +1000,62 @@ public final class YtDlpMediaEngine {
     private static volatile String versionError = "";
 
     /** Returns JSON-safe metadata through YoutubeDL.extract_info without starting a media download. */
+    /**
+     * Provider-aware metadata extraction. X gets one bounded legacy API fallback
+     * only when the default extractor fails or exposes no real downloadable stream.
+     * The selected profile is tagged into sanitized metadata and carried into the
+     * subsequent format download, so IDs are never mixed across extractor modes.
+     */
     private static String extractMetadataJson(String url, boolean singleVideo) {
+        boolean isX = "X".equalsIgnoreCase(LinkLogic.platformName(url));
+        String primary = "";
+        RuntimeException primaryError = null;
+        try {
+            primary = extractMetadataJsonOnce(url, singleVideo, false);
+        } catch (RuntimeException e) {
+            primaryError = e;
+        }
+        if (!isX || (primaryError == null && hasPlayableMedia(primary))) {
+            if (primaryError != null) throw primaryError;
+            return primary;
+        }
+        try {
+            String legacy = extractMetadataJsonOnce(url, singleVideo, true);
+            if (hasPlayableMedia(legacy)) {
+                JSONObject root = lastJsonObject(legacy);
+                if (root != null) {
+                    root.put("_zyro_extractor_profile", "twitter_legacy");
+                    return root.toString();
+                }
+            }
+        } catch (Exception ignored) {
+            // Keep the primary result/error; do not hide the original failure.
+        }
+        if (primaryError != null) throw primaryError;
+        return primary;
+    }
+
+    private static boolean hasPlayableMedia(String json) {
+        JSONObject root = lastJsonObject(json);
+        if (root == null) return false;
+        JSONArray formats = root.optJSONArray("formats");
+        if (formats == null || formats.length() == 0) {
+            JSONArray requested = root.optJSONArray("requested_formats");
+            if (requested != null) formats = requested;
+        }
+        if (formats == null) return false;
+        for (int i = 0; i < formats.length(); i++) {
+            JSONObject f = formats.optJSONObject(i);
+            if (f == null) continue;
+            String ext = f.optString("ext", "");
+            if (isImageExtension(ext) && !f.optString("url", "").isEmpty()) return true;
+            if (hasCodec(f.optString("vcodec", "none"))
+                    || hasCodec(f.optString("acodec", "none"))) return true;
+        }
+        return false;
+    }
+
+    private static String extractMetadataJsonOnce(String url, boolean singleVideo, boolean twitterLegacy) {
         Python python = Python.getInstance();
         PyObject options = python.getBuiltins().callAttr("dict");
         setPythonItem(options, "quiet", Boolean.TRUE);
@@ -991,6 +1064,15 @@ public final class YtDlpMediaEngine {
         setPythonItem(options, "restrictfilenames", Boolean.TRUE);
         if (singleVideo) setPythonItem(options, "noplaylist", Boolean.TRUE);
         else setPythonItem(options, "extract_flat", "in_playlist");
+        if (twitterLegacy) {
+            PyObject extractorArgs = python.getBuiltins().callAttr("dict");
+            PyObject twitterArgs = python.getBuiltins().callAttr("dict");
+            PyObject apiValues = python.getBuiltins().callAttr("list");
+            apiValues.callAttr("append", "legacy");
+            setPythonItem(twitterArgs, "api", apiValues);
+            setPythonItem(extractorArgs, "twitter", twitterArgs);
+            setPythonItem(options, "extractor_args", extractorArgs);
+        }
         PyObject headers = python.getBuiltins().callAttr("dict");
         setPythonItem(headers, "User-Agent", BROWSER_UA);
         setPythonItem(headers, "Accept-Language", "en-US,en;q=0.9");
