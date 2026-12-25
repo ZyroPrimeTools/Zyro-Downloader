@@ -275,7 +275,10 @@ def sanitize_url(url):
 
 
 def sanitize_diagnostic_text(value):
-    text = str(value)
+    # Remove terminal/control sequences before redaction and log serialization.
+    # Preserve LF for readable multi-line diagnostics; strip CR and all other
+    # C0/C1 controls, including ESC, NUL, DEL, and ANSI escape introducers.
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", str(value))
     text = re.sub(
         r"(?im)\b(cookie|set-cookie|authorization)\s*:\s*[^\r\n]+",
         r"\1: [REDACTED]", text,
@@ -299,26 +302,216 @@ def sanitize_diagnostic_text(value):
 
 
 def safe_response_summary(response, provider=None):
-    """Return only HTTP status and explicitly allowlisted response headers."""
+    """Return only status and explicitly allowlisted response headers."""
     if response is None:
         return None
-    status = next((getattr(response, attr, None) for attr in ("status_code", "status", "code")
-                   if isinstance(getattr(response, attr, None), (str, int, float))
-                   and not isinstance(getattr(response, attr, None), bool)), None)
+    nested = getattr(response, "response", None)
+    status = None
+    for candidate in (response, nested):
+        if candidate is None:
+            continue
+        status = next((
+            getattr(candidate, attr, None)
+            for attr in ("status_code", "status", "code")
+            if isinstance(getattr(candidate, attr, None), (str, int, float))
+            and not isinstance(getattr(candidate, attr, None), bool)
+        ), None)
+        if status is not None:
+            break
     selected = {}
     headers = getattr(response, "headers", None)
-    if headers is None:
-        headers = getattr(getattr(response, "response", None), "headers", None)
+    if headers is None and nested is not None:
+        headers = getattr(nested, "headers", None)
     if headers is not None:
         try:
+            allowed = TIKTOK_ALLOWED_HEADERS if provider == "TikTok" else SAFE_RESPONSE_HEADERS
             for key, value in headers.items():
                 key = str(key).lower()
-                allowed = TIKTOK_ALLOWED_HEADERS if provider == "TikTok" else SAFE_RESPONSE_HEADERS
                 if key in allowed or (provider != "TikTok" and key.startswith("x-rate-limit-")):
                     selected[key] = sanitize_diagnostic_text(value)[:200]
         except Exception:
             pass
     return {"status": status, "headers": selected}
+
+
+def safe_body_preview(value, max_chars=500):
+    """Sanitize an already-materialized body/payload without consuming a response stream."""
+    if value is None:
+        return None
+
+    sensitive_key = re.compile(
+        r"(?i)(token|cookie|authorization|session|csrf|password|secret|"
+        r"user|author|nickname|unique.?id|sec.?uid|open.?id|email|phone|"
+        r"avatar|device.?id|client.?ip)"
+    )
+    safe_keys = {
+        "message", "status_msg", "error", "error_message", "error_code",
+        "status_code", "code", "description", "detail", "log_id",
+        "trace_id", "status", "success", "reason", "type", "data",
+    }
+
+    def safe_payload(item, depth=0):
+        if depth > 4:
+            return "[NESTED_VALUE_OMITTED]"
+        if isinstance(item, dict):
+            cleaned = {}
+            for key, child in list(item.items())[:40]:
+                key_text = str(key)
+                normalized = key_text.lower().replace("-", "_")
+                if sensitive_key.search(normalized):
+                    cleaned[key_text] = "[REDACTED]"
+                elif normalized in safe_keys:
+                    if normalized == "data" and not isinstance(child, (dict, list, tuple)):
+                        continue
+                    cleaned[key_text] = safe_payload(child, depth + 1)
+            return cleaned
+        if isinstance(item, (list, tuple)):
+            return [safe_payload(child, depth + 1) for child in item[:10]]
+        if isinstance(item, bytes):
+            if len(item) > 10000:
+                return "[BODY OMITTED: source exceeds 10000 bytes]"
+            return item.decode("utf-8", "replace")
+        if isinstance(item, str):
+            return item if len(item) <= 10000 else "[BODY OMITTED: source exceeds 10000 characters]"
+        if isinstance(item, (int, float, bool)) or item is None:
+            return item
+        return "[VALUE_OMITTED]"
+
+    try:
+        if isinstance(value, bytes):
+            if len(value) > 10000:
+                return "[BODY OMITTED: source exceeds 10000 bytes]"
+            value = value.decode("utf-8", "replace")
+        if isinstance(value, str):
+            if re.search(r"(?is)<(?:!doctype|html|head|body|div|script|meta)\b", value):
+                safe_error_phrases = re.compile(
+                    r"(?i)your ip address is blocked(?: from accessing this post)?|"
+                    r"ip address is blocked|access denied|forbidden|unauthorized|"
+                    r"too many requests|rate limit(?: exceeded)?|login required|"
+                    r"video unavailable|not available|captcha|challenge"
+                )
+                matches = safe_error_phrases.findall(value)
+                if not matches:
+                    return "[HTML BODY OMITTED: no safe generic error phrase]"
+                value = " | ".join(matches[:5])
+            else:
+                try:
+                    parsed = json.loads(value)
+                except (TypeError, ValueError):
+                    parsed = None
+                if isinstance(parsed, (dict, list, tuple)):
+                    value = parsed
+        if isinstance(value, (dict, list, tuple)):
+            raw = json.dumps(safe_payload(value), ensure_ascii=False)
+        else:
+            raw = safe_payload(value)
+            if not isinstance(raw, str):
+                raw = json.dumps(raw, ensure_ascii=False)
+        if len(raw) > 10000:
+            return "[BODY OMITTED: sanitized source exceeds 10000 characters]"
+    except Exception:
+        return "[BODY OMITTED: unavailable]"
+
+    # Redact sensitive key/value patterns in text bodies before truncation.
+    raw = re.sub(
+        r'''(?i)(["']?(?:access[_-]?token|refresh[_-]?token|token|cookie|set-cookie|authorization|session[_-]?id|csrf[_-]?token|password|secret)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^,\s}\]]+)''',
+        r'\1"[REDACTED]"',
+        raw,
+    )
+    raw = re.sub(r"(?i)\bBearer\s+[^\s,;]+", "Bearer [REDACTED]", raw)
+    raw = re.sub(r"(?i)\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "[JWT_REDACTED]", raw)
+    raw = re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9])", "[LONG_SECRET_REDACTED]", raw)
+    raw = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[EMAIL_REDACTED]", raw)
+    raw = re.sub(r"(?<!\w)\+?\d[\d .()/-]{7,}\d(?!\w)", "[PHONE_REDACTED]", raw)
+    raw = re.sub(r"https?://[^\s<>\"]+", "[URL_REDACTED]", raw)
+    return raw[:max_chars - 3] + "..." if len(raw) > max_chars else raw
+
+
+def exception_path_kind(chain):
+    """Differentiate transport failures from extractor-raised platform errors."""
+    names = {str(item.get("type", "")).lower() for item in chain}
+    network_types = (
+        "httperror", "urlerror", "requesterror", "transporterror",
+        "proxyerror", "sslerror", "connectionerror", "timeouterror",
+    )
+    if any(any(token in name for token in network_types) for name in names):
+        return "network_level"
+    if any("extractorerror" in name for name in names):
+        return "extractor_level"
+    if any("downloaderror" in name for name in names):
+        return "ytdlp_download_level"
+    return "other"
+
+
+class TikTokResponseCapture:
+    """Observe response metadata and bytes already read by yt-dlp; never read separately."""
+    MAX_CAPTURE_BYTES = 10000
+
+    def __init__(self):
+        self.status = None
+        self.headers = {}
+        self.body = bytearray()
+        self.body_capture_enabled = False
+        self.read_hook_installed = False
+
+    def attach(self, response):
+        summary = safe_response_summary(response, provider="TikTok") or {}
+        self.status = summary.get("status")
+        self.headers = summary.get("headers", {})
+        content_type = self.headers.get("content-type", "").lower()
+        self.body = bytearray()
+        self.body_capture_enabled = "json" in content_type or "text/html" in content_type
+        self.read_hook_installed = False
+        if not self.body_capture_enabled:
+            return
+        original_read = getattr(response, "read", None)
+        if not callable(original_read):
+            return
+
+        def tracked_read(*args, **kwargs):
+            chunk = original_read(*args, **kwargs)
+            if isinstance(chunk, (bytes, bytearray)):
+                remaining = self.MAX_CAPTURE_BYTES - len(self.body)
+                if remaining > 0:
+                    self.body.extend(chunk[:remaining])
+            return chunk
+
+        try:
+            # Instance-level wrapper preserves the original Response type and
+            # returns the exact bytes read by yt-dlp; no extra read is issued.
+            response.read = tracked_read
+            self.read_hook_installed = True
+        except Exception:
+            self.read_hook_installed = False
+
+    def snapshot(self):
+        preview = safe_body_preview(bytes(self.body)) if self.body else None
+        return {
+            "response_status": self.status,
+            "response_headers": dict(self.headers),
+            "response_body_preview": preview,
+            "body_preview_source": "response_read_observer" if preview else None,
+        }
+
+
+def install_tiktok_response_capture(ydl, capture):
+    """Wrap YoutubeDL.urlopen only for TikTok; leave request and response behavior intact."""
+    if capture is None:
+        return
+    original_urlopen = ydl.urlopen
+
+    def observed_urlopen(request):
+        try:
+            response = original_urlopen(request)
+        except Exception as exc:
+            error_response = getattr(exc, "response", None)
+            if error_response is not None:
+                capture.attach(error_response)
+            raise
+        capture.attach(response)
+        return response
+
+    ydl.urlopen = observed_urlopen
 
 
 def safe_local_value(name, value, provider=None):
@@ -375,18 +568,49 @@ def safe_local_value(name, value, provider=None):
 def exception_diagnostics(exc, provider=None):
     frames = traceback.extract_tb(exc.__traceback__)[-8:]
     tb = exc.__traceback__
-    while tb is not None and tb.tb_next is not None:
-        tb = tb.tb_next
-    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target", "self"}
-    locals_out, response = {}, None
-    if tb is not None:
-        for name in sorted(allowed.intersection(tb.tb_frame.f_locals)):
-            locals_out[name] = safe_local_value(name, tb.tb_frame.f_locals[name], provider=provider)
-            if name == "response":
-                response = locals_out[name]
+    frame_nodes = []
+    if provider == "TikTok":
+        while tb is not None and len(frame_nodes) < 64:
+            frame_nodes.append(tb.tb_frame)
+            tb = tb.tb_next
+    else:
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        if tb is not None:
+            frame_nodes.append(tb.tb_frame)
 
-    # yt-dlp can wrap urllib/curl errors. Walk the chain without recording
-    # exception messages, request bodies, credentials, or arbitrary reprs.
+    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target", "self"}
+    if provider == "TikTok":
+        allowed.update({"body", "response_body", "response_data", "content", "text"})
+    locals_out = {}
+    response = None
+    body_preview = None
+    body_preview_source = None
+    # Search the full bounded traceback, not only its final frame: extractors
+    # can parse a response in an earlier frame before raising an ExtractorError.
+    for frame in frame_nodes:
+        local_values = frame.f_locals
+        for name in sorted(allowed.intersection(local_values)):
+            if frame is frame_nodes[-1]:
+                locals_out[name] = safe_local_value(name, local_values[name], provider=provider)
+            if name == "response":
+                summary = safe_response_summary(local_values[name], provider=provider)
+                if summary and (summary.get("status") is not None or summary.get("headers")):
+                    response = summary
+            if provider == "TikTok" and name == "status" and response is None:
+                status_value = local_values[name]
+                if isinstance(status_value, (str, int, float)) and not isinstance(status_value, bool):
+                    response = {"status": status_value, "headers": {}}
+            if provider == "TikTok" and body_preview is None and name in (
+                "body", "data", "response_body", "response_data", "content", "text"
+            ):
+                candidate = local_values[name]
+                if isinstance(candidate, (str, bytes, dict, list, tuple)):
+                    body_preview = safe_body_preview(candidate)
+                    body_preview_source = "extractor_local_payload"
+
+    # Walk wrapped exceptions without recording messages, request bodies,
+    # credentials, or arbitrary object representations.
     chain, seen = [], set()
     current = exc
     while current is not None and id(current) not in seen and len(chain) < 8:
@@ -410,9 +634,14 @@ def exception_diagnostics(exc, provider=None):
         "locals": locals_out,
         "exception_chain": chain,
     }
+    if provider == "TikTok":
+        result["exception_path"] = exception_path_kind(chain)
     if response is not None:
         result["response_status"] = response.get("status")
         result["response_headers"] = response.get("headers", {})
+    if body_preview is not None:
+        result["response_body_preview"] = body_preview
+        result["body_preview_source"] = body_preview_source
     return result
 
 
@@ -436,7 +665,7 @@ def valid_image_file(path):
 
 
 def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None,
-                     diagnostic_lines=None):
+                     diagnostic_lines=None, response_capture=None):
     def extract(legacy=False):
         logger = DiagnosticLogger()
         options = {
@@ -462,6 +691,8 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             options["extractor_args"] = {"twitter": {"api": ["syndication"]}}
         try:
             with YoutubeDL(options) as ydl:
+                if provider == "TikTok":
+                    install_tiktok_response_capture(ydl, response_capture)
                 return ydl.extract_info(url, download=False)
         finally:
             if diagnostic_lines is not None:
@@ -503,8 +734,16 @@ def run_case(provider, route, url, cookiefile=None):
             "extractor_args": {"twitter": {"api": ["syndication"]}},
             "impersonation_target": impersonation_for(provider),
         }
+    elif provider == "TikTok":
+        record["request_diagnostics"] = {
+            "response_status": None,
+            "response_headers": {},
+            "response_body_preview": None,
+            "exception_path": None,
+        }
     diagnostic_lines = []
     download_logger = None
+    response_capture = TikTokResponseCapture() if provider == "TikTok" else None
     case_dir = Path(tempfile.mkdtemp(prefix="zyro-smoke-"))
     try:
         headers = headers_for(resolved_url)
@@ -512,6 +751,7 @@ def run_case(provider, route, url, cookiefile=None):
         info, used_legacy = extract_metadata(
             provider, resolved_url, headers, force_legacy=force_legacy,
             cookiefile=cookiefile, diagnostic_lines=diagnostic_lines,
+            response_capture=response_capture,
         )
         if not isinstance(info, dict):
             raise RuntimeError("Extractor returned no metadata object")
@@ -576,6 +816,8 @@ def run_case(provider, route, url, cookiefile=None):
                 "max_filesize": 20 * 1024 * 1024,
             })
             with YoutubeDL(download_opts) as ydl:
+                if provider == "TikTok":
+                    install_tiktok_response_capture(ydl, response_capture)
                 ydl.download([resolved_url])
             media_files = [
                 p for p in case_dir.iterdir()
@@ -607,6 +849,8 @@ def run_case(provider, route, url, cookiefile=None):
             # Image-only posts: ask yt-dlp to save the extractor-provided thumbnail.
             download_opts.update({"skip_download": True, "writethumbnail": True})
             with YoutubeDL(download_opts) as ydl:
+                if provider == "TikTok":
+                    install_tiktok_response_capture(ydl, response_capture)
                 ydl.process_ie_result(info, download=True)
             image_files = [
                 p for p in case_dir.iterdir()
@@ -629,14 +873,28 @@ def run_case(provider, route, url, cookiefile=None):
         record["error"] = safe_error(exc)
         record["failure_class"] = classify_failure(exc)
         details = exception_diagnostics(exc, provider=provider)
+        if provider == "TikTok" and response_capture is not None:
+            captured = response_capture.snapshot()
+            if captured.get("response_status") is not None:
+                details["response_status"] = captured["response_status"]
+            if captured.get("response_headers"):
+                details["response_headers"] = captured["response_headers"]
+            if captured.get("response_body_preview") is not None:
+                details["response_body_preview"] = captured["response_body_preview"]
+                details["body_preview_source"] = captured["body_preview_source"]
         record["exception_diagnostics"] = details
         if download_logger is not None:
             diagnostic_lines.extend(download_logger.lines[-DiagnosticLogger.MAX_LINES:])
         if diagnostic_lines:
             record["yt_dlp_log_tail"] = diagnostic_lines[-DiagnosticLogger.MAX_LINES:]
-        if provider == "Twitter/X":
+        if provider in ("Twitter/X", "TikTok"):
             record["request_diagnostics"]["response_status"] = details.get("response_status")
             record["request_diagnostics"]["response_headers"] = details.get("response_headers", {})
+        if provider == "TikTok":
+            record["request_diagnostics"]["response_body_preview"] = details.get("response_body_preview")
+            record["request_diagnostics"]["exception_path"] = details.get("exception_path")
+            if details.get("body_preview_source"):
+                record["request_diagnostics"]["body_preview_source"] = details["body_preview_source"]
         if record["failure_class"] == "AUTH_REQUIRED_OR_SESSION_REJECTED":
             record["auth_status"] = (
                 "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED" if cookiefile
