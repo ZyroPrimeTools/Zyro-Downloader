@@ -238,6 +238,9 @@ public final class UpdateManager {
             req.setTitle("Zyro Downloader v" + ver);
             req.setDescription("App update download");
             req.setMimeType("application/vnd.android.package-archive");
+            // GitHub release asset API redirects to a signed binary URL when
+            // requested as octet-stream. Avoid the browser download endpoint.
+            req.addRequestHeader("Accept", "application/octet-stream");
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setAllowedOverMetered(true);
             req.setAllowedOverRoaming(true);
@@ -624,79 +627,119 @@ public final class UpdateManager {
      * (vX.Y.Z) is parsed as a fallback when no version code is published.
      */
     public static Release fetchLatest(Context ctx) throws Exception {
-        prefs(ctx).edit().putLong("last_check", System.currentTimeMillis()).apply();
         if (!isOnline(ctx)) throw new Exception("No internet connection.");
-        HttpURLConnection conn = (HttpURLConnection) new URL(UPDATE_FEED_URL).openConnection();
-        conn.setConnectTimeout(15_000);
-        conn.setReadTimeout(20_000);
-        conn.setRequestProperty("User-Agent", "ZyroDownloader-Android");
-        conn.setRequestProperty("Accept", "application/vnd.github+json");
-        try {
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) throw new Exception("Update server returned HTTP " + code + ".");
-            StringBuilder sb = new StringBuilder();
-            try (InputStream in = conn.getInputStream()) {
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) != -1) sb.append(new String(buf, 0, n, "UTF-8"));
+
+        // GitHub's release API can temporarily return gateway errors. Retry
+        // transient 5xx responses and I/O timeouts with bounded backoff.
+        JSONObject root = null;
+        Exception lastError = null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            HttpURLConnection conn = null;
+            int code = -1;
+            try {
+                conn = (HttpURLConnection) new URL(UPDATE_FEED_URL).openConnection();
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(25_000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "ZyroDownloader-Android");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                code = conn.getResponseCode();
+                if (code < 200 || code >= 300) {
+                    lastError = new Exception("Update server returned HTTP " + code + ".");
+                    if (code != 500 && code != 502 && code != 503 && code != 504) throw lastError;
+                } else {
+                    StringBuilder sb = new StringBuilder();
+                    try (InputStream in = conn.getInputStream()) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            sb.append(new String(buf, 0, n, "UTF-8"));
+                        }
+                    }
+                    root = new JSONObject(sb.toString());
+                    break;
+                }
+            } catch (java.io.IOException e) {
+                lastError = e;
+            } catch (org.json.JSONException e) {
+                throw new Exception("The update server returned invalid release data.", e);
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-            JSONObject root = new JSONObject(sb.toString());
-            Release rel = new Release();
-            rel.htmlUrl = root.optString("html_url", "");
-            String tag = root.optString("tag_name", "").trim();
-            rel.versionName = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
-            rel.releaseNotes = root.optString("body", "");
-            JSONArray assets = root.optJSONArray("assets");
-            if (assets != null) {
-                String selectedApkName = "";
-                // Select the APK matching this device's native ABI. Never install an
-                // arm64-only package on an x86_64 device (or vice versa).
-                String[] supportedAbis = Build.SUPPORTED_ABIS;
-                for (String abi : supportedAbis) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject a = assets.optJSONObject(i);
-                        if (a == null) continue;
-                        String name = a.optString("name", "").toLowerCase(Locale.US);
-                        if (!name.endsWith(".apk") || !name.contains(abi.toLowerCase(Locale.US))) continue;
-                        rel.apkUrl = a.optString("browser_download_url", "");
-                        rel.sizeBytes = a.optLong("size", -1);
-                        selectedApkName = a.optString("name", "");
-                        break;
-                    }
-                    if (!rel.apkUrl.isEmpty()) break;
-                }
-                // Backward compatibility with older releases that contain one universal APK.
-                if (rel.apkUrl.isEmpty()) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject a = assets.optJSONObject(i);
-                        if (a == null) continue;
-                        String name = a.optString("name", "").toLowerCase(Locale.US);
-                        if (!name.endsWith(".apk") || name.contains("arm64-v8a") || name.contains("x86_64")) continue;
-                        rel.apkUrl = a.optString("browser_download_url", "");
-                        rel.sizeBytes = a.optLong("size", -1);
-                        selectedApkName = a.optString("name", "");
-                        break;
-                    }
-                }
-                // Match the checksum to the exact APK selected for this device.
-                // Never accept the first hash in a multi-APK checksum manifest.
-                if (!selectedApkName.isEmpty()) {
-                    for (int i = 0; i < assets.length(); i++) {
-                        JSONObject a = assets.optJSONObject(i);
-                        if (a == null) continue;
-                        String name = a.optString("name", "").toLowerCase(Locale.US);
-                        if (!name.contains("sha256") && !name.contains("checksum")) continue;
-                        String manifest = readSmallText(a.optString("browser_download_url", ""));
-                        rel.sha256 = UpdateChecksum.findSha256(manifest, selectedApkName);
-                        break;
-                    }
+            if (attempt < 3) {
+                try {
+                    Thread.sleep(1000L << attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new Exception("Update check was interrupted.", interrupted);
                 }
             }
-            rel.versionCode = versionCodeOf(rel.versionName);
-            return rel;
-        } finally {
-            conn.disconnect();
         }
+        if (root == null) {
+            if (lastError != null) throw lastError;
+            throw new Exception("Update server is temporarily unavailable. Please try again.");
+        }
+
+        Release rel = new Release();
+        rel.htmlUrl = root.optString("html_url", "");
+        String tag = root.optString("tag_name", "").trim();
+        rel.versionName = tag.startsWith("v") || tag.startsWith("V") ? tag.substring(1) : tag;
+        rel.releaseNotes = root.optString("body", "");
+        JSONArray assets = root.optJSONArray("assets");
+        if (assets != null) {
+            String selectedApkName = "";
+            String[] supportedAbis = Build.SUPPORTED_ABIS;
+            for (String abi : supportedAbis) {
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject a = assets.optJSONObject(i);
+                    if (a == null) continue;
+                    String name = a.optString("name", "");
+                    String lower = name.toLowerCase(Locale.US);
+                    if (!lower.endsWith(".apk") || !lower.contains(abi.toLowerCase(Locale.US))) continue;
+                    rel.apkUrl = a.optString("url", "");
+                    rel.sizeBytes = a.optLong("size", -1);
+                    selectedApkName = name;
+                    break;
+                }
+                if (!rel.apkUrl.isEmpty()) break;
+            }
+            // Backward compatibility for old releases with a single universal APK.
+            if (rel.apkUrl.isEmpty()) {
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject a = assets.optJSONObject(i);
+                    if (a == null) continue;
+                    String name = a.optString("name", "");
+                    String lower = name.toLowerCase(Locale.US);
+                    if (!lower.endsWith(".apk") || lower.contains("arm64-v8a") || lower.contains("x86_64")) continue;
+                    rel.apkUrl = a.optString("url", "");
+                    rel.sizeBytes = a.optLong("size", -1);
+                    selectedApkName = name;
+                    break;
+                }
+            }
+            if (!selectedApkName.isEmpty()) {
+                for (int i = 0; i < assets.length(); i++) {
+                    JSONObject a = assets.optJSONObject(i);
+                    if (a == null) continue;
+                    String name = a.optString("name", "").toLowerCase(Locale.US);
+                    if (!name.contains("sha256") && !name.contains("checksum")) continue;
+                    String manifest = readSmallText(a.optString("browser_download_url", ""));
+                    rel.sha256 = UpdateChecksum.findSha256(manifest, selectedApkName);
+                    break;
+                }
+            }
+        }
+        rel.versionCode = versionCodeOf(rel.versionName);
+        if (rel.versionName.isEmpty() || rel.versionCode <= 0) {
+            throw new Exception("The latest release has an invalid version tag.");
+        }
+        if (rel.apkUrl.isEmpty() || !rel.apkUrl.startsWith("https://")) {
+            throw new Exception("The latest release does not contain an APK for this device architecture.");
+        }
+        // Only successful, validated checks advance the automatic-check timer.
+        prefs(ctx.getApplicationContext()).edit()
+            .putLong("last_check", System.currentTimeMillis()).apply();
+        return rel;
     }
 
     private static String readSmallText(String url) {
