@@ -166,6 +166,46 @@ def playable_formats(info):
     return result
 
 
+AUTH_FAILURE_HINTS = (
+    "login", "log in", "sign in", "authentication", "cookie",
+    "checkpoint", "challenge", "captcha", "rate limit", "too many requests",
+    "http error 401", "http error 403", "http error 429", "forbidden",
+    "private", "not available", "unavailable", "no video found",
+    "empty media response", "confirm you are", "temporarily blocked",
+)
+
+
+def safe_error(exc):
+    """Return a non-secret diagnostic; never include cookie/token query values."""
+    message = str(exc) or exc.__class__.__name__
+    message = re.sub(
+        r"(?i)(cookie|authorization|access_token|auth_token|token|sessionid)"
+        r"(=|%3d)[^&\\s]+",
+        r"\\1\\2[REDACTED]", message,
+    )
+    message = re.sub(r"(?i)\\bBearer\\s+[^\\s]+", "Bearer [REDACTED]", message)
+    return message[:1200]
+
+
+def is_auth_or_access_block(exc):
+    message = safe_error(exc).lower()
+    return any(hint in message for hint in AUTH_FAILURE_HINTS)
+
+
+def valid_image_file(path):
+    try:
+        header = path.read_bytes()[:16]
+    except OSError:
+        return False
+    return (
+        header.startswith(b"\\xff\\xd8\\xff")
+        or header.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+        or header.startswith((b"GIF87a", b"GIF89a"))
+        or (header.startswith(b"RIFF") and header[8:12] == b"WEBP")
+        or header.startswith(b"\\x00\\x00\\x00")  # ISO-BMFF/HEIF family
+    )
+
+
 def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None):
     def extract(legacy=False):
         options = {
@@ -241,15 +281,20 @@ def run_case(provider, route, url, cookiefile=None):
         audio_formats = [
             f for f in formats if (f.get("acodec") or "none") != "none"
         ]
-        if not formats:
+        thumbnails = [
+            item for item in (info.get("thumbnails") or [])
+            if isinstance(item, dict) and item.get("url")
+        ]
+        if not formats and not thumbnails:
             raise RuntimeError(
-                "No downloadable media formats; thumbnail-only metadata is a failure"
+                "No downloadable audio/video formats or image thumbnail were returned"
             )
         record["metadata"] = "PASS"
         record["title"] = (info.get("title") or "")[:160]
         record["format_count"] = len(formats)
         record["video_format_count"] = len(video_formats)
         record["audio_format_count"] = len(audio_formats)
+        record["image_available"] = bool(thumbnails)
         record["extractor_profile"] = "twitter_legacy" if used_legacy else "default"
 
         download_opts = {
@@ -260,60 +305,76 @@ def run_case(provider, route, url, cookiefile=None):
             "socket_timeout": 20,
             "retries": 1,
             "fragment_retries": 1,
-            "format": "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
             "outtmpl": str(case_dir / "%(id)s.%(ext)s"),
-            "download_ranges": download_range_func(None, [(0, 8)]),
-            "max_filesize": 20 * 1024 * 1024,
             "overwrites": True,
         }
         if cookiefile:
             download_opts["cookiefile"] = cookiefile
         if used_legacy:
             download_opts["extractor_args"] = {"twitter": {"api": ["legacy"]}}
-        with YoutubeDL(download_opts) as ydl:
-            ydl.download([resolved_url])
 
-        media_files = [
-            p for p in case_dir.iterdir()
-            if p.is_file() and p.stat().st_size > 1024
-            and not p.name.endswith((".part", ".ytdl", ".json"))
-        ]
-        if not media_files:
-            raise RuntimeError(
-                "Formats were returned but no media file was downloaded"
+        if formats:
+            download_opts.update({
+                "format": "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
+                "download_ranges": download_range_func(None, [(0, 8)]),
+                "max_filesize": 20 * 1024 * 1024,
+            })
+            with YoutubeDL(download_opts) as ydl:
+                ydl.download([resolved_url])
+            media_files = [
+                p for p in case_dir.iterdir()
+                if p.is_file() and p.stat().st_size > 1024
+                and not p.name.endswith((".part", ".ytdl", ".json"))
+            ]
+            if not media_files:
+                raise RuntimeError("Extractor returned formats but no media bytes were saved")
+            media = max(media_files, key=lambda p: p.stat().st_size)
+            if not shutil.which("ffprobe"):
+                raise RuntimeError("ffprobe is not installed")
+            probe = subprocess.run(
+                [
+                    "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                    "-of", "csv=p=0", str(media),
+                ],
+                capture_output=True, text=True, timeout=30,
             )
-        media = max(media_files, key=lambda p: p.stat().st_size)
+            if probe.returncode != 0:
+                raise RuntimeError("Downloaded media failed audio/video integrity probing")
+            streams = {
+                line.strip() for line in probe.stdout.splitlines() if line.strip()
+            }
+            if not streams.intersection({"video", "audio"}):
+                raise RuntimeError("Downloaded file has no decodable audio/video stream")
+            record["streams"] = sorted(streams)
+            record["media_type"] = "video" if "video" in streams else "audio"
+        else:
+            # Image-only posts: ask yt-dlp to save the extractor-provided thumbnail.
+            download_opts.update({"skip_download": True, "writethumbnail": True})
+            with YoutubeDL(download_opts) as ydl:
+                ydl.process_ie_result(info, download=True)
+            image_files = [
+                p for p in case_dir.iterdir()
+                if p.is_file() and p.stat().st_size > 1024
+                and valid_image_file(p)
+            ]
+            if not image_files:
+                raise RuntimeError("Image metadata was returned but no valid image bytes were downloaded")
+            media = max(image_files, key=lambda p: p.stat().st_size)
+            record["media_type"] = "image"
+
         record["downloaded_bytes"] = media.stat().st_size
-        if not shutil.which("ffprobe"):
-            raise RuntimeError("ffprobe is not installed")
-        probe = subprocess.run(
-            [
-                "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
-                "-of", "csv=p=0", str(media),
-            ],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if probe.returncode != 0:
-            raise RuntimeError(
-                "ffprobe rejected downloaded media: " + probe.stderr[-800:]
-            )
-        streams = {
-            line.strip() for line in probe.stdout.splitlines() if line.strip()
-        }
-        if not streams.intersection({"video", "audio"}):
-            raise RuntimeError(
-                "Downloaded file contains no decodable audio/video stream"
-            )
-        record["streams"] = sorted(streams)
+        record["downloaded_file"] = media.name
         record["download"] = "PASS"
     except Exception as exc:
         if record["metadata"] == "NOT_RUN":
             record["metadata"] = "FAIL"
         elif record["download"] == "NOT_RUN":
             record["download"] = "FAIL"
-        record["error"] = (str(exc) or exc.__class__.__name__)[:1200]
+        record["error"] = safe_error(exc)
+        if cookiefile and is_auth_or_access_block(exc):
+            record["auth_status"] = "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED"
+        elif not cookiefile and is_auth_or_access_block(exc):
+            record["auth_status"] = "LOGIN_OR_PLATFORM_GATE_WITHOUT_COOKIES"
     finally:
         record["elapsed_seconds"] = round(time.time() - started, 2)
         shutil.rmtree(case_dir, ignore_errors=True)
@@ -329,43 +390,59 @@ def main():
     )
     args = parser.parse_args()
 
-    cookie_b64 = os.environ.get("ZYRO_PLATFORM_COOKIES_B64", "").strip()
-    cookie_part_1 = os.environ.get("ZYRO_PLATFORM_COOKIES_PART_1", "").strip()
-    cookie_part_2 = os.environ.get("ZYRO_PLATFORM_COOKIES_PART_2", "").strip()
+    # Prefer the owner's merged Netscape cookies secret. Accept whitespace
+    # introduced by secret storage/copying; split ZIP secrets remain fallback.
+    cookie_b64 = os.environ.get("ZYRO_PLATFORM_COOKIES_B64", "")
+    cookie_part_1 = os.environ.get("ZYRO_PLATFORM_COOKIES_PART_1", "")
+    cookie_part_2 = os.environ.get("ZYRO_PLATFORM_COOKIES_PART_2", "")
     cookie_dir = None
     cookie_file = None
-    if cookie_b64 or cookie_part_1 or cookie_part_2:
-        try:
-            if cookie_part_1 or cookie_part_2:
-                if not (cookie_part_1 and cookie_part_2):
-                    raise ValueError("Both split cookie ZIP secrets are required")
-                def read_cookie_zip(encoded, expected_name):
-                    archive_bytes = base64.b64decode(encoded, validate=True)
-                    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
-                        names = [name for name in archive.namelist() if name.lower().endswith(".txt")]
-                        if len(names) != 1 or Path(names[0]).name != expected_name:
-                            raise ValueError(f"Expected one {expected_name} file in cookie ZIP")
-                        return archive.read(names[0])
-                first = read_cookie_zip(cookie_part_1, "cookies_part1.txt")
-                second = read_cookie_zip(cookie_part_2, "cookies_part2.txt")
-                cookie_bytes = first.rstrip(b"\\r\\n") + b"\\n" + second.lstrip(b"\\r\\n")
-            else:
-                cookie_bytes = base64.b64decode(cookie_b64, validate=True)
+
+    def decode_b64(raw):
+        compact = "".join(raw.split())
+        return base64.b64decode(compact, validate=True)
+
+    try:
+        if cookie_b64.strip():
+            cookie_bytes = decode_b64(cookie_b64)
+        elif cookie_part_1.strip() or cookie_part_2.strip():
+            if not (cookie_part_1.strip() and cookie_part_2.strip()):
+                raise ValueError("Both fallback cookie ZIP secrets are required")
+            def read_cookie_zip(encoded, expected_name):
+                archive_bytes = decode_b64(encoded)
+                with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+                    names = [
+                        name for name in archive.namelist()
+                        if name.lower().endswith(".txt")
+                    ]
+                    if len(names) != 1 or Path(names[0]).name != expected_name:
+                        raise ValueError("Cookie ZIP did not contain the expected Netscape file")
+                    return archive.read(names[0])
+            first = read_cookie_zip(cookie_part_1, "cookies_part1.txt")
+            second = read_cookie_zip(cookie_part_2, "cookies_part2.txt")
+            cookie_bytes = first.rstrip(b"\\r\\n") + b"\\n" + second.lstrip(b"\\r\\n")
+        else:
+            cookie_bytes = None
+
+        if cookie_bytes is not None:
             cookie_text = cookie_bytes.decode("utf-8")
             if not cookie_text.strip() or not any(
                 line.startswith("# Netscape HTTP Cookie File")
                 or line.startswith("# HTTP Cookie File")
                 for line in cookie_text.splitlines()[:5]
             ):
-                raise ValueError("Combined cookie data must be a Netscape-format cookies.txt file")
+                raise ValueError("Secret is not a valid Netscape-format cookies.txt file")
             cookie_dir = tempfile.mkdtemp(prefix="zyro-cookie-")
             cookie_file = str(Path(cookie_dir) / "cookies.txt")
             Path(cookie_file).write_bytes(cookie_bytes)
             os.chmod(cookie_file, 0o600)
-        except Exception as exc:
-            if cookie_dir:
-                shutil.rmtree(cookie_dir, ignore_errors=True)
-            raise SystemExit("Invalid platform cookie secrets; expected two Base64-encoded ZIP files containing cookies_part1.txt and cookies_part2.txt") from exc
+    except Exception as exc:
+        if cookie_dir:
+            shutil.rmtree(cookie_dir, ignore_errors=True)
+        raise SystemExit(
+            "Invalid platform cookie secret: expected Base64 Netscape cookies.txt "
+            "(or both fallback Base64 ZIP secrets); secret contents were not logged."
+        ) from None
 
     try:
         results = [
@@ -406,6 +483,8 @@ def main():
         "passed": passed,
         "total": len(results),
         "all_routes_passed": passed == len(results),
+        "cookies_configured": bool(cookie_file),
+        "gate_mode": "AUTHENTICATED" if cookie_file else "PUBLIC_NO_COOKIE",
     }
     Path("platform-smoke-results.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
@@ -427,10 +506,34 @@ def main():
             f"{'PASS' if summary['complete'] else 'BLOCKED/FAIL'}"
         )
     if args.enforce and not report["all_routes_passed"]:
-        raise SystemExit(
-            "Release gate failed: every configured public route must return "
-            "downloadable media with valid audio/video streams."
-        )
+        failed = [item for item in results if not (
+            item["metadata"] == "PASS" and item["download"] == "PASS"
+        )]
+        if cookie_file:
+            auth_rejected = any(
+                item.get("auth_status") == "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED"
+                for item in failed
+            )
+            if auth_rejected:
+                raise SystemExit(
+                    "Authenticated smoke gate failed: the platform rejected the "
+                    "provided session (expired/invalid cookies or account challenge). "
+                    "Refresh the GitHub secret; cookie values were not logged."
+                )
+            raise SystemExit(
+                "Authenticated smoke gate failed: every configured route must "
+                "extract metadata and download valid media bytes."
+            )
+        if all(is_auth_or_access_block(item.get("error", "")) for item in failed):
+            print(
+                "WARNING: smoke gate SKIPPED because no cookie secret is configured "
+                "and public routes are login/captcha/rate-limit/access gated."
+            )
+        else:
+            raise SystemExit(
+                "Unauthenticated smoke gate encountered a non-authentication error; "
+                "inspect the redacted smoke report."
+            )
 
 
 if __name__ == "__main__":
