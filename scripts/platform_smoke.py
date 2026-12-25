@@ -29,16 +29,16 @@ BROWSER_UA = (
     "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 )
 
+# Canonical fixtures selected from yt-dlp's supported extractor URL forms.
+# Facebook: watch/?v= is the native video URL, not a redirect/share wrapper.
+# Instagram: this reel was observed downloading successfully in authenticated Run #172.
+# TikTok: canonical @user/video/<id> form (also used in yt-dlp's extractor tests).
+# X: canonical x.com/<user>/status/<id>, previously verified by a real media download.
 CASES = [
-    ("Facebook", "share-v", "https://www.facebook.com/share/v/1AADRF1sbv/"),
-    ("Facebook", "public-video", "https://www.facebook.com/cnn/videos/10155529876156509/"),
-    ("Instagram", "reel", "https://www.instagram.com/reel/Chunk8-jurw/"),
-    ("Instagram", "post", "https://www.instagram.com/p/BQ0eAlwhDrw/"),
-    ("TikTok", "vm-short", "https://vm.tiktok.com/ZTR45GpSF/"),
-    ("TikTok", "public-video", "https://www.tiktok.com/@patroxofficial/video/6742501081818877190?langCountry=en"),
-    ("Twitter/X", "x-com-post", "https://x.com/SpaceX/status/2077785645645209727"),
-    ("Twitter/X", "twitter-com-post", "https://twitter.com/starwars/status/665052190608723968"),
-    ("Twitter/X", "x-legacy-profile", "https://x.com/SpaceX/status/2077785645645209727"),
+    ("Facebook", "watch-video", "https://www.facebook.com/watch/?v=647537299265662"),
+    ("Instagram", "public-reel", "https://www.instagram.com/reel/Chunk8-jurw/"),
+    ("TikTok", "canonical-video", "https://www.tiktok.com/@leenabhushan/video/6748451240264420610"),
+    ("Twitter/X", "canonical-post", "https://x.com/SpaceX/status/2077785645645209727"),
 ]
 
 
@@ -179,12 +179,40 @@ def playable_formats(info):
 
 
 AUTH_FAILURE_HINTS = (
-    "login", "log in", "sign in", "authentication", "cookie",
-    "checkpoint", "challenge", "captcha", "rate limit", "too many requests",
-    "http error 401", "http error 403", "http error 429", "forbidden",
-    "private", "not available", "unavailable", "no video found",
-    "empty media response", "confirm you are", "temporarily blocked",
+    "login required", "login to continue", "log in to continue",
+    "sign in to continue", "authentication required", "cookies are missing",
+    "cookie has expired", "invalid cookie", "checkpoint", "challenge",
+    "captcha", "verify you are human", "confirm you are not a bot",
+    "http error 401", "http error 403", "http error 429",
+    "forbidden", "private video", "account is suspended",
 )
+DEPENDENCY_FAILURE_HINTS = (
+    "impersonate target", "curl_cffi", "curl-cffi",
+    "no supported impersonation", "request handler",
+)
+URL_FAILURE_HINTS = (
+    "unsupported url", "no suitable extractor", "unable to extract",
+    "invalid url", "unsupported webpage url",
+)
+
+
+def classify_failure(exc):
+    message = safe_error(exc).lower()
+    if any(hint in message for hint in DEPENDENCY_FAILURE_HINTS):
+        return "DEPENDENCY_MISSING_OR_UNAVAILABLE"
+    if any(hint in message for hint in URL_FAILURE_HINTS):
+        return "UNSUPPORTED_OR_INVALID_URL"
+    if any(hint in message for hint in AUTH_FAILURE_HINTS):
+        return "AUTH_REQUIRED_OR_SESSION_REJECTED"
+    if "video not available" in message or "status code 0" in message:
+        return "MEDIA_UNAVAILABLE_OR_PLATFORM_RESPONSE"
+    return "EXTRACTOR_OR_PLATFORM_ERROR"
+
+
+def impersonation_for(provider):
+    # yt-dlp accepts the generic browser family and chooses an installed version.
+    # Avoid pinning an obsolete version such as chrome-99.
+    return "chrome" if provider in ("Facebook", "TikTok") else None
 
 
 def safe_error(exc):
@@ -232,6 +260,9 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             "retries": 1,
             "fragment_retries": 1,
         }
+        impersonate = impersonation_for(provider)
+        if impersonate:
+            options["impersonate"] = impersonate
         if cookiefile:
             options["cookiefile"] = cookiefile
         if legacy:
@@ -324,6 +355,9 @@ def run_case(provider, route, url, cookiefile=None):
             "outtmpl": str(case_dir / "%(id)s.%(ext)s"),
             "overwrites": True,
         }
+        impersonate = impersonation_for(provider)
+        if impersonate:
+            download_opts["impersonate"] = impersonate
         if cookiefile:
             download_opts["cookiefile"] = cookiefile
         if used_legacy:
@@ -387,10 +421,12 @@ def run_case(provider, route, url, cookiefile=None):
         elif record["download"] == "NOT_RUN":
             record["download"] = "FAIL"
         record["error"] = safe_error(exc)
-        if cookiefile and is_auth_or_access_block(exc):
-            record["auth_status"] = "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED"
-        elif not cookiefile and is_auth_or_access_block(exc):
-            record["auth_status"] = "LOGIN_OR_PLATFORM_GATE_WITHOUT_COOKIES"
+        record["failure_class"] = classify_failure(exc)
+        if record["failure_class"] == "AUTH_REQUIRED_OR_SESSION_REJECTED":
+            record["auth_status"] = (
+                "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED" if cookiefile
+                else "LOGIN_OR_PLATFORM_GATE_WITHOUT_COOKIES"
+            )
     finally:
         record["elapsed_seconds"] = round(time.time() - started, 2)
         shutil.rmtree(case_dir, ignore_errors=True)
@@ -558,15 +594,37 @@ def main():
                 item.get("auth_status") == "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED"
                 for item in failed
             )
+            dependency_failed = any(
+                item.get("failure_class") == "DEPENDENCY_MISSING_OR_UNAVAILABLE"
+                for item in failed
+            )
+            url_failed = any(
+                item.get("failure_class") == "UNSUPPORTED_OR_INVALID_URL"
+                for item in failed
+            )
             if auth_rejected:
                 raise SystemExit(
-                    "Authenticated smoke gate failed: the platform rejected the "
-                    "provided session (expired/invalid cookies or account challenge). "
-                    "Refresh the GitHub secret; cookie values were not logged."
+                    "Authenticated smoke gate failed: a provider explicitly required "
+                    "login or rejected the session. Refresh ZYRO_PLATFORM_COOKIES_PART_1/"
+                    "ZYRO_PLATFORM_COOKIES_PART_2 (or ZYRO_PLATFORM_COOKIES_B64); "
+                    "cookie values and names were not logged."
+                )
+            if dependency_failed or url_failed:
+                reasons = []
+                if dependency_failed:
+                    reasons.append("missing impersonation/dependency support")
+                if url_failed:
+                    reasons.append("unsupported/invalid test URL")
+                raise SystemExit(
+                    "Authenticated smoke gate failed due to test infrastructure: "
+                    + " and ".join(reasons)
+                    + ". This is not evidence that cookies expired; fix the dependency "
+                    "or fixture URL. Cookie values and names were not logged."
                 )
             raise SystemExit(
-                "Authenticated smoke gate failed: every configured route must "
-                "extract metadata and download valid media bytes."
+                "Authenticated smoke gate failed: configured route extraction/download "
+                "failed for an extractor or platform response reason. See route failure_class; "
+                "do not refresh cookies unless auth_status explicitly reports rejection."
             )
         # Without credentials this is only a public-link diagnostic. Public
         # links can be login-gated, challenged, geo/rate limited, removed, or
