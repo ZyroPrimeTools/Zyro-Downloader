@@ -1079,8 +1079,8 @@ public class MainActivity extends Activity {
                     : j == TAB_AUDIO ? !info.audios.isEmpty() : !info.images.isEmpty();
                 tabButtons[j].setEnabled(available);
                 tabButtons[j].setAlpha(available ? 1f : 0.42f);
-                tabButtons[j].setBackground(ui.buttonBg(this, j == tab));
-                tabButtons[j].setTextColor(j == tab ? Color.WHITE : ui.muted);
+                tabButtons[j].setBackground(j == tab ? ui.accentBg(this) : ui.rounded(ui.surface2, 16, this));
+                tabButtons[j].setTextColor(j == tab ? ui.onAccent : ui.muted);
             }
 
             if (tab == TAB_VIDEO) {
@@ -1184,7 +1184,7 @@ public class MainActivity extends Activity {
         row.setPadding(dp(13), dp(10), dp(13), dp(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(15));
-        bg.setColor(selected ? (ui.dark ? 0x3320B981 : 0x1A059669) : ui.card);
+        bg.setColor(selected ? (ui.dark ? 0x3320B981 : 0x1A059669) : ui.surface);
         bg.setStroke(dp(1), selected ? ui.accent : ui.border);
         row.setBackground(bg);
         LinearLayout textColumn = new LinearLayout(this);
