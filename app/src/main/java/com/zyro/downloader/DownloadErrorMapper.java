@@ -154,6 +154,23 @@ public final class DownloadErrorMapper {
                 tech, false);
         }
 
+        // Facebook may return thumbnail-only metadata or explicitly report no video
+        // when the post is login-gated / hidden from this request. This is not a
+        // transport error and repeating the same request will not make a stream appear.
+        if (lower.contains("[facebook]") && lower.contains("no video found")) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "Facebook did not expose a downloadable video stream. The post may require a signed-in session, may no longer be public, or may be blocked from automated access.",
+                tech, false);
+        }
+
+        // Instagram's empty media payload is often an access/session/rate-limit
+        // response. Do not label it as a generic outdated extractor or auto-retry it.
+        if (lower.contains("[instagram]") && lower.contains("empty media response")) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "Instagram returned no media data for this post. It may require a signed-in session, may be unavailable, or Instagram may be refusing automated requests.",
+                tech, false);
+        }
+
         // TikTok commonly reports status code 0 when its extractor request is blocked.
         if (lower.contains("[tiktok]") && lower.contains("status code 0")
                 && lower.contains("video not available")) {
