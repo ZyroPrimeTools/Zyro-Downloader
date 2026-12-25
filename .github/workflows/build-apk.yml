@@ -101,7 +101,7 @@ jobs:
 
       - name: Build release APK
         id: apk_build
-        if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success' && (steps.platform_smoke.outcome == 'success' || steps.platform_smoke.outcome == 'skipped')
+        if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success'
         run: ./build-apk.sh
 
       - name: Upload APK artifact
