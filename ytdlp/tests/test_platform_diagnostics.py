@@ -40,7 +40,9 @@ SPEC.loader.exec_module(platform_smoke)
 class FakeResponse:
     status_code = 200
 
-    def __init__(self):
+    def __init__(self, body=b""):
+        self.body = body
+        self.read_calls = 0
         self.headers = {
             "x-tt-logid": "log-123",
             "x-tt-trace-id": "trace-456",
@@ -51,6 +53,19 @@ class FakeResponse:
             "authorization": "Bearer do-not-leak",
             "x-private-debug": "do-not-leak",
         }
+
+    def read(self, *args, **kwargs):
+        self.read_calls += 1
+        amount = args[0] if args else kwargs.get("amt")
+        return self.body if amount is None else self.body[:amount]
+
+
+class FakeYDL:
+    def __init__(self, response):
+        self.response = response
+
+    def urlopen(self, request):
+        return self.response
 
 
 class ExtractorError(Exception):
@@ -121,6 +136,32 @@ class PlatformDiagnosticsTest(unittest.TestCase):
         self.assertIn("Your IP address is blocked", details["response_body_preview"])
         self.assertNotIn("must-not-appear", details["response_body_preview"])
         self.assertEqual(details["body_preview_source"], "extractor_local_payload")
+
+    def test_response_observer_captures_consumed_json_without_extra_read(self):
+        body = (
+            b'{"message":"Your IP address is blocked from accessing this post",'
+            b'"token":"private-token","user_id":"private-user-id"}'
+        )
+        response = FakeResponse(body)
+        ydl = FakeYDL(response)
+        capture = platform_smoke.TikTokResponseCapture()
+        platform_smoke.install_tiktok_response_capture(ydl, capture)
+
+        returned = ydl.urlopen("https://api.tiktok.example/aweme")
+        consumed = returned.read()
+
+        self.assertEqual(consumed, body)
+        self.assertEqual(response.read_calls, 1)
+        snapshot = capture.snapshot()
+        self.assertEqual(snapshot["response_status"], 200)
+        self.assertEqual(
+            set(snapshot["response_headers"]),
+            {"x-tt-logid", "x-tt-trace-id", "content-type", "date", "server"},
+        )
+        self.assertIn("Your IP address is blocked", snapshot["response_body_preview"])
+        self.assertNotIn("private-token", snapshot["response_body_preview"])
+        self.assertNotIn("private-user-id", snapshot["response_body_preview"])
+        self.assertEqual(snapshot["body_preview_source"], "response_read_observer")
 
     def test_network_exception_is_classified_separately(self):
         chain = [{"type": "HTTPError"}, {"type": "DownloadError"}]
