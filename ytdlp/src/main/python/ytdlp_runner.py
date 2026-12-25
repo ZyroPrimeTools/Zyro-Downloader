@@ -1,5 +1,5 @@
 """
-Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.15).
+Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 """
 import importlib.metadata
 import json
