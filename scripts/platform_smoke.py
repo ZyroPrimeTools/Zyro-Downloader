@@ -380,12 +380,24 @@ def safe_body_preview(value, max_chars=500):
                 return "[BODY OMITTED: source exceeds 10000 bytes]"
             value = value.decode("utf-8", "replace")
         if isinstance(value, str):
-            try:
-                parsed = json.loads(value)
-            except (TypeError, ValueError):
-                parsed = None
-            if isinstance(parsed, (dict, list, tuple)):
-                value = parsed
+            if re.search(r"(?is)<(?:!doctype|html|head|body|div|script|meta)\\b", value):
+                safe_error_phrases = re.compile(
+                    r"(?i)your ip address is blocked(?: from accessing this post)?|"
+                    r"ip address is blocked|access denied|forbidden|unauthorized|"
+                    r"too many requests|rate limit(?: exceeded)?|login required|"
+                    r"video unavailable|not available|captcha|challenge"
+                )
+                matches = safe_error_phrases.findall(value)
+                if not matches:
+                    return "[HTML BODY OMITTED: no safe generic error phrase]"
+                value = " | ".join(matches[:5])
+            else:
+                try:
+                    parsed = json.loads(value)
+                except (TypeError, ValueError):
+                    parsed = None
+                if isinstance(parsed, (dict, list, tuple)):
+                    value = parsed
         if isinstance(value, (dict, list, tuple)):
             raw = json.dumps(safe_payload(value), ensure_ascii=False)
         else:
@@ -445,7 +457,7 @@ class TikTokResponseCapture:
         self.headers = summary.get("headers", {})
         content_type = self.headers.get("content-type", "").lower()
         self.body = bytearray()
-        self.body_capture_enabled = "json" in content_type
+        self.body_capture_enabled = "json" in content_type or "text/html" in content_type
         self.read_hook_installed = False
         if not self.body_capture_enabled:
             return
