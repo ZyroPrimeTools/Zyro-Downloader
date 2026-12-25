@@ -380,7 +380,7 @@ def safe_body_preview(value, max_chars=500):
                 return "[BODY OMITTED: source exceeds 10000 bytes]"
             value = value.decode("utf-8", "replace")
         if isinstance(value, str):
-            if re.search(r"(?is)<(?:!doctype|html|head|body|div|script|meta)\\b", value):
+            if re.search(r"(?is)<(?:!doctype|html|head|body|div|script|meta)\b", value):
                 safe_error_phrases = re.compile(
                     r"(?i)your ip address is blocked(?: from accessing this post)?|"
                     r"ip address is blocked|access denied|forbidden|unauthorized|"
