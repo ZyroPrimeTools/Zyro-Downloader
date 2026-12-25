@@ -16,7 +16,7 @@ public final class YtDlpOptionPolicy {
 
     private YtDlpOptionPolicy() { }
 
-    /** Throws before a request reaches the runner if a flag is not in its v2.0.2 map. */
+    /** Throws before a request reaches the bundled Python runner if a flag is not supported. */
     public static void validate(List<String> flags) {
         if (flags == null) return;
         for (int i = 0; i < flags.size();) {
