@@ -63,6 +63,18 @@ def same_platform(provider, url):
     return any(host == item or host.endswith("." + item) for item in hosts)
 
 
+class SilentLogger:
+    """Suppress yt-dlp diagnostics so cookie rows/tokens can never reach CI logs."""
+    def debug(self, message):
+        pass
+
+    def warning(self, message):
+        pass
+
+    def error(self, message):
+        pass
+
+
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -178,6 +190,8 @@ AUTH_FAILURE_HINTS = (
 def safe_error(exc):
     """Return a non-secret diagnostic; never include cookie/token query values."""
     message = str(exc) or exc.__class__.__name__
+    if "invalid netscape format cookies file" in message.lower():
+        return "Invalid Netscape cookie row (cookie contents redacted)"
     message = re.sub(
         r"(?i)(cookie|authorization|access_token|auth_token|token|sessionid)"
         r"(=|%3d)[^&\s]+",
@@ -210,7 +224,8 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
     def extract(legacy=False):
         options = {
             "quiet": True,
-            "no_warnings": False,
+            "no_warnings": True,
+            "logger": SilentLogger(),
             "noplaylist": True,
             "http_headers": headers,
             "socket_timeout": 20,
@@ -299,7 +314,8 @@ def run_case(provider, route, url, cookiefile=None):
 
         download_opts = {
             "quiet": True,
-            "no_warnings": False,
+            "no_warnings": True,
+            "logger": SilentLogger(),
             "noplaylist": True,
             "http_headers": headers,
             "socket_timeout": 20,
@@ -426,12 +442,38 @@ def main():
 
         if cookie_bytes is not None:
             cookie_text = cookie_bytes.decode("utf-8")
+            # Some secret-generation flows preserve escaped line endings as
+            # literal backslash-n text. Normalize only those line delimiters.
+            cookie_text = cookie_text.replace("\\r\\n", "\n").replace("\\r", "\n")
+            cookie_text = re.sub(r"(?m)\\\\n(?=[.#A-Za-z0-9])", "\n", cookie_text)
+            cookie_text = cookie_text.replace("\r\n", "\n").replace("\r", "\n")
+            lines = cookie_text.splitlines()
             if not cookie_text.strip() or not any(
                 line.startswith("# Netscape HTTP Cookie File")
                 or line.startswith("# HTTP Cookie File")
-                for line in cookie_text.splitlines()[:5]
+                for line in lines[:5]
             ):
-                raise ValueError("Secret is not a valid Netscape-format cookies.txt file")
+                raise ValueError("Secret is not a Netscape-format cookies.txt file")
+            cookie_rows = [
+                line for line in lines
+                if line and not line.startswith("#")
+            ]
+            if not cookie_rows:
+                raise ValueError("Netscape cookie file contains no cookie rows")
+            for row in cookie_rows:
+                fields = row.split("\t")
+                if (
+                    len(fields) != 7
+                    or not fields[0]
+                    or fields[1] not in ("TRUE", "FALSE")
+                    or not fields[2].startswith("/")
+                    or fields[3] not in ("TRUE", "FALSE")
+                    or not fields[4].isdigit()
+                    or not fields[5]
+                    or "\\\\n" in fields[0]
+                ):
+                    raise ValueError("Netscape cookie row failed structural validation")
+            cookie_bytes = cookie_text.encode("utf-8")
             cookie_dir = tempfile.mkdtemp(prefix="zyro-cookie-")
             cookie_file = str(Path(cookie_dir) / "cookies.txt")
             Path(cookie_file).write_bytes(cookie_bytes)
