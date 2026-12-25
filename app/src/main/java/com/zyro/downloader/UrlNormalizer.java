@@ -151,6 +151,19 @@ public final class UrlNormalizer {
     }
 
     /**
+     * Allow redirect hops only when both URLs resolve to the same known provider.
+     * This prevents a social short-link preflight from probing arbitrary hosts
+     * (including private/local network destinations) before the final URL check.
+     */
+    public static boolean isSamePlatformRedirect(String sourceUrl, String targetUrl) {
+        if (!isSafeHttpUrl(sourceUrl) || !isSafeHttpUrl(targetUrl)) return false;
+        String sourcePlatform = LinkLogic.platformName(sourceUrl);
+        String targetPlatform = LinkLogic.platformName(targetUrl);
+        return sourcePlatform != null && targetPlatform != null
+            && sourcePlatform.equalsIgnoreCase(targetPlatform);
+    }
+
+    /**
      * Follow redirects (max [maxHops]) with timeouts + browser UA and return
      * the final canonical URL. On any failure the input URL is returned
      * unchanged so extraction can still be attempted by the engine.
@@ -178,7 +191,7 @@ public final class UrlNormalizer {
                     String loc = conn.getHeaderField("Location");
                     if (loc == null || loc.trim().isEmpty()) break;
                     String next = new URL(new URL(current), loc).toString();
-                    if (next.equals(current)) break;
+                    if (next.equals(current) || !isSamePlatformRedirect(url, next)) break;
                     current = next;
                     continue;
                 }
