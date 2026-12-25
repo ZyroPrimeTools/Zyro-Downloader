@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Public, no-cookie live smoke tests for Zyro's four priority extractors.
 
-Uses yt-dlp 2026.12.12 and a short media segment. Results are informational:
-platform availability, authentication, geo restrictions, and rate limits vary.
+Uses yt-dlp 2026.12.12 and downloads/validates a short media segment.
+Results are informational because public test posts can be removed, login-gated,
+geo-blocked, rate-limited, or changed by the platform.
 """
 import json
-import os
+import re
 import shutil
 import subprocess
 import tempfile
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from yt_dlp import YoutubeDL
@@ -20,22 +24,111 @@ BROWSER_UA = (
     "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
 )
 
-CASES = {
-    "Facebook": "https://www.facebook.com/cnn/videos/10155529876156509/",
-    "Instagram": "https://www.instagram.com/reel/Chunk8-jurw/",
-    "TikTok": "https://www.tiktok.com/@patroxofficial/video/6742501081818877190?langCountry=en",
-    "Twitter/X": "https://x.com/SpaceX/status/2077785645645209727",
-}
+CASES = [
+    ("Facebook", "share-v", "https://www.facebook.com/share/v/1AADRF1sbv/"),
+    ("Facebook", "public-video", "https://www.facebook.com/cnn/videos/10155529876156509/"),
+    ("Instagram", "reel", "https://www.instagram.com/reel/Chunk8-jurw/"),
+    ("Instagram", "post", "https://www.instagram.com/p/BQ0eAlwhDrw/"),
+    ("TikTok", "vm-short", "https://vm.tiktok.com/ZTR45GpSF/"),
+    ("TikTok", "public-video", "https://www.tiktok.com/@patroxofficial/video/6742501081818877190?langCountry=en"),
+    ("Twitter/X", "x-com-post", "https://x.com/SpaceX/status/2077785645645209727"),
+    ("Twitter/X", "twitter-com-post", "https://twitter.com/starwars/status/665052190608723968"),
+]
+
 
 def headers_for(url):
-    from urllib.parse import urlparse
-    parsed = urlparse(url)
+    parsed = urllib.parse.urlparse(url)
     return {
         "User-Agent": BROWSER_UA,
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": url,
         "Origin": f"{parsed.scheme}://{parsed.netloc}",
     }
+
+
+def same_platform(provider, url):
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    hosts = {
+        "Facebook": ("facebook.com", "fb.watch"),
+        "Instagram": ("instagram.com",),
+        "TikTok": ("tiktok.com", "tiktokv.com"),
+        "Twitter/X": ("x.com", "twitter.com", "t.co"),
+    }[provider]
+    return any(host == item or host.endswith("." + item) for item in hosts)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def should_resolve(provider, url):
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path.lower()
+    if provider == "Facebook":
+        return host == "fb.watch" or path.startswith("/share/")
+    if provider == "Instagram":
+        return path.startswith("/share/")
+    if provider == "TikTok":
+        return host in ("vm.tiktok.com", "vt.tiktok.com") or path.startswith("/t/")
+    if provider == "Twitter/X":
+        return host == "t.co"
+    return False
+
+
+def resolve_public_share_url(provider, url):
+    """Follow only same-platform short/share redirects and canonical metadata."""
+    if not should_resolve(provider, url) or not same_platform(provider, url):
+        return url
+    opener = urllib.request.build_opener(NoRedirect())
+    current = url
+    request_headers = {"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}
+    for _ in range(5):
+        request = urllib.request.Request(current, headers=request_headers, method="GET")
+        try:
+            response = opener.open(request, timeout=15)
+            code = response.getcode()
+            response_headers = response.headers
+            body = response.read(1024 * 1024).decode("utf-8", "replace") if code < 300 else ""
+            response.close()
+            if 300 <= code < 400:
+                location = response_headers.get("Location", "")
+                candidate = urllib.parse.urljoin(current, location) if location else ""
+                if candidate and same_platform(provider, candidate):
+                    current = candidate
+                    continue
+            if body:
+                patterns = (
+                    r"(?is)<link\b(?=[^>]*\brel=[\"']canonical[\"'])[^>]*\bhref=[\"']([^\"']+)",
+                    r"(?is)<meta\b(?=[^>]*\b(?:property|name)=[\"']og:url[\"'])[^>]*\bcontent=[\"']([^\"']+)",
+                )
+                for pattern in patterns:
+                    match = re.search(pattern, body)
+                    if match:
+                        candidate = urllib.parse.urljoin(
+                            current, match.group(1).replace("&amp;", "&")
+                        )
+                        if same_platform(provider, candidate):
+                            path = urllib.parse.urlparse(candidate).path.lower()
+                            if not any(token in path for token in (
+                                "/login", "/checkpoint", "/accounts/login"
+                            )):
+                                return candidate
+            break
+        except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                candidate = urllib.parse.urljoin(
+                    current, exc.headers.get("Location", "")
+                )
+                if candidate and same_platform(provider, candidate):
+                    current = candidate
+                    continue
+            break
+        except Exception:
+            break
+    return current
+
 
 def playable_formats(info):
     result = []
@@ -47,48 +140,97 @@ def playable_formats(info):
             result.append(fmt)
     return result
 
-def run_case(provider, url):
-    started = time.time()
-    record = {"provider": provider, "url": url, "metadata": "NOT_RUN", "download": "NOT_RUN"}
-    case_dir = Path(tempfile.mkdtemp(prefix="zyro-smoke-"))
-    try:
-        common = {
+
+def extract_metadata(provider, url, headers):
+    def extract(legacy=False):
+        options = {
             "quiet": True,
             "no_warnings": False,
             "noplaylist": True,
-            "http_headers": headers_for(url),
+            "http_headers": headers,
             "socket_timeout": 20,
             "retries": 1,
             "fragment_retries": 1,
         }
-        with YoutubeDL(common) as ydl:
-            info = ydl.extract_info(url, download=False)
-            if not isinstance(info, dict):
-                raise RuntimeError("Extractor returned no metadata object")
-            formats = playable_formats(info)
-            video_formats = [f for f in formats if (f.get("vcodec") or "none") != "none"]
-            audio_formats = [f for f in formats if (f.get("acodec") or "none") != "none"]
-            if not formats:
-                raise RuntimeError("No downloadable media formats; thumbnail-only metadata is a failure")
-            record["metadata"] = "PASS"
-            record["title"] = (info.get("title") or "")[:160]
-            record["format_count"] = len(formats)
-            record["video_format_count"] = len(video_formats)
-            record["audio_format_count"] = len(audio_formats)
+        if legacy:
+            options["extractor_args"] = {"twitter": {"api": ["legacy"]}}
+        with YoutubeDL(options) as ydl:
+            return ydl.extract_info(url, download=False)
 
-        output_template = str(case_dir / "%(id)s.%(ext)s")
-        download_opts = dict(common)
-        download_opts.update({
+    primary = None
+    primary_error = None
+    try:
+        primary = extract(False)
+        if isinstance(primary, dict) and playable_formats(primary):
+            return primary, False
+    except Exception as exc:
+        primary_error = exc
+
+    if provider == "Twitter/X":
+        try:
+            legacy = extract(True)
+            if isinstance(legacy, dict) and playable_formats(legacy):
+                return legacy, True
+        except Exception:
+            pass
+    if primary_error:
+        raise primary_error
+    return primary, False
+
+
+def run_case(provider, route, url):
+    started = time.time()
+    resolved_url = resolve_public_share_url(provider, url)
+    record = {
+        "provider": provider,
+        "route": route,
+        "url": url,
+        "resolved_url": resolved_url,
+        "metadata": "NOT_RUN",
+        "download": "NOT_RUN",
+    }
+    case_dir = Path(tempfile.mkdtemp(prefix="zyro-smoke-"))
+    try:
+        headers = headers_for(resolved_url)
+        info, used_legacy = extract_metadata(provider, resolved_url, headers)
+        if not isinstance(info, dict):
+            raise RuntimeError("Extractor returned no metadata object")
+        formats = playable_formats(info)
+        video_formats = [
+            f for f in formats if (f.get("vcodec") or "none") != "none"
+        ]
+        audio_formats = [
+            f for f in formats if (f.get("acodec") or "none") != "none"
+        ]
+        if not formats:
+            raise RuntimeError(
+                "No downloadable media formats; thumbnail-only metadata is a failure"
+            )
+        record["metadata"] = "PASS"
+        record["title"] = (info.get("title") or "")[:160]
+        record["format_count"] = len(formats)
+        record["video_format_count"] = len(video_formats)
+        record["audio_format_count"] = len(audio_formats)
+        record["extractor_profile"] = "twitter_legacy" if used_legacy else "default"
+
+        download_opts = {
             "quiet": True,
             "no_warnings": False,
+            "noplaylist": True,
+            "http_headers": headers,
+            "socket_timeout": 20,
+            "retries": 1,
+            "fragment_retries": 1,
             "format": "bestvideo[height<=720]+bestaudio/best[height<=720]/best",
-            "outtmpl": output_template,
+            "outtmpl": str(case_dir / "%(id)s.%(ext)s"),
             "download_ranges": download_range_func(None, [(0, 8)]),
             "max_filesize": 20 * 1024 * 1024,
             "overwrites": True,
-        })
+        }
+        if used_legacy:
+            download_opts["extractor_args"] = {"twitter": {"api": ["legacy"]}}
         with YoutubeDL(download_opts) as ydl:
-            ydl.download([url])
+            ydl.download([resolved_url])
 
         media_files = [
             p for p in case_dir.iterdir()
@@ -96,21 +238,33 @@ def run_case(provider, url):
             and not p.name.endswith((".part", ".ytdl", ".json"))
         ]
         if not media_files:
-            raise RuntimeError("Extractor returned formats but no media file was downloaded")
+            raise RuntimeError(
+                "Formats were returned but no media file was downloaded"
+            )
         media = max(media_files, key=lambda p: p.stat().st_size)
         record["downloaded_bytes"] = media.stat().st_size
         if not shutil.which("ffprobe"):
-            raise RuntimeError("ffprobe is not installed; downloaded file cannot be validated")
+            raise RuntimeError("ffprobe is not installed")
         probe = subprocess.run(
-            ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
-             "-of", "csv=p=0", str(media)],
-            capture_output=True, text=True, timeout=30,
+            [
+                "ffprobe", "-v", "error", "-show_entries", "stream=codec_type",
+                "-of", "csv=p=0", str(media),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=30,
         )
         if probe.returncode != 0:
-            raise RuntimeError("ffprobe rejected downloaded media: " + probe.stderr[-800:])
-        streams = {line.strip() for line in probe.stdout.splitlines() if line.strip()}
+            raise RuntimeError(
+                "ffprobe rejected downloaded media: " + probe.stderr[-800:]
+            )
+        streams = {
+            line.strip() for line in probe.stdout.splitlines() if line.strip()
+        }
         if not streams.intersection({"video", "audio"}):
-            raise RuntimeError("Downloaded file contains no decodable audio/video stream")
+            raise RuntimeError(
+                "Downloaded file contains no decodable audio/video stream"
+            )
         record["streams"] = sorted(streams)
         record["download"] = "PASS"
     except Exception as exc:
@@ -124,25 +278,43 @@ def run_case(provider, url):
         shutil.rmtree(case_dir, ignore_errors=True)
     return record
 
+
 def main():
-    results = [run_case(name, url) for name, url in CASES.items()]
+    results = [
+        run_case(provider, route, url)
+        for provider, route, url in CASES
+    ]
+    version = __import__(
+        "yt_dlp.version", fromlist=["__version__"]
+    ).__version__
     report = {
-        "yt_dlp_version": __import__("yt_dlp.version", fromlist=["__version__"]).__version__,
-        "environment": "GitHub-hosted Linux runner; public links; no cookies or paid impersonation",
+        "yt_dlp_version": version,
+        "environment": (
+            "GitHub-hosted Linux runner; public links; no cookies or paid "
+            "TLS impersonation; short media segments"
+        ),
         "results": results,
-        "passed": sum(r["metadata"] == "PASS" and r["download"] == "PASS" for r in results),
+        "passed": sum(
+            item["metadata"] == "PASS" and item["download"] == "PASS"
+            for item in results
+        ),
         "total": len(results),
     }
-    Path("platform-smoke-results.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    for result in results:
+    Path("platform-smoke-results.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8"
+    )
+    for item in results:
         print(
-            f"[{result['provider']}] metadata={result['metadata']} "
-            f"download={result['download']} elapsed={result['elapsed_seconds']}s"
+            f"[{item['provider']} / {item['route']}] "
+            f"metadata={item['metadata']} download={item['download']} "
+            f"elapsed={item['elapsed_seconds']}s"
         )
-        if result.get("error"):
-            print("  " + result["error"])
-    print(f"Live public provider smoke tests: {report['passed']}/{report['total']} passed")
-    # This report is informational: test posts can be removed, login-gated, or geo-blocked.
+        if item.get("error"):
+            print("  " + item["error"])
+    print(
+        f"Live public route smoke tests: {report['passed']}/{report['total']} passed"
+    )
+
 
 if __name__ == "__main__":
     main()
