@@ -5,6 +5,7 @@ Uses yt-dlp 2026.12.12 and downloads/validates a short media segment.
 Results are informational because public test posts can be removed, login-gated,
 geo-blocked, rate-limited, or changed by the platform.
 """
+import argparse
 import json
 import re
 import shutil
@@ -299,6 +300,14 @@ def run_case(provider, route, url):
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--enforce",
+        action="store_true",
+        help="Return a failing exit code unless every configured public route downloads valid media.",
+    )
+    args = parser.parse_args()
+
     results = [
         run_case(provider, route, url)
         for provider, route, url in CASES
@@ -306,6 +315,22 @@ def main():
     version = __import__(
         "yt_dlp.version", fromlist=["__version__"]
     ).__version__
+    passed = sum(
+        item["metadata"] == "PASS" and item["download"] == "PASS"
+        for item in results
+    )
+    provider_summary = {}
+    for provider in sorted({item["provider"] for item in results}):
+        provider_results = [item for item in results if item["provider"] == provider]
+        provider_passed = sum(
+            item["metadata"] == "PASS" and item["download"] == "PASS"
+            for item in provider_results
+        )
+        provider_summary[provider] = {
+            "passed": provider_passed,
+            "total": len(provider_results),
+            "complete": provider_passed == len(provider_results),
+        }
     report = {
         "yt_dlp_version": version,
         "environment": (
@@ -313,11 +338,10 @@ def main():
             "TLS impersonation; short media segments"
         ),
         "results": results,
-        "passed": sum(
-            item["metadata"] == "PASS" and item["download"] == "PASS"
-            for item in results
-        ),
+        "provider_summary": provider_summary,
+        "passed": passed,
         "total": len(results),
+        "all_routes_passed": passed == len(results),
     }
     Path("platform-smoke-results.json").write_text(
         json.dumps(report, indent=2), encoding="utf-8"
@@ -333,6 +357,16 @@ def main():
     print(
         f"Live public route smoke tests: {report['passed']}/{report['total']} passed"
     )
+    for provider, summary in provider_summary.items():
+        print(
+            f"  {provider}: {summary['passed']}/{summary['total']} "
+            f"{'PASS' if summary['complete'] else 'BLOCKED/FAIL'}"
+        )
+    if args.enforce and not report["all_routes_passed"]:
+        raise SystemExit(
+            "Release gate failed: every configured public route must return "
+            "downloadable media with valid audio/video streams."
+        )
 
 
 if __name__ == "__main__":
