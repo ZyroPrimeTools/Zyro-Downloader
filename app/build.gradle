@@ -10,8 +10,8 @@ android {
         applicationId "com.zyro.downloader"
         minSdk 29
         targetSdk 34
-        versionCode 27
-        versionName "1.6.15"
+        versionCode 28
+        versionName "1.6.16"
     }
 
     // Produce device-specific APKs instead of one APK carrying both native ABIs.
