@@ -212,11 +212,11 @@ def valid_image_file(path):
     except OSError:
         return False
     return (
-        header.startswith(b"\\xff\\xd8\\xff")
-        or header.startswith(b"\\x89PNG\\r\\n\\x1a\\n")
+        header.startswith(b"\xff\xd8\xff")
+        or header.startswith(b"\x89PNG\r\n\x1a\n")
         or header.startswith((b"GIF87a", b"GIF89a"))
         or (header.startswith(b"RIFF") and header[8:12] == b"WEBP")
-        or header.startswith(b"\\x00\\x00\\x00")  # ISO-BMFF/HEIF family
+        or header.startswith(b"\x00\x00\x00")  # ISO-BMFF/HEIF family
     )
 
 
