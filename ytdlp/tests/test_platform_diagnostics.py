@@ -95,7 +95,7 @@ class PlatformDiagnosticsTest(unittest.TestCase):
 
     def test_preview_is_truncated_to_500_chars(self):
         preview = platform_smoke.safe_body_preview("IP blocked. " + ("ordinary diagnostic text " * 40))
-        self.assertLessEqual(len(preview), 503)
+        self.assertLessEqual(len(preview), 500)
         self.assertTrue(preview.endswith("..."))
 
     def test_extractor_error_captures_response_from_traceback_frame(self):
