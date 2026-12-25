@@ -31,6 +31,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
+      - name: Install ELF inspection tools
+        run: sudo apt-get update && sudo apt-get install -y binutils
+
       - name: Install SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
@@ -117,30 +120,17 @@ jobs:
           test -n "$APP_VERSION"
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Probe optional Android ARM64 curl-cffi packaging
-        if: always() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success'
-        continue-on-error: true
-        shell: bash
-        run: |
-          echo "Attempting opt-in Chaquopy ARM64 curl-cffi dependency resolution."
-          if ./gradlew :ytdlp:installReleasePythonRequirements -PzyroEnableCurlCffi; then
-            echo "curl-cffi dependency resolution passed; APK runtime import/linker verification is still required."
-          else
-            echo "curl-cffi POC BLOCKED: inspect the pip error above. Standard APK build will continue without curl-cffi."
-          fi
-          rm -rf ytdlp/build/python
-
       - name: Build release APK
         id: apk_build
         if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success'
         run: ./build-apk.sh
 
-      - name: Verify embedded Android Python packages
+      - name: Verify embedded Android Python packages and native ELF closure
         if: steps.apk_build.outcome == 'success'
         run: python scripts/verify_android_python_runtime.py
 
       - name: Upload APK artifact
-        if: always() && steps.apk_build.outcome == 'success'
+        if: success() && steps.apk_build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: Zyro-Downloader-APK
