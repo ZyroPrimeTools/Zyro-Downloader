@@ -21,6 +21,8 @@ rm -rf build/test-classes && mkdir -p build/test-classes
   app/src/main/java/com/zyro/downloader/DownloadRetryPolicy.java \
   app/src/main/java/com/zyro/downloader/UpdateChecksum.java \
   tests/LinkLogicTest.java \
+  tests/DownloadRetryPolicyTest.java \
   tests/UpdateChecksumTest.java
 "$JAVA" -cp build/test-classes LinkLogicTest
+"$JAVA" -cp build/test-classes DownloadRetryPolicyTest
 "$JAVA" -cp build/test-classes UpdateChecksumTest
