@@ -30,6 +30,7 @@ _FLAG_MAP = {
     '--write-sub':           ('writesubtitles',       False),
     '--sub-lang':            ('subtitleslangs',       True),
     '--merge-output-format': ('merge_output_format',  True),
+    '--extractor-args':       ('_extractor_args',       True),
 }
 
 
@@ -73,6 +74,18 @@ def _cli_to_opts(cli_flags):
                 for pp in opts.get('postprocessors', []):
                     if pp.get('key') == 'FFmpegExtractAudio':
                         pp['preferredquality'] = val
+            elif key == '_extractor_args':
+                # Narrow, explicit parser for yt-dlp's namespace:key=value form.
+                # Values become lists, matching the YoutubeDL extractor_args API.
+                namespace, sep, arguments = val.partition(':')
+                if not sep or not namespace or not arguments:
+                    raise ValueError('Invalid --extractor-args value')
+                namespace_opts = opts.setdefault('extractor_args', {}).setdefault(namespace, {})
+                for argument in arguments.split(','):
+                    name, eq, raw_value = argument.partition('=')
+                    if not name or not eq or not raw_value:
+                        raise ValueError('Invalid extractor argument: ' + argument)
+                    namespace_opts[name] = raw_value.split(',')
             else:
                 opts[key] = val
             i += 2
