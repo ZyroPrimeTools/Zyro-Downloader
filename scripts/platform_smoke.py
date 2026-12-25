@@ -77,6 +77,20 @@ def should_resolve(provider, url):
     return False
 
 
+def is_tiktok_media_url(url):
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = parsed.path.lower()
+    if host in ("vm.tiktok.com", "vt.tiktok.com"):
+        return bool(re.fullmatch(r"/[a-z0-9]+/?", path))
+    return bool(
+        re.fullmatch(r"/@[^/]+/video/\d+/?", path)
+        or re.fullmatch(r"/share/video/\d+/?", path)
+        or re.fullmatch(r"/t/[a-z0-9]+/?", path)
+        or re.fullmatch(r"/(?:embed|v)/\d+/?", path)
+    )
+
+
 def resolve_public_share_url(provider, url):
     """Follow only same-platform short/share redirects and canonical metadata."""
     if not should_resolve(provider, url) or not same_platform(provider, url):
@@ -114,6 +128,8 @@ def resolve_public_share_url(provider, url):
                             if not any(token in path for token in (
                                 "/login", "/checkpoint", "/accounts/login"
                             )):
+                                if provider == "TikTok" and not is_tiktok_media_url(candidate):
+                                    continue
                                 return candidate
             break
         except urllib.error.HTTPError as exc:
@@ -127,17 +143,9 @@ def resolve_public_share_url(provider, url):
             break
         except Exception:
             break
-    if provider == "TikTok":
+    if provider == "TikTok" and not is_tiktok_media_url(current):
         # Do not replace an original vm/vt short link with a TikTok homepage.
-        path = urllib.parse.urlparse(current).path.lower()
-        valid = (
-            re.fullmatch(r"/@[^/]+/video/\d+/?", path)
-            or re.fullmatch(r"/share/video/\d+/?", path)
-            or re.fullmatch(r"/t/[a-z0-9]+/?", path)
-            or re.fullmatch(r"/(?:embed|v)/\d+/?", path)
-        )
-        if not valid:
-            return url
+        return url
     return current
 
 
