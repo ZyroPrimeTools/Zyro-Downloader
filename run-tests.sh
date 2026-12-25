@@ -26,4 +26,5 @@ rm -rf build/test-classes && mkdir -p build/test-classes
   tests/UpdateChecksumTest.java
 "$JAVA" -cp build/test-classes LinkLogicTest
 "$JAVA" -cp build/test-classes DownloadRetryPolicyTest
+"$JAVA" -cp build/test-classes PlayableMediaPolicyTest
 "$JAVA" -cp build/test-classes UpdateChecksumTest
