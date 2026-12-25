@@ -320,9 +320,9 @@ def safe_response_summary(response, provider=None):
     return {"status": status, "headers": selected}
 
 
-def safe_local_value(name, value):
+def safe_local_value(name, value, provider=None):
     if name == "response":
-        return safe_response_summary(value)
+        return safe_response_summary(value, provider=provider)
     if name == "target":
         return {
             "type": type(value).__name__,
@@ -350,8 +350,7 @@ def safe_local_value(name, value):
         }
     if name == "url":
         try:
-            p = urllib.parse.urlsplit(str(value))
-            return urllib.parse.urlunsplit((p.scheme, p.netloc, p.path, "", ""))[:200]
+            return sanitize_url(value)[:200]
         except Exception:
             return "[URL REDACTED]"
     if name in ("info", "data") and isinstance(value, dict):
@@ -381,7 +380,7 @@ def exception_diagnostics(exc, provider=None):
     locals_out, response = {}, None
     if tb is not None:
         for name in sorted(allowed.intersection(tb.tb_frame.f_locals)):
-            locals_out[name] = safe_local_value(name, tb.tb_frame.f_locals[name])
+            locals_out[name] = safe_local_value(name, tb.tb_frame.f_locals[name], provider=provider)
             if name == "response":
                 response = locals_out[name]
 
