@@ -89,7 +89,7 @@ class PlatformDiagnosticsTest(unittest.TestCase):
 
     def test_long_opaque_values_are_redacted(self):
         secret = "A" * 64
-        preview = platform_smoke.safe_body_preview({"message": "blocked", "opaque": secret})
+        preview = platform_smoke.safe_body_preview({"message": "blocked " + secret})
         self.assertNotIn(secret, preview)
         self.assertIn("[LONG_SECRET_REDACTED]", preview)
 
