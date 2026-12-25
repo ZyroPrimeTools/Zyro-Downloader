@@ -216,6 +216,8 @@ URL_FAILURE_HINTS = (
 
 def classify_failure(exc):
     message = safe_error(exc).lower()
+    if any(hint in message for hint in ("your ip address is blocked", "ip address is blocked", "captcha", "challenge")):
+        return "PLATFORM_IP_BLOCK_OR_CAPTCHA"
     if any(hint in message for hint in DEPENDENCY_FAILURE_HINTS):
         return "DEPENDENCY_MISSING_OR_UNAVAILABLE"
     if any(hint in message for hint in URL_FAILURE_HINTS):
