@@ -1,9 +1,7 @@
 package com.zyro.downloader;
 
-import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
-import java.util.Locale;
 
 /** Bounded retry timing for transient server failures. Never retries a permanent platform refusal. */
 public final class DownloadRetryPolicy {
@@ -20,7 +18,8 @@ public final class DownloadRetryPolicy {
         try {
             long seconds = Long.parseLong(input);
             if (seconds < 0) return -1L;
-            return Math.min(MAX_RETRY_AFTER_MS, seconds * 1_000L);
+            if (seconds >= MAX_RETRY_AFTER_MS / 1_000L) return MAX_RETRY_AFTER_MS;
+            return seconds * 1_000L;
         } catch (NumberFormatException ignored) { }
         try {
             long target = ZonedDateTime.parse(input, DateTimeFormatter.RFC_1123_DATE_TIME)
