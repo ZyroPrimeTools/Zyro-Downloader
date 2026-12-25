@@ -16,7 +16,7 @@ public final class UpdateChecksum {
                 .compile("^([a-fA-F0-9]{64})\\s+\\*?(.+?)\\s*$").matcher(value);
             if (!matcher.matches()) continue;
             String fileName = matcher.group(2).trim();
-            int slash = Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\\\'));
+            int slash = Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\'));
             if (slash >= 0) fileName = fileName.substring(slash + 1);
             if (expected.equalsIgnoreCase(fileName)) return matcher.group(1).toLowerCase(java.util.Locale.US);
         }
