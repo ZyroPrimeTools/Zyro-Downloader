@@ -5,7 +5,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Guards the CLI-like flags sent to the pinned v2.0.2 runner, which silently ignores unknown flags. */
+/** Guards the CLI-like flags sent to the bundled Zyro runner; unsupported flags are rejected. */
 public final class YtDlpOptionPolicy {
     private static final Set<String> VALUE_FLAGS = new HashSet<>(Arrays.asList(
         "-f", "--format", "-o", "--output", "--cookies", "--proxy", "--add-header",
@@ -29,7 +29,7 @@ public final class YtDlpOptionPolicy {
             } else if (BOOLEAN_FLAGS.contains(flag)) {
                 i++;
             } else {
-                throw new IllegalArgumentException("Unsupported yt-dlp-android 2.0.2 option: " + flag);
+                throw new IllegalArgumentException("Unsupported bundled yt-dlp option: " + flag);
             }
         }
     }
