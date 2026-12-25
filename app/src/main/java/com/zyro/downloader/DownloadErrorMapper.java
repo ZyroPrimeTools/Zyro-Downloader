@@ -10,8 +10,8 @@ package com.zyro.downloader;
  *  - Raw yt-dlp text (including "please report this issue on
  *    github.com/yt-dlp/yt-dlp/issues") never reaches the primary message;
  *    it is kept in {@link #technicalDetails(String)} behind a collapsed toggle.
- *  - HTTP 403/410 expired stream URLs are flagged retryable so the caller
- *    re-resolves a fresh URL once before failing.
+ *  - Generic HTTP 403 is permanent for the current request and is not retried.
+ *    Explicitly expired URLs and transient HTTP 408/429/5xx responses may retry.
  */
 public final class DownloadErrorMapper {
 
