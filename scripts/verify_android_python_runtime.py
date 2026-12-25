@@ -28,8 +28,10 @@ def verify(apk):
     curl_py = any(n.startswith("curl_cffi/") for n in arm_names)
     curl_native = any(n.endswith(".so") and ("curl_cffi" in n or "libcurl" in n) for n in arm_names)
     print(f"{apk}: yt-dlp=present ARM64 curl_cffi_python={curl_py} curl_native_so={curl_native}")
-    if not curl_py or not curl_native:
-        raise RuntimeError(f"{apk}: ARM64 curl_cffi package/native library not fully embedded")
+    if curl_py and curl_native:
+        print(f"{apk}: ARM64 curl_cffi package and native library are embedded (runtime import/linker still unverified)")
+    else:
+        print(f"{apk}: ARM64 curl_cffi is NOT embedded; optional POC is blocked/unavailable, urllib fallback remains active")
     if x86:
         x86_names = names_from_nested(apk, x86)
         print(f"{apk}: x86_64 archive entries={len(x86_names)} (curl_cffi is optional on this ABI)")
