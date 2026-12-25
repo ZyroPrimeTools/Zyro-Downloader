@@ -15,11 +15,14 @@ android {
         python {
             // The published AAR is several months behind upstream yt-dlp.
             // Build an app-local runtime with the exact upstream version pinned.
-            buildPython 'python3.13'
-            version '3.13'
+            buildPython 'python3.15'
+            version '3.15'
             pip {
                 install 'yt-dlp==2026.12.12'
                 install 'certifi==2026.11.20'
+                // Android API 24+ ARM64 wheel exists for CPython 3.15.
+                // x86_64 intentionally falls back to yt-dlp's default urllib handler.
+                install 'curl-cffi==0.17.1; platform_machine == "aarch64"'
             }
         }
     }
