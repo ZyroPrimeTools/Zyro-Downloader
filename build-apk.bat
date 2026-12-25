@@ -13,11 +13,17 @@ if not exist "%SDK%\build-tools\35.0.0\zipalign.exe" (echo BUILD ERROR: Install 
 if not exist "%SDK%\build-tools\35.0.0\apksigner.bat" if not exist "%SDK%\build-tools\35.0.0\apksigner.exe" (echo BUILD ERROR: apksigner missing from Build Tools 35.0.0.& exit /b 2)
 call gradlew.bat --no-daemon clean :app:assembleRelease
 if errorlevel 1 exit /b %ERRORLEVEL%
-if not exist "app\build\outputs\apk\release\app-release.apk" (echo BUILD ERROR: APK output missing.& exit /b 2)
+for %%F in ("app\build\outputs\apk\release\*arm64-v8a*.apk") do set "ARM64APK=%%~fF"
+for %%F in ("app\build\outputs\apk\release\*x86_64*.apk") do set "X86APK=%%~fF"
+if not defined ARM64APK (echo BUILD ERROR: arm64-v8a APK missing.& exit /b 2)
+if not defined X86APK (echo BUILD ERROR: x86_64 APK missing.& exit /b 2)
 if not exist dist mkdir dist
-copy /y "app\build\outputs\apk\release\app-release.apk" "dist\Zyro-Downloader-v1.6.3.apk" >nul
-"%SDK%\build-tools\35.0.0\zipalign.exe" -c 4 "dist\Zyro-Downloader-v1.6.3.apk" || exit /b 2
-if exist "%SDK%\build-tools\35.0.0\apksigner.bat" (call "%SDK%\build-tools\35.0.0\apksigner.bat" verify --verbose "dist\Zyro-Downloader-v1.6.3.apk") else ("%SDK%\build-tools\35.0.0\apksigner.exe" verify --verbose "dist\Zyro-Downloader-v1.6.3.apk")
-if errorlevel 1 exit /b %ERRORLEVEL%
-echo BUILD SUCCESS: dist\Zyro-Downloader-v1.6.3.apk
+copy /y "%ARM64APK%" "dist\Zyro-Downloader-v1.6.15-arm64-v8a.apk" >nul
+copy /y "%X86APK%" "dist\Zyro-Downloader-v1.6.15-x86_64.apk" >nul
+for %%F in (dist\*.apk) do (
+  "%SDK%\build-tools\35.0.0\zipalign.exe" -c 4 "%%F" || exit /b 2
+  if exist "%SDK%\build-tools\35.0.0\apksigner.bat" (call "%SDK%\build-tools\35.0.0\apksigner.bat" verify --verbose "%%F") else ("%SDK%\build-tools\35.0.0\apksigner.exe" verify --verbose "%%F")
+  if errorlevel 1 exit /b 2
+)
+echo BUILD SUCCESS: ABI-specific APKs are in dist\
 endlocal
