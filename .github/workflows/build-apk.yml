@@ -58,10 +58,11 @@ jobs:
         id: platform_smoke
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')
         continue-on-error: true
-        # Never expose session cookies to pull-request code. Authenticated
-        # smoke testing is enabled only on trusted pushes to main or release tags.
+        # Never expose session cookies to pull-request code. Split cookie ZIPs
+        # are available only to trusted main/tag pushes or manual runs on this branch.
         env:
-          ZYRO_PLATFORM_COOKIES_B64: ${{ (((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')) && secrets.ZYRO_PLATFORM_COOKIES_B64) || '' }}
+          ZYRO_PLATFORM_COOKIES_PART_1: ${{ (((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')) && secrets.ZYRO_PLATFORM_COOKIES_PART_1) || '' }}
+          ZYRO_PLATFORM_COOKIES_PART_2: ${{ (((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')) && secrets.ZYRO_PLATFORM_COOKIES_PART_2) || '' }}
         run: python scripts/platform_smoke.py --enforce
 
       - name: Upload live provider smoke report
