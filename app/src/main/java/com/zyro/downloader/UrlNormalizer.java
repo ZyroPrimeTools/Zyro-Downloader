@@ -72,6 +72,14 @@ public final class UrlNormalizer {
     public static boolean needsRedirectResolution(String url) {
         if (url == null) return false;
         String h = hostOf(url).toLowerCase(Locale.US);
+        if (isHostOrSubdomain(h, "instagram.com")) {
+            String path = "";
+            try { path = new URL(url).getPath().toLowerCase(Locale.US); }
+            catch (Exception ignored) { }
+            // Instagram share links are intermediate landing pages; resolve
+            // them to the canonical reel/post before extraction.
+            if (path.startsWith("/share/")) return true;
+        }
         return h.equals("fb.watch") || isHostOrSubdomain(h, "facebook.com")
             || isHostOrSubdomain(h, "tiktok.com") || h.equals("youtu.be")
             || h.equals("t.co") || h.equals("pin.it") || h.equals("dai.ly")
