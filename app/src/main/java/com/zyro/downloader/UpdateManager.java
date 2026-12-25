@@ -598,16 +598,32 @@ public final class UpdateManager {
             rel.releaseNotes = root.optString("body", "");
             JSONArray assets = root.optJSONArray("assets");
             if (assets != null) {
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject a = assets.optJSONObject(i);
-                    if (a == null) continue;
-                    String name = a.optString("name", "").toLowerCase(Locale.US);
-                    if (!name.endsWith(".apk")) continue;
-                    rel.apkUrl = a.optString("browser_download_url", "");
-                    rel.sizeBytes = a.optLong("size", -1);
-                    // Prefer a checksums asset when the release ships one.
-                    if (name.contains("sha256") || name.contains("checksum")) continue;
-                    break;
+                // Select the APK matching this device's native ABI. Never install an
+                // arm64-only package on an x86_64 device (or vice versa).
+                String[] supportedAbis = Build.SUPPORTED_ABIS;
+                for (String abi : supportedAbis) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(Locale.US);
+                        if (!name.endsWith(".apk") || !name.contains(abi.toLowerCase(Locale.US))) continue;
+                        rel.apkUrl = a.optString("browser_download_url", "");
+                        rel.sizeBytes = a.optLong("size", -1);
+                        break;
+                    }
+                    if (!rel.apkUrl.isEmpty()) break;
+                }
+                // Backward compatibility with older releases that contain one universal APK.
+                if (rel.apkUrl.isEmpty()) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(Locale.US);
+                        if (!name.endsWith(".apk") || name.contains("arm64-v8a") || name.contains("x86_64")) continue;
+                        rel.apkUrl = a.optString("browser_download_url", "");
+                        rel.sizeBytes = a.optLong("size", -1);
+                        break;
+                    }
                 }
                 // Optional checksums.txt asset: "<sha256>  <filename>".
                 for (int i = 0; i < assets.length(); i++) {
