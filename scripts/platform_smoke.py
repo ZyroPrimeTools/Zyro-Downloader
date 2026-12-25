@@ -470,7 +470,7 @@ def main():
                     or fields[3] not in ("TRUE", "FALSE")
                     or not fields[4].isdigit()
                     or not fields[5]
-                    or "\\\\n" in fields[0]
+                    or "\\n" in fields[0]
                 ):
                     raise ValueError("Netscape cookie row failed structural validation")
             cookie_bytes = cookie_text.encode("utf-8")
