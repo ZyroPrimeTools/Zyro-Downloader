@@ -2,7 +2,7 @@ name: Build APK
 
 on:
   push:
-    branches: [main, 'feature/v1.6.14-below-title-format-ui']
+    branches: [main, 'feature/v1.6.14-below-title-format-ui', 'work/apk-size-optimization-v1.6.15']
     tags: ["v*"]
   pull_request:
     branches: [main]
