@@ -56,7 +56,13 @@ jobs:
           python -m pip install --disable-pip-version-check "yt-dlp[default,curl-cffi]==2026.12.12" certifi==2026.11.20
           yt-dlp --list-impersonate-targets
           python -c "import curl_cffi; print('curl_cffi import: OK')"
-          yt-dlp --list-impersonate-targets | grep -Eiq '^ *Chrome([[:space:]]|$)'
+          TARGET_VERSION="$(yt-dlp --list-impersonate-targets | awk '$1 ~ /^Chrome-[0-9]+$/ && $2 == "Windows-10" {sub(/^Chrome-/, "", $1); print $1}' | sort -nr | head -n1)"
+          if [ -z "$TARGET_VERSION" ]; then
+            TARGET_VERSION="$(yt-dlp --list-impersonate-targets | awk '$1 ~ /^Chrome-[0-9]+$/ {sub(/^Chrome-/, "", $1); print $1}' | sort -nr | head -n1)"
+          fi
+          test -n "$TARGET_VERSION" || { echo "No Chrome curl_cffi impersonation target is available"; exit 1; }
+          echo "ZYRO_IMPERSONATE_TARGET=chrome-$TARGET_VERSION" >> "$GITHUB_ENV"
+          echo "Selected available Chrome impersonation target: chrome-$TARGET_VERSION"
 
       - name: Live public-link smoke test for Facebook, Instagram, TikTok and X
         id: platform_smoke
