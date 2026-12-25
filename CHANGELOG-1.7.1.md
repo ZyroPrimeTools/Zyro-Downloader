@@ -3,7 +3,7 @@
 ## Android extractor runtime proof of concept
 
 - Upgrade the embedded Chaquopy runtime to 17.2.0 and Python 3.15.
-- Add the published Android ARM64 `curl-cffi` 0.17.1 wheel as an architecture-marked optional dependency. x86_64 intentionally retains yt-dlp's default networking backend until an Android x86_64 wheel is available.
+- Add an opt-in Chaquopy ARM64 `curl-cffi` 0.17.1 packaging probe. CI has identified that the required `cffi>=2.1.1` Android wheel is currently unavailable from the configured Chaquopy Python 3.15 index, so normal APK builds keep curl-cffi disabled and use yt-dlp's default urllib backend on both ABIs until that dependency is supplied.
 - Expose embedded Python, yt-dlp, curl_cffi import/version, and impersonation API diagnostics through the Android yt-dlp bridge.
 - Keep the APK build workflow artifact-only; release publishing is moved to the guarded release workflow.
 
