@@ -1,6 +1,8 @@
+import com.zyro.downloader.Analyzer;
 import com.zyro.downloader.Dash;
 import com.zyro.downloader.Hls;
 import com.zyro.downloader.LinkLogic;
+import com.zyro.downloader.UrlNormalizer;
 import com.zyro.downloader.ProviderResolver;
 import com.zyro.downloader.DownloadErrorMapper;
 import com.zyro.downloader.YtDlpOptionPolicy;
@@ -41,6 +43,14 @@ public class LinkLogicTest {
         check("youtu.be platform", LinkLogic.platformName("https://youtu.be/x"), "YouTube");
         check("instagram platform", LinkLogic.platformName("https://instagram.com/reel/x"), "Instagram");
         check("x platform", LinkLogic.platformName("https://x.com/user/status/1"), "X");
+        check("TikTok Referer retains exact post URL",
+            UrlNormalizer.platformReferer("https://www.tiktok.com/@creator/video/123?lang=en#fragment"),
+            "https://www.tiktok.com/@creator/video/123?lang=en");
+        check("Facebook Referer retains reel URL",
+            UrlNormalizer.platformReferer("https://www.facebook.com/reel/123/"),
+            "https://www.facebook.com/reel/123/");
+        check("unknown host cannot become platform Referer",
+            UrlNormalizer.platformReferer("https://evil.example/post/1"), "");
         check("direct host not platform", LinkLogic.platformName("https://example.com/a.mp4"), null);
         check("fake youtube subdomain trick",
             LinkLogic.platformName("https://youtube.com.evil.com/a.mp4"), null);
@@ -198,6 +208,21 @@ public class LinkLogicTest {
         check("dash mime detect", Dash.isDashMime("application/dash+xml"), true);
         check("dash duration parse", Math.round(Dash.parseDuration("PT1H2M3.5S")), 3724L);
 
+        String encodedReferer = Analyzer.attachReferer("Original", "https://www.facebook.com/reel/123/");
+        check("queue preserves original platform Referer",
+            Analyzer.refererFromExtra(encodedReferer), "https://www.facebook.com/reel/123/");
+        check("non-platform queue extras have no Referer",
+            Analyzer.refererFromExtra("Original"), "");
+
+        // Canonical URL recovery from short-link landing pages.
+        check("TikTok canonical URL recovered",
+            UrlNormalizer.canonicalFromHtml("https://vt.tiktok.com/ZStJ2gD1t/",
+                "<link rel=\"canonical\" href=\"https://www.tiktok.com/@creator/video/123?utm_source=share\">"),
+            "https://www.tiktok.com/@creator/video/123");
+        check("cross-platform canonical URL rejected",
+            UrlNormalizer.canonicalFromHtml("https://vt.tiktok.com/ZStJ2gD1t/",
+                "<meta property=\"og:url\" content=\"https://youtube.com/watch?v=123\">"), "");
+
         // Extra direct-link handling
         check("ext query string", LinkLogic.extensionOf("https://e.com/dl?id=9&f=song.mp3"), "");
         check("kind m4a", LinkLogic.kindForExtension("m4a"), LinkLogic.AUDIO);
@@ -228,6 +253,22 @@ public class LinkLogicTest {
             DownloadErrorMapper.map("HTTP Error 503: Service Unavailable").retryable, true);
         check("HTTP 4xx does not auto retry",
             DownloadErrorMapper.map("HTTP Error 401: Unauthorized").retryable, false);
+        DownloadErrorMapper.Mapped forbidden = DownloadErrorMapper.map("ERROR: unable to download video data: HTTP Error 403: Forbidden");
+        check("HTTP 403 is not mislabeled expired", forbidden.kind, DownloadErrorMapper.Kind.REQUEST_FORBIDDEN);
+        check("HTTP 403 does not auto retry", forbidden.retryable, false);
+        check("explicit HTTP 410 is expired",
+            DownloadErrorMapper.map("HTTP Error 410: Gone").kind, DownloadErrorMapper.Kind.EXPIRED_URL);
+        DownloadErrorMapper.Mapped tikTokBlocked = DownloadErrorMapper.map(
+            "ERROR: [TikTok] 7714731020175559958: Video not available, status code 0");
+        check("TikTok status 0 is platform-blocked",
+            tikTokBlocked.kind, DownloadErrorMapper.Kind.PLATFORM_BLOCKED);
+        check("TikTok status 0 is not blindly retried", tikTokBlocked.retryable, false);
+        DownloadErrorMapper.Mapped instagramLimited = DownloadErrorMapper.map(
+            "[Instagram] Requested content is not available, rate-limit reached or login required");
+        check("Instagram rate-limit wording is recognized",
+            instagramLimited.kind, DownloadErrorMapper.Kind.RATE_LIMITED);
+        check("ambiguous Instagram rate-limit is not hammered",
+            instagramLimited.retryable, false);
         check("bot check is not a network retry",
             DownloadErrorMapper.map("Sign in to confirm you're not a bot").retryable, false);
 

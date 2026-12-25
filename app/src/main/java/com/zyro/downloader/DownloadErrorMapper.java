@@ -19,7 +19,7 @@ public final class DownloadErrorMapper {
         STORAGE_READ_ONLY, PERMISSION_DENIED, NO_SPACE,
         EXTRACTOR_OUTDATED, NETWORK, NO_ACTIVE_NETWORK, NETWORK_UNVALIDATED,
         NETWORK_UNREACHABLE, DNS_FAILURE, NETWORK_TIMEOUT, HTTP_ERROR, RATE_LIMITED,
-        EXPIRED_URL, LOGIN_REQUIRED, DRM_PROTECTED,
+        REQUEST_FORBIDDEN, PLATFORM_BLOCKED, EXPIRED_URL, LOGIN_REQUIRED, DRM_PROTECTED,
         REMOVED_OR_404, GEO_BLOCKED, UNKNOWN
     }
 
@@ -28,7 +28,8 @@ public final class DownloadErrorMapper {
     public static final String KIND_NO_SPACE = "NO_SPACE";
     public static final String KIND_EXTRACTOR_OUTDATED = "EXTRACTOR_OUTDATED";
     public static final String KIND_NETWORK_TIMEOUT = "NETWORK_TIMEOUT";
-    public static final String KIND_HTTP_403_EXPIRED = "HTTP_403_EXPIRED";
+    public static final String KIND_HTTP_403_EXPIRED = "HTTP_403_EXPIRED"; // Legacy debug label; generic 403 is no longer treated as expiry.
+    public static final String KIND_REQUEST_FORBIDDEN = "REQUEST_FORBIDDEN";
     public static final String KIND_LOGIN_REQUIRED = "LOGIN_REQUIRED";
     public static final String KIND_DRM_PROTECTED = "DRM_PROTECTED";
     public static final String KIND_REMOVED_OR_404 = "REMOVED_OR_404";
@@ -62,7 +63,9 @@ public final class DownloadErrorMapper {
                 case NETWORK_UNREACHABLE: return "NETWORK_UNREACHABLE";
                 case DNS_FAILURE: return "DNS_FAILURE";
                 case NETWORK_TIMEOUT: return "NETWORK_TIMEOUT";
-                case EXPIRED_URL: return KIND_HTTP_403_EXPIRED;
+                case REQUEST_FORBIDDEN: return KIND_REQUEST_FORBIDDEN;
+                case PLATFORM_BLOCKED: return "PLATFORM_BLOCKED";
+                case EXPIRED_URL: return "EXPIRED_URL";
                 case LOGIN_REQUIRED: return KIND_LOGIN_REQUIRED;
                 case DRM_PROTECTED: return KIND_DRM_PROTECTED;
                 case REMOVED_OR_404: return KIND_REMOVED_OR_404;
@@ -151,18 +154,44 @@ public final class DownloadErrorMapper {
                 tech, false);
         }
 
-        // Expired CDN links: caller re-resolves once, then retries.
-        if (lower.contains("403") || lower.contains("410") || lower.contains("expired")
-                || lower.contains("forbidden")) {
-            return new Mapped(Kind.EXPIRED_URL,
-                "This download link has expired. Getting a fresh link and retrying…",
-                tech, true);
+        // TikTok commonly reports status code 0 when its extractor request is blocked.
+        if (lower.contains("[tiktok]") && lower.contains("status code 0")
+                && lower.contains("video not available")) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "TikTok did not expose a playable stream to this extractor request. The link may still open in the TikTok app; wait and retry later if the post is public.",
+                tech, false);
         }
 
-        if (lower.contains("429") || lower.contains("rate limit") || lower.contains("too many requests")) {
+        // Instagram's generic error combines rate-limit and login possibilities.
+        // Do not hammer the platform with automatic retries for this ambiguous state.
+        if (lower.contains("rate-limit") || lower.contains("rate limit reached")
+                || lower.contains("requested content is not available, rate")) {
+            return new Mapped(Kind.RATE_LIMITED,
+                "The platform is rate-limiting or temporarily refusing this request. Wait before trying the link again.",
+                tech, false);
+        }
+
+        if (lower.contains("429") || lower.contains("too many requests")) {
             return new Mapped(Kind.RATE_LIMITED,
                 "The platform is busy right now. Please wait a moment and try again.",
                 tech, true);
+        }
+
+        // Expiry is retryable only when the server explicitly signals it.
+        if (lower.contains("http error 410") || lower.contains("http 410")
+                || lower.contains("status code 410") || lower.contains("url has expired")
+                || lower.contains("signed url expired") || lower.contains("signature has expired")
+                || lower.contains("token expired") || lower.contains("expired media url")) {
+            return new Mapped(Kind.EXPIRED_URL,
+                "This media URL has expired. Re-check the link to obtain a fresh stream URL.",
+                tech, true);
+        }
+
+        // HTTP 403 is a refusal, not proof that a signed URL expired.
+        if (lower.contains("403") || lower.contains("forbidden")) {
+            return new Mapped(Kind.REQUEST_FORBIDDEN,
+                "The platform refused this media request (HTTP 403). This can be caused by request restrictions, sign-in requirements, or a stale media URL; Zyro will not keep retrying the same rejected request.",
+                tech, false);
         }
 
         if (lower.contains("404") || lower.contains("not found") || lower.contains("video unavailable")
