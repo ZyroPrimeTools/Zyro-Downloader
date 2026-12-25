@@ -445,7 +445,7 @@ def main():
             # Some secret-generation flows preserve escaped line endings as
             # literal backslash-n text. Normalize only those line delimiters.
             cookie_text = cookie_text.replace("\\r\\n", "\n").replace("\\r", "\n")
-            cookie_text = re.sub(r"(?m)\\\\n(?=[.#A-Za-z0-9])", "\n", cookie_text)
+            cookie_text = re.sub(r"(?m)\\n(?=[.#A-Za-z0-9])", "\n", cookie_text)
             cookie_text = cookie_text.replace("\r\n", "\n").replace("\r", "\n")
             lines = cookie_text.splitlines()
             if not cookie_text.strip() or not any(
