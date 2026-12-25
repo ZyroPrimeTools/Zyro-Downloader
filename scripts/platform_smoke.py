@@ -443,7 +443,7 @@ def exception_diagnostics(exc, provider=None):
         frame_nodes.append(tb.tb_frame)
         tb = tb.tb_next
 
-    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target", "self"}
+    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target", "self", "body", "response_body", "response_data", "content", "text"}
     locals_out = {}
     response = None
     body_preview = None
@@ -459,6 +459,10 @@ def exception_diagnostics(exc, provider=None):
                 summary = safe_response_summary(local_values[name], provider=provider)
                 if summary and (summary.get("status") is not None or summary.get("headers")):
                     response = summary
+            if name == "status" and response is None:
+                status_value = local_values[name]
+                if isinstance(status_value, (str, int, float)) and not isinstance(status_value, bool):
+                    response = {"status": status_value, "headers": {}}
             if body_preview is None and name in (
                 "body", "data", "response_body", "response_data", "content", "text"
             ):
