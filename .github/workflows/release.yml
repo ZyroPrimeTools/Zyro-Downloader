@@ -1,4 +1,4 @@
-name: Manual Release
+name: Automatic Main Release
 
 on:
   push:
@@ -74,6 +74,9 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
+      - name: Install ELF inspection tools
+        run: sudo apt-get update && sudo apt-get install -y binutils
+
       - name: Install SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
@@ -96,6 +99,10 @@ jobs:
           fi
 
           test -n "$APP_VERSION"
+          if [ "$APP_VERSION" != "1.7.1" ]; then
+            echo "This workflow only publishes the approved v1.7.1 release; found $APP_VERSION"
+            exit 1
+          fi
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Verify changelog exists
@@ -125,6 +132,9 @@ jobs:
 
       - name: Build release APK
         run: ./build-apk.sh
+
+      - name: Hard-verify ARM64 curl-cffi packages and native ELF dependencies
+        run: python scripts/verify_android_python_runtime.py
 
       - name: Upload tested APK artifact
         uses: actions/upload-artifact@v4
