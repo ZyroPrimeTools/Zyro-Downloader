@@ -75,7 +75,11 @@ public final class UrlNormalizer {
     public static boolean isTikTokMediaUrl(String url) {
         if (url == null || !"TikTok".equalsIgnoreCase(LinkLogic.platformName(url))) return false;
         try {
-            String path = new URL(url).getPath().toLowerCase(Locale.US);
+            URL parsed = new URL(url);
+            String host = parsed.getHost().toLowerCase(Locale.US);
+            String path = parsed.getPath().toLowerCase(Locale.US);
+            if ((host.equals("vm.tiktok.com") || host.equals("vt.tiktok.com"))
+                    && path.matches("/[a-z0-9]+/?")) return true;
             return path.matches("/@[^/]+/video/\\d+/?")
                 || path.matches("/share/video/\\d+/?")
                 || path.matches("/t/[a-z0-9]+/?")
