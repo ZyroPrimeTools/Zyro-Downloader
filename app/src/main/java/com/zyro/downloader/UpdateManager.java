@@ -229,6 +229,10 @@ public final class UpdateManager {
                 pollNow(ctx);
                 return activeDownloadId;
             }
+            if (activeDownloadId > 0 && !ver.equals(activeVersion)) {
+                lastStartError = "Another Zyro update download is already being tracked. Cancel or finish it before starting a different version.";
+                return -1;
+            }
             String fileName = apkFileName(ver);
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(rel.apkUrl));
             req.setTitle("Zyro Downloader v" + ver);
@@ -381,7 +385,12 @@ public final class UpdateManager {
         Cursor c = null;
         try {
             c = dm.query(new DownloadManager.Query().setFilterById(id));
-            if (c == null || !c.moveToFirst()) return;
+            if (c == null || !c.moveToFirst()) {
+                String ver = activeVersion;
+                clearActive(ctx);
+                notifyFailed(ver, "Android Download Manager no longer has this update task. Start the update download again.");
+                return;
+            }
             int status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
             long done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
             long total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
