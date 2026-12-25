@@ -29,11 +29,42 @@ def run_readelf(readelf, flag, path):
     return proc.stdout
 
 
+def expand_archive(raw, prefix, depth=0):
+    """Read Chaquopy archives recursively; .imy files are ZIP containers."""
+    if depth > 4:
+        raise RuntimeError(f"Chaquopy archive nesting exceeds safety limit at {prefix}")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            result = {}
+            for name in archive.namelist():
+                if name.endswith("/"):
+                    continue
+                data = archive.read(name)
+                full_name = f"{prefix}!/{name}"
+                result[full_name] = data
+                if name.lower().endswith((".imy", ".zip")) and data[:4] == b"PK\\x03\\x04":
+                    result.update(expand_archive(data, full_name, depth + 1))
+            return result
+    except zipfile.BadZipFile:
+        return {prefix: raw}
+
+
 def archive_entries(apk, member):
     with zipfile.ZipFile(apk) as outer:
         raw = outer.read(member)
-    with zipfile.ZipFile(io.BytesIO(raw)) as inner:
-        return {name: inner.read(name) for name in inner.namelist() if not name.endswith("/")}
+    return expand_archive(raw, member)
+
+
+def selected_requirement_archives(apk, abi):
+    with zipfile.ZipFile(apk) as outer:
+        return {
+            name: outer.read(name)
+            for name in outer.namelist()
+            if name.endswith(".imy") and (
+                name.endswith("requirements-common.imy")
+                or name.endswith(f"requirements-{abi}.imy")
+            )
+        }
 
 
 def extract_so_payload(apk, temp, abi):
@@ -42,15 +73,11 @@ def extract_so_payload(apk, temp, abi):
         for name in outer.namelist():
             if name.endswith(".so"):
                 payload[name] = outer.read(name)
-            elif name.endswith(".imy") and (
-                name.endswith("requirements-common.imy")
-                or name.endswith(f"requirements-{abi}.imy")
-            ):
-                try:
-                    payload.update({f"{name}!/{k}": v for k, v in archive_entries(apk, name).items()
-                                    if k.endswith(".so")})
-                except zipfile.BadZipFile:
-                    continue
+    for archive_name, raw in selected_requirement_archives(apk, abi).items():
+        payload.update({
+            name: data for name, data in expand_archive(raw, archive_name).items()
+            if name.lower().endswith(".so")
+        })
     paths = {}
     for index, (name, raw) in enumerate(payload.items()):
         path = temp / f"{index}_{Path(name.split('!/')[-1]).name}"
@@ -125,14 +152,22 @@ def verify_arm64(apk, readelf):
         raise RuntimeError(f"{apk}: missing Chaquopy common/ARM64 requirements archive")
     common_files = archive_entries(apk, common)
     arm_files = archive_entries(apk, arm)
-    if not any(n.startswith("yt_dlp/") for n in common_files):
-        raise RuntimeError(f"{apk}: yt-dlp package missing")
+    all_files = {**common_files, **arm_files}
+    if not any(re.search(r"(^|!/)yt_dlp/__init__\\.py$", n) for n in all_files):
+        raise RuntimeError(
+            f"{apk}: yt-dlp package missing; matching entries: "
+            f"{[n for n in all_files if 'yt_dlp' in n.lower()][:80]}"
+        )
     handler_sources = [
-        data for name, data in common_files.items()
-        if name.endswith("yt_dlp/networking/_curlcffi.py")
+        data for name, data in all_files.items()
+        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\\.py$", name)
     ]
     if not handler_sources:
-        raise RuntimeError(f"{apk}: yt-dlp curl_cffi request-handler source missing")
+        matches = [n for n in all_files if "curlcffi" in n.lower() or "yt_dlp/networking" in n.lower()]
+        raise RuntimeError(
+            f"{apk}: yt-dlp curl_cffi request-handler source missing from common+ARM64 "
+            f"Chaquopy archives; related entries: {matches[:120]}"
+        )
     handler_source = handler_sources[0].decode("utf-8", "replace")
     for marker in ("@register_rh", "class CurlCFFIRH", "BROWSER_TARGETS"):
         if marker not in handler_source:
@@ -141,11 +176,11 @@ def verify_arm64(apk, readelf):
         raise RuntimeError(f"{apk}: yt-dlp runtime does not expose Chrome 152 target")
     print(f"{apk}: yt-dlp CurlCFFIRH registration source: PRESENT")
     print(f"{apk}: yt-dlp Chrome 152 target source: PRESENT")
-    package_files = set(common_files) | set(arm_files)
-    print(f"{apk}: common/ARM64 cffi/curl-related entries: {[n for n in package_files if 'cffi' in n.lower() or 'curl' in n.lower()][:100]}")
+    package_files = set(all_files)
+    print(f"{apk}: common/ARM64 cffi/curl-related entries: {[n for n in package_files if 'cffi' in n.lower() or 'curl' in n.lower()][:160]}")
     required = {
-        "curl_cffi Python package": any("/curl_cffi/" in ("/" + n) for n in package_files),
-        "cffi Python package": any("/cffi/" in ("/" + n) for n in package_files),
+        "curl_cffi Python package": any(re.search(r"(^|!/)curl_cffi/", n) for n in package_files),
+        "cffi Python package": any(re.search(r"(^|!/)cffi/", n) for n in package_files),
         "_cffi_backend native extension": any("_cffi_backend" in n and n.endswith(".so") for n in arm_files),
         "curl-cffi wrapper native extension": any("curl_cffi" in n and n.endswith(".so") for n in arm_files),
     }
