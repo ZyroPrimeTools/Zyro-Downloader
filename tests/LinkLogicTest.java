@@ -198,6 +198,15 @@ public class LinkLogicTest {
         check("dash mime detect", Dash.isDashMime("application/dash+xml"), true);
         check("dash duration parse", Math.round(Dash.parseDuration("PT1H2M3.5S")), 3724L);
 
+        // Canonical URL recovery from short-link landing pages.
+        check("TikTok canonical URL recovered",
+            UrlNormalizer.canonicalFromHtml("https://vt.tiktok.com/ZStJ2gD1t/",
+                "<link rel=\"canonical\" href=\"https://www.tiktok.com/@creator/video/123?is_from_webapp=1\">"),
+            "https://www.tiktok.com/@creator/video/123");
+        check("cross-platform canonical URL rejected",
+            UrlNormalizer.canonicalFromHtml("https://vt.tiktok.com/ZStJ2gD1t/",
+                "<meta property=\"og:url\" content=\"https://youtube.com/watch?v=123\">"), "");
+
         // Extra direct-link handling
         check("ext query string", LinkLogic.extensionOf("https://e.com/dl?id=9&f=song.mp3"), "");
         check("kind m4a", LinkLogic.kindForExtension("m4a"), LinkLogic.AUDIO);
