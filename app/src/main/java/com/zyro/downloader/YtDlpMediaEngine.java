@@ -1069,7 +1069,8 @@ public final class YtDlpMediaEngine {
             if (f == null) continue;
             String ext = f.optString("ext", "");
             if (PlayableMediaPolicy.isPlayableAudioVideo(
-                    ext, f.optString("vcodec", "none"), f.optString("acodec", "none"))) return true;
+                    f.optString("url", ""), ext,
+                    f.optString("vcodec", "none"), f.optString("acodec", "none"))) return true;
         }
         return false;
     }
