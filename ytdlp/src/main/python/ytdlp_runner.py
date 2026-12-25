@@ -53,8 +53,12 @@ def runtime_diagnostics():
         for target in ("chrome-152", "chrome", "chrome-150", "safari"):
             try:
                 parsed = ImpersonateTarget.from_str(target)
+                supported = any(
+                    parsed in supported_target
+                    for supported_target in CurlCFFIRH._SUPPORTED_IMPERSONATE_TARGET_MAP
+                )
                 result["impersonate_target_checks"][target] = (
-                    "parsed" if parsed is not None else "unavailable"
+                    "supported" if parsed is not None and supported else "unsupported"
                 )
             except Exception as exc:
                 result["impersonate_target_checks"][target] = (
@@ -228,10 +232,15 @@ def execute_debug(url, output_template, cli_flags,
 def _apply_provider_impersonation(url, opts):
     """Require curl_cffi browser impersonation for TikTok and Instagram URLs."""
     from urllib.parse import urlsplit
-    host = (urlsplit(str(url)).hostname or "").lower()
+    parsed_url = urlsplit(str(url))
+    host = (parsed_url.hostname or "").lower()
+    path = (parsed_url.path or "").lower()
     required = (
-        host == "tiktok.com" or host.endswith(".tiktok.com")
-        or host == "instagram.com" or host.endswith(".instagram.com")
+        (host == "tiktok.com" or host.endswith(".tiktok.com"))
+        and ("/video/" in path or path.startswith("/t/") or path.startswith("/share/video/"))
+    ) or (
+        (host == "instagram.com" or host.endswith(".instagram.com"))
+        and path.startswith("/reel/")
     )
     if not required:
         return
@@ -240,7 +249,10 @@ def _apply_provider_impersonation(url, opts):
         from yt_dlp.networking._curlcffi import CurlCFFIRH
         from yt_dlp.networking.impersonate import ImpersonateTarget
         target = ImpersonateTarget.from_str(DEFAULT_IMPERSONATE_TARGET)
-        if target not in CurlCFFIRH._SUPPORTED_IMPERSONATE_TARGET_MAP:
+        if not any(
+            target in supported_target
+            for supported_target in CurlCFFIRH._SUPPORTED_IMPERSONATE_TARGET_MAP
+        ):
             raise RuntimeError("Required curl_cffi target unavailable: " + DEFAULT_IMPERSONATE_TARGET)
         opts["impersonate"] = [target]
     except Exception as exc:
