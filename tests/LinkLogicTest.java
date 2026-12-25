@@ -228,6 +228,22 @@ public class LinkLogicTest {
             DownloadErrorMapper.map("HTTP Error 503: Service Unavailable").retryable, true);
         check("HTTP 4xx does not auto retry",
             DownloadErrorMapper.map("HTTP Error 401: Unauthorized").retryable, false);
+        DownloadErrorMapper.Mapped forbidden = DownloadErrorMapper.map("ERROR: unable to download video data: HTTP Error 403: Forbidden");
+        check("HTTP 403 is not mislabeled expired", forbidden.kind, DownloadErrorMapper.Kind.REQUEST_FORBIDDEN);
+        check("HTTP 403 does not auto retry", forbidden.retryable, false);
+        check("explicit HTTP 410 is expired",
+            DownloadErrorMapper.map("HTTP Error 410: Gone").kind, DownloadErrorMapper.Kind.EXPIRED_URL);
+        DownloadErrorMapper.Mapped tikTokBlocked = DownloadErrorMapper.map(
+            "ERROR: [TikTok] 7714731020175559958: Video not available, status code 0");
+        check("TikTok status 0 is platform-blocked",
+            tikTokBlocked.kind, DownloadErrorMapper.Kind.PLATFORM_BLOCKED);
+        check("TikTok status 0 is not blindly retried", tikTokBlocked.retryable, false);
+        DownloadErrorMapper.Mapped instagramLimited = DownloadErrorMapper.map(
+            "[Instagram] Requested content is not available, rate-limit reached or login required");
+        check("Instagram rate-limit wording is recognized",
+            instagramLimited.kind, DownloadErrorMapper.Kind.RATE_LIMITED);
+        check("ambiguous Instagram rate-limit is not hammered",
+            instagramLimited.retryable, false);
         check("bot check is not a network retry",
             DownloadErrorMapper.map("Sign in to confirm you're not a bot").retryable, false);
 
