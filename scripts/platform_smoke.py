@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import time
 import traceback
+from datetime import datetime, timezone
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -248,6 +249,28 @@ def safe_error(exc):
 
 
 SAFE_RESPONSE_HEADERS = {"content-type", "x-request-id", "server", "cf-ray", "date"}
+TIKTOK_ALLOWED_HEADERS = {
+    "x-tt-logid", "x-tt-trace-id", "content-type", "date", "server",
+}
+
+
+def utc_timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def sanitize_url(url):
+    """Keep only scheme, host, optional port, and path; drop credentials/query/fragment."""
+    try:
+        parsed = urllib.parse.urlsplit(str(url))
+        host = parsed.hostname
+        if parsed.scheme not in ("http", "https") or not host:
+            return "[URL REDACTED]"
+        if ":" in host and not host.startswith("["):
+            host = f"[{host}]"
+        port = f":{parsed.port}" if parsed.port is not None else ""
+        return urllib.parse.urlunsplit((parsed.scheme, host + port, parsed.path, "", ""))[:500]
+    except Exception:
+        return "[URL REDACTED]"
 
 
 def sanitize_diagnostic_text(value):
@@ -274,7 +297,7 @@ def sanitize_diagnostic_text(value):
     return re.sub(r"https?://[^\s<>\"]+", strip_query, text)[:1000]
 
 
-def safe_response_summary(response):
+def safe_response_summary(response, provider=None):
     """Return only HTTP status and explicitly allowlisted response headers."""
     if response is None:
         return None
@@ -289,7 +312,8 @@ def safe_response_summary(response):
         try:
             for key, value in headers.items():
                 key = str(key).lower()
-                if key in SAFE_RESPONSE_HEADERS or key.startswith("x-rate-limit-"):
+                allowed = TIKTOK_ALLOWED_HEADERS if provider == "TikTok" else SAFE_RESPONSE_HEADERS
+                if key in allowed or (provider != "TikTok" and key.startswith("x-rate-limit-")):
                     selected[key] = sanitize_diagnostic_text(value)[:200]
         except Exception:
             pass
@@ -348,7 +372,7 @@ def safe_local_value(name, value):
     return {"type": type(value).__name__}
 
 
-def exception_diagnostics(exc):
+def exception_diagnostics(exc, provider=None):
     frames = traceback.extract_tb(exc.__traceback__)[-8:]
     tb = exc.__traceback__
     while tb is not None and tb.tb_next is not None:
@@ -368,7 +392,7 @@ def exception_diagnostics(exc):
     while current is not None and id(current) not in seen and len(chain) < 8:
         seen.add(id(current))
         entry = {"type": type(current).__name__, "module": type(current).__module__}
-        summary = safe_response_summary(current)
+        summary = safe_response_summary(current, provider=provider)
         if summary and (summary.get("status") is not None or summary.get("headers")):
             entry["response_status"] = summary.get("status")
             entry["response_headers"] = summary.get("headers", {})
@@ -458,12 +482,15 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
 
 def run_case(provider, route, url, cookiefile=None):
     started = time.time()
+    attempt_started_utc = utc_timestamp()
     resolved_url = resolve_public_share_url(provider, url)
     record = {
         "provider": provider,
         "route": route,
-        "url": url,
-        "resolved_url": resolved_url,
+        "attempt_started_utc": attempt_started_utc,
+        "test_url": sanitize_url(url),
+        "url": sanitize_url(url),
+        "resolved_url": sanitize_url(resolved_url),
         "impersonation_target": impersonation_for(provider),
         "metadata": "NOT_RUN",
         "download": "NOT_RUN",
@@ -598,7 +625,7 @@ def run_case(provider, route, url, cookiefile=None):
             record["download"] = "FAIL"
         record["error"] = safe_error(exc)
         record["failure_class"] = classify_failure(exc)
-        details = exception_diagnostics(exc)
+        details = exception_diagnostics(exc, provider=provider)
         record["exception_diagnostics"] = details
         if download_logger is not None:
             diagnostic_lines.extend(download_logger.lines[-DiagnosticLogger.MAX_LINES:])
@@ -745,6 +772,7 @@ def main():
             "complete": provider_passed == len(provider_results) - provider_skipped,
         }
     report = {
+        "generated_at_utc": utc_timestamp(),
         "yt_dlp_version": version,
         "environment": (
             "GitHub-hosted Linux runner; " +
