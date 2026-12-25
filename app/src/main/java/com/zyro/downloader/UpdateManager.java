@@ -225,6 +225,9 @@ public final class UpdateManager {
             req.setTitle("Zyro Downloader v" + ver);
             req.setDescription("App update download");
             req.setMimeType("application/vnd.android.package-archive");
+            // Use GitHub's release-asset API endpoint instead of the browser's
+            // /releases/download/ redirect path, which can intermittently 504.
+            req.addRequestHeader("Accept", "application/octet-stream");
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setAllowedOverMetered(true);
             req.setAllowedOverRoaming(true);
@@ -637,7 +640,9 @@ public final class UpdateManager {
                     if (a == null) continue;
                     String name = a.optString("name", "").toLowerCase(Locale.US);
                     if (!name.endsWith(".apk")) continue;
-                    rel.apkUrl = a.optString("browser_download_url", "");
+                    // The API asset endpoint supports Accept: application/octet-stream
+                    // and avoids the separate github.com release-download redirect.
+                    rel.apkUrl = a.optString("url", "");
                     rel.sizeBytes = a.optLong("size", -1);
                     // Prefer a checksums asset when the release ships one.
                     if (name.contains("sha256") || name.contains("checksum")) continue;
