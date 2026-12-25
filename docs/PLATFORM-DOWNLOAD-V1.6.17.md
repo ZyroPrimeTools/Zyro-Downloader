@@ -1,4 +1,4 @@
-# v1.6.17 Platform Download Fixes
+# v1.6.18 Platform Download Fixes
 
 ## Scope
 
@@ -7,13 +7,13 @@ This release candidate focuses on URL resolution and truthful video/audio/image 
 ## Changes
 
 - Resolve canonical same-platform URLs from public HTML `<link rel="canonical">` and Open Graph `og:url` metadata after short-link redirect handling. Cross-platform canonical targets are rejected.
-- Use platform-specific Referer and Origin headers during metadata extraction and yt-dlp format downloads for TikTok, Instagram, Facebook, X and YouTube.
+- Use the exact recognized post URL (not only the platform home page) as Referer and its origin as Origin during metadata extraction and yt-dlp format downloads for TikTok, Instagram, Facebook, X and YouTube.
 - Treat the extractor's root `thumbnail` only as preview art. An image download option now requires an actual image format entry; a video post with only a thumbnail is reported as having no exposed stream instead of being misrepresented as an image download.
 - Read `requested_formats` when it is returned as either an object or an array.
 - Offer audio extraction from a real muxed video+audio format only when the extractor exposes no dedicated audio-only format. The video stream is removed by FFmpeg during audio conversion.
 - Classify generic HTTP 403 as a platform refusal, not an expired URL. Only explicit expiry signals such as HTTP 410 or an expired signed URL are automatically re-resolved.
 - Classify TikTok status-code-0 failures and Instagram rate-limit wording without hammering the same request through automatic retries.
-- Bump Android version to 1.6.17 / versionCode 29. Windows artifact names now follow the app version.
+- Bump Android version to 1.6.17 / versionCode 30. Windows artifact names now follow the app version.
 
 ## Test status
 
@@ -25,7 +25,7 @@ The current free `yt-dlp-android:2.0.2` dependency embeds yt-dlp 2026.06.09 and 
 
 ## Required physical-device verification
 
-Test each public sample on an ARM64 device after installing the v1.6.17 APK:
+Test each public sample on an ARM64 device after installing the v1.6.18 APK:
 
 1. TikTok short link: confirm it resolves to the canonical video URL, then test formats and download.
 2. YouTube watch/share link: test metadata, at least one video format, and audio-only output; record 403/429/expiry diagnostics.
@@ -35,3 +35,8 @@ Test each public sample on an ARM64 device after installing the v1.6.17 APK:
 6. A genuine image post: confirm an actual image format is downloadable.
 
 Do not mark platform coverage complete from compilation or metadata-only tests. Confirm successful media files open and have non-zero duration / dimensions as appropriate.
+
+
+## v1.6.18 hardening
+- Pass the exact public post URL as Referer on yt-dlp metadata and media requests. Previously the extractor used only the platform home page, which can be insufficient for post/CDN token validation.
+- Unit tests verify TikTok/Facebook post path preservation, fragment stripping, and rejection of unrecognized hosts.
