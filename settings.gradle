@@ -10,7 +10,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven { url 'https://chaquo.com/pypi-13.1/' }
+        maven { url 'https://chaquo.com/pypi-15.0/' }
     }
 }
 rootProject.name = "Zyro Downloader"
