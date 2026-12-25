@@ -80,6 +80,15 @@ public class LinkLogicTest {
         check("TikTok home redirect is not a media URL",
             UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/?_r=1"), false);
 
+        DownloadErrorMapper.Mapped facebookBlocked = DownloadErrorMapper.map(
+            "ERROR: [facebook] 123: No video found. This post may require logging in.");
+        check("Facebook hidden stream is platform blocked", facebookBlocked.kindName(), "PLATFORM_BLOCKED");
+        check("Facebook hidden stream is not automatically retried", facebookBlocked.retryable, false);
+        DownloadErrorMapper.Mapped instagramEmpty = DownloadErrorMapper.map(
+            "ERROR: [Instagram] abc: Instagram sent an empty media response.");
+        check("Instagram empty media is platform blocked", instagramEmpty.kindName(), "PLATFORM_BLOCKED");
+        check("Instagram empty media is not automatically retried", instagramEmpty.retryable, false);
+
         check("X broadcast URL is recognized",
             LinkLogic.platformName("https://x.com/i/broadcasts/123456"), "X");
         check("X status URL is recognized",
