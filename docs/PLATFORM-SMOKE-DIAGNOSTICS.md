@@ -9,8 +9,8 @@ The four-provider smoke runner supports optional Netscape cookie authentication.
 On a failed route, the report may include:
 
 - Up to 8 traceback frames (file basename, line, function), plus up to 8 exception-chain type/module entries (no exception messages).
-- A strict whitelist of last-frame locals; values are summarized and capped at 200 characters. The `target` local, when present, records only its class/module and impersonation tuple fields.
+- A strict whitelist of last-frame locals; values are summarized and capped at 200 characters. The `target` and request-handler `self` locals, when present, record only class/module, handler name, supported impersonation tuples, and target tuple fields.
 - Up to 50 sanitized yt-dlp log lines (each capped at 1,000 characters).
 - For Twitter/X, the effective extractor-args value, current impersonation target (`null`), and only approved response headers: `content-type`, `x-rate-limit-*`, `x-request-id`, `server`, `cf-ray`, and `date`.
 
-Cookie values, authorization values, arbitrary object representations, exception messages, response bodies, and URL query strings are not included in diagnostic snapshots. Smoke assertions, route fixtures, request headers, extractor arguments, impersonation selection, and the four-platform enforcement gate are unchanged.
+Cookie values, authorization values, arbitrary object representations, exception messages, response bodies, and URL query strings are not included in diagnostic snapshots. Smoke assertions, route fixtures, request headers, extractor arguments, impersonation selection, and the four-platform enforcement gate are unchanged. The workflow now also runs for pull requests targeting the dedicated reliability branch so this stacked diagnostics PR receives CI coverage.

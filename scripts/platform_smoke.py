@@ -307,6 +307,22 @@ def safe_local_value(name, value):
             "version": getattr(value, "version", None),
             "os": getattr(value, "os", None),
             "os_version": getattr(value, "os_version", None),
+            "value": str(value)[:200] if type(value).__name__ == "ImpersonateTarget" else None,
+        }
+    if name == "self":
+        return {
+            "type": type(value).__name__,
+            "module": type(value).__module__,
+            "handler_name": getattr(value, "RH_NAME", None),
+            "supported_targets": [
+                {
+                    "client": getattr(item, "client", None),
+                    "version": getattr(item, "version", None),
+                    "os": getattr(item, "os", None),
+                    "os_version": getattr(item, "os_version", None),
+                }
+                for item in (getattr(value, "supported_targets", ()) or ())
+            ][:40],
         }
     if name == "url":
         try:
@@ -337,7 +353,7 @@ def exception_diagnostics(exc):
     tb = exc.__traceback__
     while tb is not None and tb.tb_next is not None:
         tb = tb.tb_next
-    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target"}
+    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target", "self"}
     locals_out, response = {}, None
     if tb is not None:
         for name in sorted(allowed.intersection(tb.tb_frame.f_locals)):
