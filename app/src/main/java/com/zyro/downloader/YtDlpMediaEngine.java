@@ -244,6 +244,22 @@ public final class YtDlpMediaEngine {
             info.thumbnail = root.optString("thumbnail", "");
             info.duration = Math.max(0, root.optLong("duration", 0));
             fillFormatsAndImages(root, info.videos, info.audios, info.images);
+            if (info.videos.isEmpty() && info.audios.isEmpty() && info.images.isEmpty()
+                    && "Facebook".equalsIgnoreCase(LinkLogic.platformName(cleanUrl))
+                    && cleanUrl.toLowerCase(Locale.US).contains("/share/r/")) {
+                String directVideo = UrlNormalizer.facebookOpenGraphVideo(cleanUrl);
+                if (!directVideo.isEmpty()) {
+                    try {
+                        JSONObject videoRoot = lastJsonObject(extractMetadataJson(context, directVideo, true));
+                        if (videoRoot != null) {
+                            fillFormatsAndImages(videoRoot, info.videos, info.audios, info.images);
+                            if (info.title.isEmpty()) info.title = videoRoot.optString("title", "");
+                        }
+                    } catch (Exception ignored) {
+                        // Preserve the original share-page diagnostics if the direct stream is inaccessible.
+                    }
+                }
+            }
             if (info.videos.isEmpty() && info.audios.isEmpty() && info.images.isEmpty()) {
                 addImageOnlyFallback(url, cleanUrl, root, info.images);
             }
