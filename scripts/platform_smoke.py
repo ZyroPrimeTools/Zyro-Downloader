@@ -213,9 +213,11 @@ def classify_failure(exc):
 
 
 def impersonation_for(provider):
-    # yt-dlp accepts the generic browser family and chooses an installed version.
-    # Avoid pinning an obsolete version such as chrome-99.
-    return "chrome" if provider in ("Facebook", "TikTok") else None
+    # CI discovers the newest installed Chrome target from yt-dlp's own list.
+    # Never assume chrome-99 or a generic alias exists on the runner.
+    if provider in ("Facebook", "TikTok"):
+        return os.environ.get("ZYRO_IMPERSONATE_TARGET") or None
+    return None
 
 
 def safe_error(exc):
