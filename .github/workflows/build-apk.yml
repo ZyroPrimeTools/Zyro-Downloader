@@ -49,9 +49,9 @@ jobs:
         id: app_version
         shell: bash
         run: |
-          APP_VERSION=\"$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+\\\"([^\\\"]+)\\\".*/\\1/')\"
-          test -n \"$APP_VERSION\"
-          echo \"value=$APP_VERSION\" >> \"$GITHUB_OUTPUT\"
+          APP_VERSION="$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\\1/')"
+          test -n "$APP_VERSION"
+          echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Build release APK
         run: ./build-apk.sh
@@ -68,8 +68,8 @@ jobs:
         env:
           APP_VERSION: ${{ steps.app_version.outputs.value }}
         run: |
-          if git ls-remote --exit-code --tags origin \"refs/tags/v${APP_VERSION}\" >/dev/null 2>&1; then
-            echo \"Release tag v${APP_VERSION} already exists. Bump versionName/versionCode before merging another release.\" >&2
+          if git ls-remote --exit-code --tags origin "refs/tags/v${APP_VERSION}" >/dev/null 2>&1; then
+            echo "Release tag v${APP_VERSION} already exists. Bump versionName/versionCode before merging another release." >&2
             exit 1
           fi
 
