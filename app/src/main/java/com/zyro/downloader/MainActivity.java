@@ -797,11 +797,13 @@ public class MainActivity extends Activity {
         if (!selectMode) {
             if (!Db.COMPLETED.equals(it.status)) {
                 boolean running = Db.DOWNLOADING.equals(it.status) || Db.QUEUED.equals(it.status);
-                String label = running ? "Pause" : Db.PAUSED.equals(it.status) ? "Resume" : "Retry";
+                boolean paused = Db.PAUSED.equals(it.status);
+                String label = running ? "Pause" : paused ? "Resume" : "Retry";
                 Button act = chip(label, false);
                 act.setOnClickListener(v -> {
                     if (running) pauseItem(it);
-                    else resumeItem(it);
+                    else if (paused) resumeItem(it);
+                    else retryItem(it);
                 });
                 row.addView(act);
             }
@@ -870,10 +872,27 @@ public class MainActivity extends Activity {
 
     private void resumeItem(Db.Item it) {
         Db.Item fresh = db.getItem(it.id);
-        if (fresh == null) return;
-        if (Db.CANCELLED.equals(fresh.status)) fresh.downloaded = 0;
+        if (fresh == null || !Db.PAUSED.equals(fresh.status)) return;
         fresh.status = Db.QUEUED;
         fresh.error = "";
+        db.update(fresh);
+        DownloadService.start(this, fresh.id);
+        refreshList(true);
+    }
+
+    /** Manual retry is distinct from pause/resume: failed/cancelled jobs start a fresh attempt. */
+    private void retryItem(Db.Item it) {
+        Db.Item fresh = db.getItem(it.id);
+        if (fresh == null || Db.COMPLETED.equals(fresh.status)
+                || Db.DOWNLOADING.equals(fresh.status) || Db.QUEUED.equals(fresh.status)) return;
+        if (Db.CANCELLED.equals(fresh.status)) {
+            fresh.downloaded = 0;
+            fresh.total = -1;
+        }
+        fresh.status = Db.QUEUED;
+        fresh.error = "";
+        fresh.debug = "";
+        fresh.speed = 0;
         db.update(fresh);
         DownloadService.start(this, fresh.id);
         refreshList(true);
@@ -897,7 +916,11 @@ public class MainActivity extends Activity {
             sheetRow(box, "Pause", false, () -> pauseItem(it));
             sheetRow(box, "Cancel download", true, () -> confirmCancel(it));
         } else {
-            sheetRow(box, Db.PAUSED.equals(it.status) ? "Resume" : "Retry", false, () -> resumeItem(it));
+            if (Db.PAUSED.equals(it.status)) {
+                sheetRow(box, "Resume", false, () -> resumeItem(it));
+            } else {
+                sheetRow(box, "Retry download", false, () -> retryItem(it));
+            }
         }
         if (it.debug != null && !it.debug.trim().isEmpty()) {
             addDebugDetails(box, it.debug);
