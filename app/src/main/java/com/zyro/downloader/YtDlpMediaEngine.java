@@ -1092,8 +1092,8 @@ public final class YtDlpMediaEngine {
     }
 
     private static final String BROWSER_UA =
-        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36";
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
 
     /** Best-effort removal of orphan fragment/part files for one job prefix. */
     private static void cleanupPartFiles(File dir, String prefix) {
@@ -1211,12 +1211,11 @@ public final class YtDlpMediaEngine {
         }
         setPythonItem(options, "http_headers", headers);
 
-        PyObject module = python.getModule("yt_dlp");
-        PyObject downloader = module.get("YoutubeDL").call(options);
-        PyObject result = downloader.callAttr("extract_info", url, Boolean.FALSE);
-        if (result == null || "None".equals(result.toString())) return "";
-        PyObject safe = downloader.callAttr("sanitize_info", result);
-        return python.getModule("json").callAttr("dumps", safe).toJava(String.class);
+        // Route metadata through the same Python policy layer as real downloads.
+        // The old direct YoutubeDL call bypassed curl_cffi impersonation on Android.
+        PyObject runner = python.getModule("ytdlp_runner");
+        PyObject result = runner.callAttr("extract_metadata_json", url, options);
+        return result == null ? "" : result.toJava(String.class);
     }
 
     private static void setPythonItem(PyObject dict, String key, Object value) {
