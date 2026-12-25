@@ -36,13 +36,16 @@ def archive_entries(apk, member):
         return {name: inner.read(name) for name in inner.namelist() if not name.endswith("/")}
 
 
-def extract_so_payload(apk, temp):
+def extract_so_payload(apk, temp, abi):
     payload = {}
     with zipfile.ZipFile(apk) as outer:
         for name in outer.namelist():
             if name.endswith(".so"):
                 payload[name] = outer.read(name)
-            elif name.endswith(".imy"):
+            elif name.endswith(".imy") and (
+                name.endswith("requirements-common.imy")
+                or name.endswith(f"requirements-{abi}.imy")
+            ):
                 try:
                     payload.update({f"{name}!/{k}": v for k, v in archive_entries(apk, name).items()
                                     if k.endswith(".so")})
@@ -59,10 +62,11 @@ def extract_so_payload(apk, temp):
 def verify_elfs(apk, abi, readelf):
     expected = EXPECTED_MACHINE[abi]
     with tempfile.TemporaryDirectory(prefix="zyro-elf-") as td:
-        paths = extract_so_payload(apk, Path(td))
+        paths = extract_so_payload(apk, Path(td), abi)
         if not paths:
             raise RuntimeError(f"{apk}: no native shared libraries found")
         sonames = set()
+        soname_hashes = {}
         elf_info = {}
         curl_libs = []
         for name, path in paths.items():
@@ -73,7 +77,12 @@ def verify_elfs(apk, abi, readelf):
             dynamic = run_readelf(readelf, "-d", path)
             needed = re.findall(r"Shared library: \[(.+?)\]", dynamic)
             soname_match = re.search(r"Library soname: \[(.+?)\]", dynamic)
-            sonames.add(soname_match.group(1) if soname_match else path.name.split("_", 1)[-1])
+            soname = soname_match.group(1) if soname_match else Path(name.split("!/")[-1]).name
+            sonames.add(soname)
+            digest = __import__("hashlib").sha256(path.read_bytes()).hexdigest()
+            if soname in soname_hashes and soname_hashes[soname] != digest:
+                raise RuntimeError(f"{apk}: conflicting native libraries share SONAME {soname}")
+            soname_hashes[soname] = digest
             elf_info[name] = (path, needed)
             if "curl" in name.lower() and name.lower().endswith(".so"):
                 curl_libs.append((name, path))
