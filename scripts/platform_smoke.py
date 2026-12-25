@@ -456,7 +456,9 @@ def main():
                 raise ValueError("Secret is not a Netscape-format cookies.txt file")
             cookie_rows = [
                 line for line in lines
-                if line and not line.startswith("#")
+                if line and (
+                    not line.startswith("#") or line.startswith("#HttpOnly_")
+                )
             ]
             if not cookie_rows:
                 raise ValueError("Netscape cookie file contains no cookie rows")
