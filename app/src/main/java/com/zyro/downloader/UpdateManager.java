@@ -225,6 +225,9 @@ public final class UpdateManager {
             req.setTitle("Zyro Downloader v" + ver);
             req.setDescription("App update download");
             req.setMimeType("application/vnd.android.package-archive");
+            // Use GitHub's release-asset API endpoint instead of the browser's
+            // /releases/download/ redirect path, which can intermittently 504.
+            req.addRequestHeader("Accept", "application/octet-stream");
             req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
             req.setAllowedOverMetered(true);
             req.setAllowedOverRoaming(true);
@@ -574,16 +577,50 @@ public final class UpdateManager {
      * (vX.Y.Z) is parsed as a fallback when no version code is published.
      */
     public static Release fetchLatest(Context ctx) throws Exception {
-        prefs(ctx).edit().putLong("last_check", System.currentTimeMillis()).apply();
         if (!isOnline(ctx)) throw new Exception("No internet connection.");
-        HttpURLConnection conn = (HttpURLConnection) new URL(UPDATE_FEED_URL).openConnection();
-        conn.setConnectTimeout(15_000);
-        conn.setReadTimeout(20_000);
-        conn.setRequestProperty("User-Agent", "ZyroDownloader-Android");
-        conn.setRequestProperty("Accept", "application/vnd.github+json");
+
+        // GitHub's release API can occasionally return gateway errors.
+        // Retry transient failures with bounded exponential backoff instead
+        // of failing the user's manual update check on the first 502/503/504.
+        HttpURLConnection conn = null;
+        int code = -1;
+        Exception lastError = null;
+        for (int attempt = 0; attempt < 4; attempt++) {
+            try {
+                conn = (HttpURLConnection) new URL(UPDATE_FEED_URL).openConnection();
+                conn.setConnectTimeout(15_000);
+                conn.setReadTimeout(25_000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "ZyroDownloader-Android");
+                conn.setRequestProperty("Accept", "application/vnd.github+json");
+                code = conn.getResponseCode();
+                if (code >= 200 && code < 300) break;
+                lastError = new Exception("Update server returned HTTP " + code + ".");
+                if (code != 500 && code != 502 && code != 503 && code != 504) {
+                    throw lastError;
+                }
+            } catch (java.io.IOException e) {
+                lastError = e;
+            } finally {
+                if (conn != null && (code < 200 || code >= 300)) {
+                    conn.disconnect();
+                    conn = null;
+                }
+            }
+            if (attempt < 3) {
+                try {
+                    Thread.sleep(1000L << attempt);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new Exception("Update check was interrupted.", interrupted);
+                }
+            }
+        }
+        if (conn == null || code < 200 || code >= 300) {
+            if (lastError != null) throw lastError;
+            throw new Exception("Update server is temporarily unavailable. Please try again.");
+        }
         try {
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) throw new Exception("Update server returned HTTP " + code + ".");
             StringBuilder sb = new StringBuilder();
             try (InputStream in = conn.getInputStream()) {
                 byte[] buf = new byte[8192];
@@ -603,7 +640,9 @@ public final class UpdateManager {
                     if (a == null) continue;
                     String name = a.optString("name", "").toLowerCase(Locale.US);
                     if (!name.endsWith(".apk")) continue;
-                    rel.apkUrl = a.optString("browser_download_url", "");
+                    // The API asset endpoint supports Accept: application/octet-stream
+                    // and avoids the separate github.com release-download redirect.
+                    rel.apkUrl = a.optString("url", "");
                     rel.sizeBytes = a.optLong("size", -1);
                     // Prefer a checksums asset when the release ships one.
                     if (name.contains("sha256") || name.contains("checksum")) continue;
@@ -624,9 +663,15 @@ public final class UpdateManager {
                 }
             }
             rel.versionCode = versionCodeOf(rel.versionName);
+            if (rel.versionName.isEmpty() || rel.apkUrl.isEmpty()) {
+                throw new Exception("The latest release does not contain a downloadable APK.");
+            }
+            // Only successful checks advance the auto-check timestamp.
+            prefs(ctx.getApplicationContext()).edit()
+                .putLong("last_check", System.currentTimeMillis()).apply();
             return rel;
         } finally {
-            conn.disconnect();
+            if (conn != null) conn.disconnect();
         }
     }
 
