@@ -148,21 +148,21 @@ def verify_elfs(apk, abi, readelf):
 def verify_arm64(apk, readelf):
     with zipfile.ZipFile(apk) as outer:
         members = set(outer.namelist())
-    common = next((p for p in members if re.search(r"assets/chaquopy/requirements-common\\.(?:imy|im)$", p)), None)
-    arm = next((p for p in members if re.search(r"assets/chaquopy/requirements-arm64[-_]v8a\\.(?:imy|im)$", p)), None)
+    common = next((p for p in members if re.search(r"assets/chaquopy/requirements-common\.(?:imy|im)$", p)), None)
+    arm = next((p for p in members if re.search(r"assets/chaquopy/requirements-arm64[-_]v8a\.(?:imy|im)$", p)), None)
     if not common or not arm:
         raise RuntimeError(f"{apk}: missing Chaquopy common/ARM64 requirements archive")
     common_files = archive_entries(apk, common)
     arm_files = archive_entries(apk, arm)
     all_files = {**common_files, **arm_files}
-    if not any(re.search(r"(^|!/)yt_dlp/__init__\\.pyc?$", n) for n in all_files):
+    if not any(re.search(r"(^|!/)yt_dlp/__init__\.pyc?$", n) for n in all_files):
         raise RuntimeError(
             f"{apk}: yt-dlp package missing; matching entries: "
             f"{[n for n in all_files if 'yt_dlp' in n.lower()][:80]}"
         )
     handler_sources = [
         data for name, data in all_files.items()
-        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\\.pyc?$", name)
+        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\.pyc?$", name)
     ]
     if not handler_sources:
         matches = [n for n in all_files if "curlcffi" in n.lower() or "yt_dlp/networking" in n.lower()]
