@@ -3,6 +3,11 @@ plugins {
     id 'com.chaquo.python'
 }
 
+// curl-cffi is an opt-in packaging POC. The current Android wheel resolves,
+// but its cffi>=2.1.1 dependency is not yet available in Chaquopy's Python 3.15
+// Android wheel index. Keep normal ARM64/x86_64 APK builds working meanwhile.
+def enableCurlCffiPoc = project.hasProperty("zyroEnableCurlCffi")
+
 android {
     namespace 'dev.ffmpegkit_maintained.ytdlp'
     compileSdk 35
@@ -20,9 +25,12 @@ android {
             pip {
                 install 'yt-dlp==2026.12.12'
                 install 'certifi==2026.11.20'
-                // Android API 24+ ARM64 wheel exists for CPython 3.15.
-                // x86_64 intentionally falls back to yt-dlp's default urllib handler.
-                install 'curl-cffi==0.17.1; platform_machine == "aarch64"'
+                // Android API 24+ ARM64 wheel exists for CPython 3.15, but its
+                // cffi dependency currently has no compatible Chaquopy wheel.
+                // CI probes this opt-in path separately; standard builds stay healthy.
+                if (enableCurlCffiPoc) {
+                    install 'curl-cffi==0.17.1; platform_machine == "aarch64"'
+                }
             }
         }
     }
