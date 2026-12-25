@@ -42,7 +42,7 @@ def expand_archive(raw, prefix, depth=0):
                 data = archive.read(name)
                 full_name = f"{prefix}!/{name}"
                 result[full_name] = data
-                if name.lower().endswith((".imy", ".zip")) and data[:4] == b"PK\x03\x04":
+                if name.lower().endswith((".imy", ".im", ".zip")) and data[:4] == b"PK\x03\x04":
                     result.update(expand_archive(data, full_name, depth + 1))
             return result
     except zipfile.BadZipFile:
@@ -148,8 +148,8 @@ def verify_elfs(apk, abi, readelf):
 def verify_arm64(apk, readelf):
     with zipfile.ZipFile(apk) as outer:
         members = set(outer.namelist())
-    common = next((p for p in members if p.endswith("assets/chaquopy/requirements-common.imy")), None)
-    arm = next((p for p in members if p.endswith("assets/chaquopy/requirements-arm64-v8a.imy")), None)
+    common = next((p for p in members if re.search(r"assets/chaquopy/requirements-common\\.(?:imy|im)$", p)), None)
+    arm = next((p for p in members if re.search(r"assets/chaquopy/requirements-arm64[-_]v8a\\.(?:imy|im)$", p)), None)
     if not common or not arm:
         raise RuntimeError(f"{apk}: missing Chaquopy common/ARM64 requirements archive")
     common_files = archive_entries(apk, common)
