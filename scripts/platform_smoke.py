@@ -486,7 +486,13 @@ def install_tiktok_response_capture(ydl, capture):
     original_urlopen = ydl.urlopen
 
     def observed_urlopen(request):
-        response = original_urlopen(request)
+        try:
+            response = original_urlopen(request)
+        except Exception as exc:
+            error_response = getattr(exc, "response", None)
+            if error_response is not None:
+                capture.attach(error_response)
+            raise
         capture.attach(response)
         return response
 
