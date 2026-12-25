@@ -22,6 +22,7 @@ import zipfile
 from pathlib import Path
 
 from yt_dlp import YoutubeDL
+from yt_dlp.networking.impersonate import ImpersonateTarget
 from yt_dlp.utils import download_range_func
 
 # Desktop Chrome UA: TikTok's web extractor expects desktop browser headers.
@@ -267,7 +268,10 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
         }
         impersonate = impersonation_for(provider)
         if impersonate:
-            options["impersonate"] = impersonate
+            # YoutubeDL's Python API expects an ImpersonateTarget instance.
+            # The CLI parses strings before constructing YoutubeDL; this script
+            # calls the API directly, so perform that conversion explicitly.
+            options["impersonate"] = ImpersonateTarget.from_str(impersonate)
         if cookiefile:
             options["cookiefile"] = cookiefile
         if provider == "Twitter/X":
@@ -359,7 +363,7 @@ def run_case(provider, route, url, cookiefile=None):
         }
         impersonate = impersonation_for(provider)
         if impersonate:
-            download_opts["impersonate"] = impersonate
+            download_opts["impersonate"] = ImpersonateTarget.from_str(impersonate)
         if cookiefile:
             download_opts["cookiefile"] = cookiefile
         if provider == "Twitter/X":
