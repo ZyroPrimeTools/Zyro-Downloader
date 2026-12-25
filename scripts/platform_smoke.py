@@ -278,7 +278,7 @@ def sanitize_diagnostic_text(value):
     # Remove terminal/control sequences before redaction and log serialization.
     # Preserve LF for readable multi-line diagnostics; strip CR and all other
     # C0/C1 controls, including ESC, NUL, DEL, and ANSI escape introducers.
-    text = re.sub(r"[\\x00-\\x08\\x0b-\\x1f\\x7f-\\x9f]", "", str(value))
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", str(value))
     text = re.sub(
         r"(?im)\b(cookie|set-cookie|authorization)\s*:\s*[^\r\n]+",
         r"\1: [REDACTED]", text,
