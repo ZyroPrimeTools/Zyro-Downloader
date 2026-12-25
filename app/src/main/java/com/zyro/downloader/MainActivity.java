@@ -1025,83 +1025,208 @@ public class MainActivity extends Activity {
 
     private void showPlatformResultSheet(YtDlpMediaEngine.Info info) {
         String title = info.title == null || info.title.trim().isEmpty() ? info.provider : info.title;
-        LinearLayout box = openSheet(title);
-        String source = info.provider == null || info.provider.isEmpty() ? "Online platform" : info.provider;
-        String meta = source + "  •  Online formats detected";
-        if (info.duration > 0) meta += "  •  " + LinkLogic.formatDuration(info.duration * 1000L);
-        box.addView(ui.text(this, meta, 12, ui.muted, false));
+        LinearLayout box = openSheet("Choose format");
+        String source = info.provider == null || info.provider.trim().isEmpty() ? "Online platform" : info.provider;
+
+        // Compact preview: thumbnail first, then title and source underneath.
+        LinearLayout preview = ui.card(this);
+        preview.setPadding(dp(12), dp(12), dp(12), dp(12));
+        ImageView thumbnail = new ImageView(this);
+        thumbnail.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        thumbnail.setBackground(ui.cardBg(this));
+        thumbnail.setClipToOutline(true);
+        LinearLayout.LayoutParams imageLp = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, dp(154));
+        preview.addView(thumbnail, imageLp);
+        loadPlatformThumbnail(info.thumbnail, thumbnail);
+        preview.addView(ui.spacer(this, 9));
+        TextView titleView = ui.text(this, title == null ? "Online media" : title, 15, ui.text, true);
+        titleView.setMaxLines(2);
+        titleView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        preview.addView(titleView);
+        preview.addView(ui.spacer(this, 3));
+        preview.addView(ui.text(this, source, 12, ui.muted, false));
+        preview.addView(ui.spacer(this, 3));
+        String readyText = "Link ready" + (info.duration > 0
+            ? "  •  " + LinkLogic.formatDuration(info.duration * 1000L) : "");
+        preview.addView(ui.text(this, readyText, 12, ui.accent, true));
+        box.addView(preview);
         box.addView(ui.spacer(this, 12));
 
-        if (!info.videos.isEmpty()) {
-            box.addView(ui.text(this, "VIDEO", 14, ui.accent, true));
-            box.addView(ui.spacer(this, 6));
-            box.addView(ui.text(this,
-                "Choose one of the real video qualities returned by the platform. Separate audio is merged when needed.",
-                12, ui.muted, false));
-            for (int i = 0; i < info.videos.size(); i++) {
-                YtDlpMediaEngine.VideoOption option = info.videos.get(i);
-                Button b = i == 0 ? ui.primaryButton(this,
-                    (i == 0 ? "Best quality  •  " : "") + option.label)
-                    : ui.ghostButton(this, option.label);
-                b.setTextSize(13);
-                b.setMinHeight(dp(42));
-                b.setOnClickListener(v -> startYtDlpDownload(info, option, null));
-                LinearLayout.LayoutParams lp = ui.matchWrap();
-                lp.setMargins(0, dp(6), 0, 0);
-                box.addView(b, lp);
-            }
-            box.addView(ui.spacer(this, 16));
-        }
+        final int TAB_VIDEO = 0, TAB_AUDIO = 1, TAB_IMAGE = 2;
+        final int[] selectedTab = { !info.videos.isEmpty() ? TAB_VIDEO
+            : !info.audios.isEmpty() ? TAB_AUDIO : TAB_IMAGE };
+        final int[] selectedVideo = {0};
+        final int[] selectedAudio = {0};
+        final int[] selectedImage = {0};
+        final String[] audioFormats = {"mp3", "m4a", "wav", "opus"};
+        final String[] audioNames = {"MP3", "M4A", "WAV", "OPUS"};
+        final int[] selectedAudioFormat = {0};
 
-        if (!info.audios.isEmpty()) {
-            box.addView(ui.text(this, "AUDIO ONLY", 14, ui.accent, true));
-            box.addView(ui.spacer(this, 5));
-            box.addView(ui.text(this,
-                "Zyro Downloader fetches the platform's audio-only stream. It does not download the video for this option.",
-                12, ui.muted, false));
-            YtDlpMediaEngine.AudioOption best = info.audios.get(0);
-            box.addView(ui.spacer(this, 8));
-            box.addView(ui.text(this, best.label, 12, ui.muted, false));
-            LinearLayout formats = ui.row(this);
-            String[] names = {"MP3", "M4A", "WAV", "OPUS"};
-            String[] values = {"mp3", "m4a", "wav", "opus"};
-            for (int i = 0; i < values.length; i++) {
-                final String format = values[i];
-                Button b = ui.ghostButton(this, names[i]);
-                b.setTextSize(12);
-                b.setMinWidth(0);
-                b.setMinimumWidth(0);
-                b.setMinHeight(dp(38));
-                b.setPadding(dp(8), dp(2), dp(8), dp(2));
-                b.setOnClickListener(v -> startYtDlpDownload(info, null, format));
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
-                lp.setMargins(dp(2), dp(8), dp(2), 0);
-                formats.addView(b, lp);
-            }
-            box.addView(formats);
-        }
+        LinearLayout tabs = ui.row(this);
+        LinearLayout options = new LinearLayout(this);
+        options.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams tabLp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        String[] tabNames = {"Video", "Audio", "Image"};
+        Button[] tabButtons = new Button[3];
+        Runnable[] render = new Runnable[1];
 
-        if (!info.images.isEmpty()) {
-            box.addView(ui.spacer(this, 16));
-            box.addView(ui.text(this, "IMAGES", 14, ui.accent, true));
-            box.addView(ui.spacer(this, 5));
-            box.addView(ui.text(this,
-                "Highest resolution first. The best image is saved to Download/Zyro/Images.",
-                12, ui.muted, false));
-            for (int i = 0; i < info.images.size(); i++) {
-                YtDlpMediaEngine.ImageOption img = info.images.get(i);
-                Button b = i == 0 ? ui.primaryButton(this,
-                    (i == 0 ? "Best image  •  " : "") + img.label)
-                    : ui.ghostButton(this, img.label);
-                b.setTextSize(13);
-                b.setMinHeight(dp(42));
-                b.setOnClickListener(v -> startImageDownload(info, img));
-                LinearLayout.LayoutParams lp = ui.matchWrap();
-                lp.setMargins(0, dp(6), 0, 0);
-                box.addView(b, lp);
+        render[0] = () -> {
+            options.removeAllViews();
+            int tab = selectedTab[0];
+            for (int j = 0; j < 3; j++) {
+                boolean available = j == TAB_VIDEO ? !info.videos.isEmpty()
+                    : j == TAB_AUDIO ? !info.audios.isEmpty() : !info.images.isEmpty();
+                tabButtons[j].setEnabled(available);
+                tabButtons[j].setAlpha(available ? 1f : 0.42f);
+                tabButtons[j].setBackground(ui.buttonBg(this, j == tab));
+                tabButtons[j].setTextColor(j == tab ? Color.WHITE : ui.muted);
             }
+
+            if (tab == TAB_VIDEO) {
+                for (int i = 0; i < info.videos.size(); i++) {
+                    final int index = i;
+                    YtDlpMediaEngine.VideoOption option = info.videos.get(i);
+                    String quality = option.height > 0 ? option.height + "p"
+                        : (option.label == null || option.label.isEmpty() ? "Video" : option.label);
+                    String note = i == 0 ? "Best quality" : i == 1 ? "Recommended" : "More compatible";
+                    addFormatChoice(options, quality, note, option.size, i == selectedVideo[0], () -> {
+                        selectedVideo[0] = index;
+                        render[0].run();
+                    });
+                }
+            } else if (tab == TAB_AUDIO) {
+                for (int i = 0; i < info.audios.size(); i++) {
+                    final int index = i;
+                    YtDlpMediaEngine.AudioOption option = info.audios.get(i);
+                    String quality = option.bitrate > 0
+                        ? Math.round(option.bitrate) + " kbps" : "Best available";
+                    String note = i == 0 ? "Best audio" : "Standard";
+                    addFormatChoice(options, quality, note, option.size, i == selectedAudio[0], () -> {
+                        selectedAudio[0] = index;
+                        render[0].run();
+                    });
+                }
+                options.addView(ui.spacer(this, 8));
+                LinearLayout audioPills = ui.row(this);
+                for (int i = 0; i < audioFormats.length; i++) {
+                    final int index = i;
+                    Button format = selectedAudioFormat[0] == i
+                        ? ui.primaryButton(this, audioNames[i]) : ui.ghostButton(this, audioNames[i]);
+                    format.setTextSize(11);
+                    format.setMinWidth(0); format.setMinimumWidth(0);
+                    format.setMinHeight(dp(36)); format.setMinimumHeight(dp(36));
+                    format.setPadding(dp(5), dp(2), dp(5), dp(2));
+                    format.setOnClickListener(v -> {
+                        selectedAudioFormat[0] = index;
+                        render[0].run();
+                    });
+                    audioPills.addView(format, new LinearLayout.LayoutParams(0, dp(36), 1f));
+                    if (i < audioFormats.length - 1) audioPills.addView(gap(5));
+                }
+                options.addView(audioPills);
+            } else {
+                for (int i = 0; i < info.images.size(); i++) {
+                    final int index = i;
+                    YtDlpMediaEngine.ImageOption option = info.images.get(i);
+                    String quality = option.width > 0 && option.height > 0
+                        ? option.width + " × " + option.height : "Image";
+                    String note = i == 0 ? "Highest quality" : "Alternative";
+                    addFormatChoice(options, quality, note, option.size, i == selectedImage[0], () -> {
+                        selectedImage[0] = index;
+                        render[0].run();
+                    });
+                }
+            }
+        };
+
+        for (int i = 0; i < 3; i++) {
+            final int tab = i;
+            Button b = ui.ghostButton(this, tabNames[i]);
+            b.setTextSize(13);
+            b.setMinWidth(0); b.setMinimumWidth(0);
+            b.setMinHeight(dp(40)); b.setMinimumHeight(dp(40));
+            b.setOnClickListener(v -> {
+                selectedTab[0] = tab;
+                render[0].run();
+            });
+            tabButtons[i] = b;
+            tabs.addView(b, tabLp);
+            if (i < 2) tabs.addView(gap(6));
         }
-        sheet.show();
+        box.addView(tabs);
+        box.addView(ui.spacer(this, 10));
+        box.addView(options);
+
+        Button download = ui.liquidButton(this, "Download");
+        download.setTextSize(15);
+        download.setMinHeight(dp(50));
+        download.setOnClickListener(v -> {
+            if (selectedTab[0] == TAB_VIDEO && !info.videos.isEmpty()) {
+                startYtDlpDownload(info, info.videos.get(selectedVideo[0]), null);
+            } else if (selectedTab[0] == TAB_AUDIO && !info.audios.isEmpty()) {
+                startYtDlpDownload(info, null, audioFormats[selectedAudioFormat[0]]);
+            } else if (selectedTab[0] == TAB_IMAGE && !info.images.isEmpty()) {
+                startImageDownload(info, info.images.get(selectedImage[0]));
+            }
+        });
+        box.addView(ui.spacer(this, 10));
+        box.addView(download, ui.matchWrap());
+
+        render[0].run();
+        if (sheet != null) sheet.show();
+    }
+
+    private void addFormatChoice(LinearLayout parent, String quality, String note, long size,
+                                 boolean selected, Runnable onClick) {
+        LinearLayout row = ui.row(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(13), dp(10), dp(13), dp(10));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(15));
+        bg.setColor(selected ? (ui.dark ? 0x3320B981 : 0x1A059669) : ui.card);
+        bg.setStroke(dp(1), selected ? ui.accent : ui.border);
+        row.setBackground(bg);
+        LinearLayout textColumn = new LinearLayout(this);
+        textColumn.setOrientation(LinearLayout.VERTICAL);
+        textColumn.addView(ui.text(this, quality, 14, ui.text, true));
+        textColumn.addView(ui.spacer(this, 2));
+        textColumn.addView(ui.text(this, note, 11, ui.muted, false));
+        row.addView(textColumn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        String sizeText = size > 0 ? LinkLogic.formatSize(size) : "Size varies";
+        row.addView(ui.text(this, sizeText, 12, selected ? ui.accent : ui.muted, true));
+        row.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = ui.matchWrap();
+        lp.setMargins(0, 0, 0, dp(7));
+        parent.addView(row, lp);
+    }
+
+    private void loadPlatformThumbnail(String url, ImageView target) {
+        if (url == null || url.trim().isEmpty()) return;
+        bg.execute(() -> {
+            java.net.HttpURLConnection connection = null;
+            try {
+                java.net.URL imageUrl = new java.net.URL(url);
+                connection = (java.net.HttpURLConnection) imageUrl.openConnection();
+                connection.setConnectTimeout(8000);
+                connection.setReadTimeout(10000);
+                connection.setInstanceFollowRedirects(true);
+                connection.setRequestProperty("User-Agent", "Mozilla/5.0");
+                connection.connect();
+                if (connection.getResponseCode() >= 200 && connection.getResponseCode() < 300) {
+                    java.io.InputStream stream = connection.getInputStream();
+                    android.graphics.Bitmap bitmap;
+                    try { bitmap = android.graphics.BitmapFactory.decodeStream(stream); }
+                    finally { stream.close(); }
+                    if (bitmap != null) runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed()) target.setImageBitmap(bitmap);
+                    });
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (connection != null) connection.disconnect();
+            }
+        });
     }
 
     private void startYtDlpDownload(YtDlpMediaEngine.Info info,
