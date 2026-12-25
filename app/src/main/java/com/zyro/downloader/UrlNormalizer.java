@@ -291,6 +291,49 @@ public final class UrlNormalizer {
         return "";
     }
 
+    /** Best-effort HTTPS Open Graph image for a public Instagram post page. */
+    public static String instagramOpenGraphImage(String pageUrl) {
+        if (pageUrl == null) return "";
+        String host = hostOf(pageUrl).toLowerCase(Locale.US);
+        if (!isHostOrSubdomain(host, "instagram.com")) return "";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(pageUrl).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", DESKTOP_UA);
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) return "";
+            String type = conn.getContentType();
+            if (type == null || !type.toLowerCase(Locale.US).contains("html")) return "";
+            String html = readBounded(conn.getInputStream(), 512 * 1024);
+            java.util.regex.Matcher tags = java.util.regex.Pattern
+                .compile("(?is)<meta\\b[^>]*>").matcher(html);
+            while (tags.find()) {
+                String tag = tags.group();
+                String property = htmlAttribute(tag, "property").toLowerCase(Locale.US);
+                String name = htmlAttribute(tag, "name").toLowerCase(Locale.US);
+                if (!property.equals("og:image") && !name.equals("og:image")
+                        && !property.equals("og:image:url")) continue;
+                String candidate = decodeHtml(htmlAttribute(tag, "content"));
+                if (candidate.isEmpty()) continue;
+                URL absolute = new URL(new URL(pageUrl), candidate);
+                String mediaHost = absolute.getHost().toLowerCase(Locale.US);
+                if ("https".equalsIgnoreCase(absolute.getProtocol())
+                        && (isHostOrSubdomain(mediaHost, "cdninstagram.com")
+                            || isHostOrSubdomain(mediaHost, "fbcdn.net"))) {
+                    return absolute.toString();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
     /**
      * Best-effort public Facebook photo URL from a share page. Only HTTPS
      * Facebook-owned/CDN media hosts are returned; this never follows an
