@@ -8,8 +8,8 @@ android {
 
     defaultConfig {
         applicationId "com.zyro.downloader"
-        minSdk 29
-        targetSdk 34
+        minSdk 24
+        targetSdk 35
         versionCode 34
         versionName "1.7.1"
     }
@@ -42,6 +42,7 @@ android {
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
+        coreLibraryDesugaringEnabled true
     }
 }
 
@@ -50,4 +51,5 @@ dependencies {
     implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9'
     // FileProvider for the in-app updater installer (direct distribution only).
     implementation 'androidx.core:core:1.13.1'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
 }
