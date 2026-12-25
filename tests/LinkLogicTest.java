@@ -1,3 +1,4 @@
+import com.zyro.downloader.Analyzer;
 import com.zyro.downloader.Dash;
 import com.zyro.downloader.Hls;
 import com.zyro.downloader.LinkLogic;
@@ -198,6 +199,12 @@ public class LinkLogicTest {
         check("dash url reject", Dash.isDashUrl("https://e.com/a.mp4"), false);
         check("dash mime detect", Dash.isDashMime("application/dash+xml"), true);
         check("dash duration parse", Math.round(Dash.parseDuration("PT1H2M3.5S")), 3724L);
+
+        String encodedReferer = Analyzer.attachReferer("Original", "https://www.facebook.com/reel/123/");
+        check("queue preserves original platform Referer",
+            Analyzer.refererFromExtra(encodedReferer), "https://www.facebook.com/reel/123/");
+        check("non-platform queue extras have no Referer",
+            Analyzer.refererFromExtra("Original"), "");
 
         // Canonical URL recovery from short-link landing pages.
         check("TikTok canonical URL recovered",
