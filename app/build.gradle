@@ -10,8 +10,8 @@ android {
         applicationId "com.zyro.downloader"
         minSdk 29
         targetSdk 34
-        versionCode 25
-        versionName "1.6.13"
+        versionCode 26
+        versionName "1.6.14"
         ndk {
             // The embedded yt-dlib and FFmpeg AARs publish these ABIs only.
             abiFilters "arm64-v8a", "x86_64"

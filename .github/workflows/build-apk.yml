@@ -2,8 +2,10 @@ name: Build APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/v1.6.14-below-title-format-ui']
     tags: ["v*"]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
