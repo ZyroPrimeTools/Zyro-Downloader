@@ -1068,9 +1068,8 @@ public final class YtDlpMediaEngine {
             JSONObject f = formats.optJSONObject(i);
             if (f == null) continue;
             String ext = f.optString("ext", "");
-            if (isImageExtension(ext) && !f.optString("url", "").isEmpty()) return true;
-            if (hasCodec(f.optString("vcodec", "none"))
-                    || hasCodec(f.optString("acodec", "none"))) return true;
+            if (PlayableMediaPolicy.isPlayableAudioVideo(
+                    ext, f.optString("vcodec", "none"), f.optString("acodec", "none"))) return true;
         }
         return false;
     }
