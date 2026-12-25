@@ -172,7 +172,7 @@ def verify_arm64(apk, readelf):
         )
     handler_name = next(
         name for name in all_files
-        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\\.pyc?$", name)
+        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\.pyc?$", name)
     )
     handler_raw = handler_sources[0]
     handler_source = handler_raw.decode("utf-8", "replace")
