@@ -1,0 +1,172 @@
+name: Manual Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Explicitly authorize publishing a GitHub Release"
+        required: true
+        type: boolean
+        default: false
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: none
+    steps:
+      - name: Require explicit approval and main branch
+        shell: bash
+        env:
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
+          REF_TO_CHECK: ${{ github.ref }}
+        run: |
+          if [ "$PUBLISH_RELEASE" != "true" ]; then
+            echo "publish_release must be true."
+            exit 1
+          fi
+
+          if [ "$REF_TO_CHECK" != "refs/heads/main" ]; then
+            echo "Releases can only be dispatched from main."
+            exit 1
+          fi
+
+  build:
+    needs: guard
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      app_version: ${{ steps.version.outputs.value }}
+      source_sha: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install SDK components
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Run tests
+        run: |
+          chmod +x run-tests.sh build-apk.sh gradlew
+          ./run-tests.sh
+
+      - name: Read and validate app version
+        id: version
+        shell: bash
+        run: |
+          APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
+
+          if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release version: $APP_VERSION (expected X.Y.Z)"
+            exit 1
+          fi
+
+          test -n "$APP_VERSION"
+          echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Verify changelog exists
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+        run: |
+          CHANGELOG="CHANGELOG-${APP_VERSION}.md"
+          if [ ! -f "$CHANGELOG" ]; then
+            echo "Missing $CHANGELOG"
+            exit 1
+          fi
+
+      - name: Reject existing remote version tag
+        env:
+          APP_VERSION: ${{ steps.version.outputs.value }}
+        shell: bash
+        run: |
+          if ! TAG_MATCHES="$(git ls-remote --tags origin "refs/tags/v${APP_VERSION}")"; then
+            echo "Unable to query remote tags; refusing to continue."
+            exit 1
+          fi
+
+          if [ -n "$TAG_MATCHES" ]; then
+            echo "Tag v${APP_VERSION} already exists."
+            exit 1
+          fi
+
+      - name: Build release APK
+        run: ./build-apk.sh
+
+      - name: Upload tested APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Zyro-Downloader-Release
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.build.outputs.source_sha }}
+          fetch-depth: 0
+
+      - name: Download tested APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Zyro-Downloader-Release
+          path: dist
+
+      - name: Recheck remote tag after approval
+        env:
+          APP_VERSION: ${{ needs.build.outputs.app_version }}
+        shell: bash
+        run: |
+          if ! TAG_MATCHES="$(git ls-remote --tags origin "refs/tags/v${APP_VERSION}")"; then
+            echo "Unable to query remote tags; refusing to publish."
+            exit 1
+          fi
+
+          if [ -n "$TAG_MATCHES" ]; then
+            echo "Tag v${APP_VERSION} was created while approval was pending."
+            exit 1
+          fi
+
+      - name: Verify release files
+        shell: bash
+        env:
+          APP_VERSION: ${{ needs.build.outputs.app_version }}
+        run: |
+          test -f "CHANGELOG-${APP_VERSION}.md"
+          compgen -G "dist/*.apk" >/dev/null
+          test -f dist/checksums.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.build.outputs.app_version }}
+          target_commitish: ${{ needs.build.outputs.source_sha }}
+          name: Zyro Downloader v${{ needs.build.outputs.app_version }}
+          body_path: CHANGELOG-${{ needs.build.outputs.app_version }}.md
+          files: |
+            dist/*.apk
+            dist/checksums.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: false
