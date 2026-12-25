@@ -1,14 +1,17 @@
 # Zyro Downloader v1.7.1
 
-## Android extractor runtime proof of concept
+## Android extractor runtime
 
-- Upgrade the embedded Chaquopy runtime to 17.2.0 and Python 3.15.
-- Add an opt-in Chaquopy ARM64 `curl-cffi` 0.17.1 packaging probe. CI has identified that the required `cffi>=2.1.1` Android wheel is currently unavailable from the configured Chaquopy Python 3.15 index, so normal APK builds keep curl-cffi disabled and use yt-dlp's default urllib backend on both ABIs until that dependency is supplied.
-- Expose embedded Python, yt-dlp, curl_cffi import/version, and impersonation API diagnostics through the Android yt-dlp bridge.
-- Keep the APK build workflow artifact-only; release publishing is moved to the guarded release workflow.
+- Pin the embedded Chaquopy runtime to Python 3.14.
+- Make `cffi==2.1.1` and `curl-cffi==0.17.1` mandatory for ARM64 Android builds, using the Flet Android wheel index for cffi and the PyPI Android ARM64 wheel for curl-cffi.
+- Keep x86_64 builds available without curl-cffi until a compatible CPython 3.14 Android x86_64 wheel is published. TikTok and Instagram Reel impersonation is required on the ARM64 build and does not silently fall back to urllib when the native handler is unavailable.
+- Force yt-dlp's registered curl_cffi request handler with the Chrome 152 impersonation target for TikTok and Instagram URLs on supported ARM64 builds. Runtime diagnostics report curl_cffi version, handler registration, active handler selection, and impersonation target parsing.
+- Make APK verification fail the build unless the ARM64 APK contains curl_cffi, cffi, the CFFI extension, native curl libraries, the expected ELF architecture, resolved shared-library dependencies, and the curl impersonation symbol.
+- Preserve Facebook share-video/image metadata fallbacks, Instagram image-only fallback, X cookie/session classification, and Snapchat 403 diagnostics.
+- Keep the release version at versionCode 34 / versionName 1.7.1. Main-branch release publishing is guarded by semantic version validation, changelog presence, remote-tag checks, and the strict APK verification gate.
 
-## Verification status
+## Verification requirements
 
-This is an implementation/proof-of-concept release candidate. CI must establish whether Chaquopy resolves and packages the ARM64 wheel. A successful Gradle build alone does not prove native linker loading, TLS verification, handler registration, impersonated requests, or provider extraction on a physical device.
+A successful Gradle build is not proof that native libraries load on Android. CI must inspect the packaged ARM64 ELF payload and fail closed on missing packages, wrong architecture, unresolved `DT_NEEDED` entries, or a missing `curl_easy_impersonate` symbol. Runtime and live-provider behavior must only be described as verified when the corresponding emulator/device or provider test actually passes.
 
-Facebook Open Graph fallbacks require the public share page to expose same-platform media metadata. Instagram fallback uses the best available image/thumbnail and does not guarantee original resolution. Snapchat HTTP 403 is now classified separately, but its underlying cause remains unverified.
+The x86_64 APK does not include curl-cffi and therefore does not provide browser TLS impersonation for TikTok or Instagram. Public provider availability, authentication, geo restrictions, and rate limits can affect live extraction tests.
