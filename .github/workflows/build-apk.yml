@@ -41,7 +41,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Zyro-Downloader-APK
-          path: dist/*.apk
+          path: dist/*
           if-no-files-found: error
 
       - name: Attach APK to GitHub Release (tags only)
@@ -49,4 +49,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*.apk
+          files: dist/checksums.txt
           generate_release_notes: true
