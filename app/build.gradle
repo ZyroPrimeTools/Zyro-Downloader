@@ -12,10 +12,6 @@ android {
         targetSdk 34
         versionCode 27
         versionName "1.6.15"
-        ndk {
-            // The embedded yt-dlib and FFmpeg AARs publish these ABIs only.
-            abiFilters "arm64-v8a", "x86_64"
-        }
     }
 
     // Produce device-specific APKs instead of one APK carrying both native ABIs.
