@@ -163,6 +163,31 @@ class PlatformDiagnosticsTest(unittest.TestCase):
         self.assertNotIn("private-user-id", snapshot["response_body_preview"])
         self.assertEqual(snapshot["body_preview_source"], "response_read_observer")
 
+    def test_response_attached_to_network_exception_is_observed(self):
+        body = b'{"message":"IP blocked","token":"private-token"}'
+        response = FakeResponse(body)
+
+        class NetworkError(Exception):
+            def __init__(self, attached_response):
+                super().__init__("network error")
+                self.response = attached_response
+
+        class FailingYDL:
+            def urlopen(self, request):
+                raise NetworkError(response)
+
+        capture = platform_smoke.TikTokResponseCapture()
+        ydl = FailingYDL()
+        platform_smoke.install_tiktok_response_capture(ydl, capture)
+        with self.assertRaises(NetworkError):
+            ydl.urlopen("https://api.tiktok.example/aweme")
+        response.read()
+
+        snapshot = capture.snapshot()
+        self.assertEqual(snapshot["response_status"], 200)
+        self.assertIn("IP blocked", snapshot["response_body_preview"])
+        self.assertNotIn("private-token", snapshot["response_body_preview"])
+
     def test_network_exception_is_classified_separately(self):
         chain = [{"type": "HTTPError"}, {"type": "DownloadError"}]
         self.assertEqual(platform_smoke.exception_path_kind(chain), "network_level")
