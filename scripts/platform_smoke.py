@@ -436,7 +436,7 @@ def main():
                     return archive.read(names[0])
             first = read_cookie_zip(cookie_part_1, "cookies_part1.txt")
             second = read_cookie_zip(cookie_part_2, "cookies_part2.txt")
-            cookie_bytes = first.rstrip(b"\\r\\n") + b"\\n" + second.lstrip(b"\\r\\n")
+            cookie_bytes = first.rstrip(b"\r\n") + b"\n" + second.lstrip(b"\r\n")
         else:
             cookie_bytes = None
 
