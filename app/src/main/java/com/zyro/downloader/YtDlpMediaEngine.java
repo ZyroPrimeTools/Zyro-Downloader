@@ -693,7 +693,7 @@ public final class YtDlpMediaEngine {
         YtDlpRequest request = new YtDlpRequest(cleanUrl);
         // Safe ID-only filename during download: titles with |, middle-dot,
         // emojis or long text can never break filesystem writes.
-        // The AAR runner only sets outtmpl when this is non-null; always set
+        // The bundled Python runner only sets outtmpl when this is non-null; always set
         // it so yt-dlp never uses its title-based default template.
         request.setOutputTemplate(template);
         if (explicitOutput) request.addOption("-o", template);
