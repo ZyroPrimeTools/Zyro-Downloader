@@ -10,7 +10,8 @@ import java.util.Locale;
 public final class PlayableMediaPolicy {
     private PlayableMediaPolicy() { }
 
-    public static boolean isPlayableAudioVideo(String extension, String videoCodec, String audioCodec) {
+    public static boolean isPlayableAudioVideo(String mediaUrl, String extension, String videoCodec, String audioCodec) {
+        if (mediaUrl == null || mediaUrl.trim().isEmpty()) return false;
         if (isImageExtension(extension)) return false;
         return hasCodec(videoCodec) || hasCodec(audioCodec);
     }
