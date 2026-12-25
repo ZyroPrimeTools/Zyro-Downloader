@@ -122,6 +122,10 @@ jobs:
         if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success'
         run: ./build-apk.sh
 
+      - name: Verify embedded Android Python packages
+        if: steps.apk_build.outcome == 'success'
+        run: python scripts/verify_android_python_runtime.py
+
       - name: Upload APK artifact
         if: always() && steps.apk_build.outcome == 'success'
         uses: actions/upload-artifact@v4
