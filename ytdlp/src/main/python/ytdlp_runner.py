@@ -255,6 +255,12 @@ def _apply_provider_impersonation(url, opts):
         ):
             raise RuntimeError("Required curl_cffi target unavailable: " + DEFAULT_IMPERSONATE_TARGET)
         opts["impersonate"] = [target]
+        # Chaquopy routes Python stdout into Android logcat; make the selected
+        # native handler and browser fingerprint explicit for field diagnostics.
+        print(
+            "ZYRO_IMPERSONATION active_request_handler=curl_cffi "
+            f"target={DEFAULT_IMPERSONATE_TARGET} provider={host}"
+        )
     except Exception as exc:
         raise RuntimeError(
             "Required curl_cffi impersonation unavailable: "
