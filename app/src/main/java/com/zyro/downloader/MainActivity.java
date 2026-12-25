@@ -1070,6 +1070,7 @@ public class MainActivity extends Activity {
         String[] tabNames = {"Video", "Audio", "Image"};
         Button[] tabButtons = new Button[3];
         Runnable[] render = new Runnable[1];
+        Button download = ui.liquidButton(this, "Download");
 
         render[0] = () -> {
             options.removeAllViews();
@@ -1138,6 +1139,25 @@ public class MainActivity extends Activity {
                     });
                 }
             }
+
+            if (tab == TAB_VIDEO && !info.videos.isEmpty()) {
+                YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
+                String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                download.setText("Download Video · " + quality + " · " + size);
+            } else if (tab == TAB_AUDIO && !info.audios.isEmpty()) {
+                YtDlpMediaEngine.AudioOption chosen = info.audios.get(selectedAudio[0]);
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                download.setText("Download Audio · " + audioNames[selectedAudioFormat[0]] + " · " + size);
+            } else if (tab == TAB_IMAGE && !info.images.isEmpty()) {
+                YtDlpMediaEngine.ImageOption chosen = info.images.get(selectedImage[0]);
+                String quality = chosen.width > 0 && chosen.height > 0
+                    ? chosen.width + " × " + chosen.height : "Best image";
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                download.setText("Download Image · " + quality + " · " + size);
+            } else {
+                download.setText("Download");
+            }
         };
 
         for (int i = 0; i < 3; i++) {
@@ -1158,7 +1178,6 @@ public class MainActivity extends Activity {
         box.addView(ui.spacer(this, 10));
         box.addView(options);
 
-        Button download = ui.liquidButton(this, "Download");
         download.setTextSize(15);
         download.setMinHeight(dp(50));
         download.setOnClickListener(v -> {
