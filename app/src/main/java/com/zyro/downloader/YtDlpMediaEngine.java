@@ -685,7 +685,7 @@ public final class YtDlpMediaEngine {
         request.addOption("--restrict-filenames");
         request.addOption("--user-agent", BROWSER_UA);
         request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
-        String referer = platformReferer(url);
+        String referer = UrlNormalizer.platformReferer(url);
         if (!referer.isEmpty()) {
             request.addOption("--add-header", "Referer:" + referer);
             request.addOption("--add-header", "Origin:" + platformOrigin(url));
@@ -948,7 +948,7 @@ public final class YtDlpMediaEngine {
 
 
     private static String platformOrigin(String url) {
-        String referer = platformReferer(url);
+        String referer = UrlNormalizer.platformReferer(url);
         if (referer.isEmpty()) return "";
         try { return new URL(referer).getProtocol() + "://" + new URL(referer).getHost(); }
         catch (Exception ignored) { return ""; }
@@ -987,7 +987,7 @@ public final class YtDlpMediaEngine {
         PyObject headers = python.getBuiltins().callAttr("dict");
         setPythonItem(headers, "User-Agent", BROWSER_UA);
         setPythonItem(headers, "Accept-Language", "en-US,en;q=0.9");
-        String referer = platformReferer(url);
+        String referer = UrlNormalizer.platformReferer(url);
         if (!referer.isEmpty()) {
             setPythonItem(headers, "Referer", referer);
             setPythonItem(headers, "Origin", platformOrigin(url));
