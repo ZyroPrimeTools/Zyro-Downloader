@@ -253,6 +253,10 @@ SAFE_RESPONSE_HEADERS = {"content-type", "x-request-id", "server", "cf-ray"}
 def sanitize_diagnostic_text(value):
     text = str(value)
     text = re.sub(
+        r"(?im)\b(cookie|set-cookie|authorization)\s*:\s*[^\r\n]+",
+        r"\1: [REDACTED]", text,
+    )
+    text = re.sub(
         r"(?i)(cookie|set-cookie|authorization|access_token|auth_token|token|sessionid)(:|=|%3d)\s*[^,;\s]+",
         r"\1\2[REDACTED]", text,
     )
