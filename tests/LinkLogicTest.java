@@ -320,6 +320,9 @@ public class LinkLogicTest {
         try { YtDlpOptionPolicy.validate(Arrays.asList("--dump-single-json")); }
         catch (IllegalArgumentException expected) { rejected = true; }
         check("unsupported option rejected", rejected, true);
+        YtDlpOptionPolicy.validate(Arrays.asList("--extractor-args", "twitter:api=legacy"));
+        check("validated X legacy extractor option", true, true);
+
 
         System.out.println("Tests: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);
