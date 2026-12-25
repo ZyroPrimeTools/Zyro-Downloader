@@ -8,6 +8,7 @@ geo-blocked, rate-limited, or changed by the platform.
 import argparse
 import base64
 import json
+import io
 import os
 import re
 import shutil
@@ -17,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 from yt_dlp import YoutubeDL
@@ -328,18 +330,34 @@ def main():
     args = parser.parse_args()
 
     cookie_b64 = os.environ.get("ZYRO_PLATFORM_COOKIES_B64", "").strip()
+    cookie_part_1 = os.environ.get("ZYRO_PLATFORM_COOKIES_PART_1", "").strip()
+    cookie_part_2 = os.environ.get("ZYRO_PLATFORM_COOKIES_PART_2", "").strip()
     cookie_dir = None
     cookie_file = None
-    if cookie_b64:
+    if cookie_b64 or cookie_part_1 or cookie_part_2:
         try:
-            cookie_bytes = base64.b64decode(cookie_b64, validate=True)
+            if cookie_part_1 or cookie_part_2:
+                if not (cookie_part_1 and cookie_part_2):
+                    raise ValueError("Both split cookie ZIP secrets are required")
+                def read_cookie_zip(encoded, expected_name):
+                    archive_bytes = base64.b64decode(encoded, validate=True)
+                    with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+                        names = [name for name in archive.namelist() if name.lower().endswith(".txt")]
+                        if len(names) != 1 or Path(names[0]).name != expected_name:
+                            raise ValueError(f"Expected one {expected_name} file in cookie ZIP")
+                        return archive.read(names[0])
+                first = read_cookie_zip(cookie_part_1, "cookies_part1.txt")
+                second = read_cookie_zip(cookie_part_2, "cookies_part2.txt")
+                cookie_bytes = first.rstrip(b"\\r\\n") + b"\\n" + second.lstrip(b"\\r\\n")
+            else:
+                cookie_bytes = base64.b64decode(cookie_b64, validate=True)
             cookie_text = cookie_bytes.decode("utf-8")
             if not cookie_text.strip() or not any(
                 line.startswith("# Netscape HTTP Cookie File")
                 or line.startswith("# HTTP Cookie File")
                 for line in cookie_text.splitlines()[:5]
             ):
-                raise ValueError("Cookie secret must be a Netscape-format cookies.txt file")
+                raise ValueError("Combined cookie data must be a Netscape-format cookies.txt file")
             cookie_dir = tempfile.mkdtemp(prefix="zyro-cookie-")
             cookie_file = str(Path(cookie_dir) / "cookies.txt")
             Path(cookie_file).write_bytes(cookie_bytes)
@@ -347,7 +365,7 @@ def main():
         except Exception as exc:
             if cookie_dir:
                 shutil.rmtree(cookie_dir, ignore_errors=True)
-            raise SystemExit("Invalid ZYRO_PLATFORM_COOKIES_B64 secret; expected base64-encoded Netscape cookies.txt") from exc
+            raise SystemExit("Invalid platform cookie secrets; expected two Base64-encoded ZIP files containing cookies_part1.txt and cookies_part2.txt") from exc
 
     try:
         results = [
