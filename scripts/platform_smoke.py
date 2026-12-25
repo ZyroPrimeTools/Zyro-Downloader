@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Public, no-cookie live smoke tests for Zyro's four priority extractors.
+"""Live smoke tests for Zyro's four priority extractors.
 
-Uses yt-dlp 2026.12.12 and downloads/validates a short media segment.
-Results are informational because public test posts can be removed, login-gated,
-geo-blocked, rate-limited, or changed by the platform.
+Supports optional Netscape cookie authentication. Trusted CI verification uses
+the configured owner-provided cookie secret; local runs without cookies are
+advisory public-link checks. Uses yt-dlp 2026.12.12 and downloads/validates a
+short media segment. Results can still be affected by removed, login-gated,
+geo-blocked, rate-limited, or changed platform content.
 """
 import argparse
 import base64
@@ -15,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -66,16 +69,26 @@ def same_platform(provider, url):
     return any(host == item or host.endswith("." + item) for item in hosts)
 
 
-class SilentLogger:
-    """Suppress yt-dlp diagnostics so cookie rows/tokens can never reach CI logs."""
+class DiagnosticLogger:
+    """Buffer bounded, sanitized yt-dlp diagnostics without printing to CI logs."""
+    MAX_LINES = 50
+    MAX_LINE_CHARS = 1000
+
+    def __init__(self):
+        self.lines = []
+
+    def _add(self, message):
+        self.lines.append(sanitize_diagnostic_text(str(message))[:self.MAX_LINE_CHARS])
+        del self.lines[:-self.MAX_LINES]
+
     def debug(self, message):
-        pass
+        self._add(message)
 
     def warning(self, message):
-        pass
+        self._add(message)
 
     def error(self, message):
-        pass
+        self._add(message)
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -231,7 +244,98 @@ def safe_error(exc):
         r"\1\2[REDACTED]", message,
     )
     message = re.sub(r"(?i)\bBearer\s+[^\s]+", "Bearer [REDACTED]", message)
-    return message[:1200]
+    return sanitize_diagnostic_text(message)[:1200]
+
+
+SAFE_RESPONSE_HEADERS = {"content-type", "x-request-id", "server", "cf-ray"}
+
+
+def sanitize_diagnostic_text(value):
+    text = str(value)
+    text = re.sub(
+        r"(?i)(cookie|set-cookie|authorization|access_token|auth_token|token|sessionid)(:|=|%3d)\s*[^,;\s]+",
+        r"\1\2[REDACTED]", text,
+    )
+    text = re.sub(r"(?i)\bBearer\s+[^\s]+", "Bearer [REDACTED]", text)
+
+    def strip_query(match):
+        raw = match.group(0).rstrip(".,);]")
+        suffix = match.group(0)[len(raw):]
+        try:
+            parsed = urllib.parse.urlsplit(raw)
+            return urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", "")) + suffix
+        except Exception:
+            return "[URL REDACTED]"
+
+    return re.sub(r"https?://[^\s<>\"]+", strip_query, text)[:1000]
+
+
+def safe_response_summary(response):
+    if response is None:
+        return None
+    status = next((getattr(response, a, None) for a in ("status_code", "status", "code")
+                   if isinstance(getattr(response, a, None), (str, int, float))
+                   and not isinstance(getattr(response, a, None), bool)), None)
+    selected = {}
+    headers = getattr(response, "headers", None)
+    if headers is not None:
+        try:
+            for key, value in headers.items():
+                key = str(key).lower()
+                if key in SAFE_RESPONSE_HEADERS or key.startswith("x-rate-limit-"):
+                    selected[key] = sanitize_diagnostic_text(value)[:200]
+        except Exception:
+            pass
+    return {"status": status, "headers": selected}
+
+
+def safe_local_value(name, value):
+    if name == "response":
+        return safe_response_summary(value)
+    if name == "url":
+        try:
+            p = urllib.parse.urlsplit(str(value))
+            return urllib.parse.urlunsplit((p.scheme, p.netloc, p.path, "", ""))[:200]
+        except Exception:
+            return "[URL REDACTED]"
+    if name in ("info", "data") and isinstance(value, dict):
+        out = {}
+        for key in ("id", "title", "extractor", "extractor_key", "video_id"):
+            item = value.get(key)
+            if isinstance(item, (str, int, float)) and not isinstance(item, bool):
+                out[key] = sanitize_diagnostic_text(item)[:200]
+        if isinstance(value.get("formats"), (list, tuple)):
+            out["format_count"] = len(value["formats"])
+        return out
+    if name == "formats" and isinstance(value, (list, tuple)):
+        return {"count": len(value)}
+    if isinstance(value, str):
+        return sanitize_diagnostic_text(value)[:200]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return {"type": type(value).__name__}
+
+
+def exception_diagnostics(exc):
+    frames = traceback.extract_tb(exc.__traceback__)[-8:]
+    tb = exc.__traceback__
+    while tb is not None and tb.tb_next is not None:
+        tb = tb.tb_next
+    allowed = {"info", "data", "response", "status", "url", "video_id", "formats"}
+    locals_out, response = {}, None
+    if tb is not None:
+        for name in sorted(allowed.intersection(tb.tb_frame.f_locals)):
+            locals_out[name] = safe_local_value(name, tb.tb_frame.f_locals[name])
+            if name == "response":
+                response = locals_out[name]
+    result = {
+        "frames": [{"file": Path(x.filename).name, "line": x.lineno, "func": x.name} for x in frames],
+        "locals": locals_out,
+    }
+    if response is not None:
+        result["response_status"] = response.get("status")
+        result["response_headers"] = response.get("headers", {})
+    return result
 
 
 def is_auth_or_access_block(exc):
@@ -253,12 +357,15 @@ def valid_image_file(path):
     )
 
 
-def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None):
+def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None,
+                     diagnostic_lines=None):
     def extract(legacy=False):
+        logger = DiagnosticLogger()
         options = {
             "quiet": True,
             "no_warnings": True,
-            "logger": SilentLogger(),
+            "logger": logger,
+            "verbose": True,
             "noplaylist": True,
             "http_headers": headers,
             "socket_timeout": 20,
@@ -272,8 +379,12 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             options["cookiefile"] = cookiefile
         if provider == "Twitter/X":
             options["extractor_args"] = {"twitter": {"api": ["syndication"]}}
-        with YoutubeDL(options) as ydl:
-            return ydl.extract_info(url, download=False)
+        try:
+            with YoutubeDL(options) as ydl:
+                return ydl.extract_info(url, download=False)
+        finally:
+            if diagnostic_lines is not None:
+                diagnostic_lines.extend(logger.lines[-DiagnosticLogger.MAX_LINES:])
 
     if force_legacy:
         if provider != "Twitter/X":
@@ -303,13 +414,20 @@ def run_case(provider, route, url, cookiefile=None):
         "metadata": "NOT_RUN",
         "download": "NOT_RUN",
     }
+    if provider == "Twitter/X":
+        record["request_diagnostics"] = {
+            "extractor_args": {"twitter": {"api": ["syndication"]}},
+            "impersonation_target": impersonation_for(provider),
+        }
+    diagnostic_lines = []
+    download_logger = None
     case_dir = Path(tempfile.mkdtemp(prefix="zyro-smoke-"))
     try:
         headers = headers_for(resolved_url)
         force_legacy = route == "x-legacy-profile"
         info, used_legacy = extract_metadata(
             provider, resolved_url, headers, force_legacy=force_legacy,
-            cookiefile=cookiefile,
+            cookiefile=cookiefile, diagnostic_lines=diagnostic_lines,
         )
         if not isinstance(info, dict):
             raise RuntimeError("Extractor returned no metadata object")
@@ -345,10 +463,12 @@ def run_case(provider, route, url, cookiefile=None):
         record["image_available"] = bool(thumbnails)
         record["extractor_profile"] = "twitter_syndication" if used_legacy else "default"
 
+        download_logger = DiagnosticLogger()
         download_opts = {
             "quiet": True,
             "no_warnings": True,
-            "logger": SilentLogger(),
+            "logger": download_logger,
+            "verbose": True,
             "noplaylist": True,
             "http_headers": headers,
             "socket_timeout": 20,
@@ -424,6 +544,15 @@ def run_case(provider, route, url, cookiefile=None):
             record["download"] = "FAIL"
         record["error"] = safe_error(exc)
         record["failure_class"] = classify_failure(exc)
+        details = exception_diagnostics(exc)
+        record["exception_diagnostics"] = details
+        if download_logger is not None:
+            diagnostic_lines.extend(download_logger.lines[-DiagnosticLogger.MAX_LINES:])
+        if diagnostic_lines:
+            record["yt_dlp_log_tail"] = diagnostic_lines[-DiagnosticLogger.MAX_LINES:]
+        if provider == "Twitter/X":
+            record["request_diagnostics"]["response_status"] = details.get("response_status")
+            record["request_diagnostics"]["response_headers"] = details.get("response_headers", {})
         if record["failure_class"] == "AUTH_REQUIRED_OR_SESSION_REJECTED":
             record["auth_status"] = (
                 "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED" if cookiefile
