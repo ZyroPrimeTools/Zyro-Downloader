@@ -1,50 +1,161 @@
 #!/usr/bin/env python3
-"""Inspect Chaquopy package archives embedded in release APKs."""
+"""Fail-closed audit of Chaquopy's embedded ARM64 curl-cffi runtime in APKs."""
 import io
+import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 
+ANDROID_SYSTEM_LIBS = {
+    "libc.so", "libm.so", "libdl.so", "liblog.so", "libz.so",
+    "libandroid.so", "libjnigraphics.so", "libEGL.so", "libGLESv1_CM.so",
+    "libGLESv2.so", "libOpenSLES.so", "libaaudio.so", "libvulkan.so",
+    "libmediandk.so", "libnativewindow.so", "libsync.so", "libcamera2ndk.so",
+    "libstdc++.so", "libatomic.so",
+}
+EXPECTED_MACHINE = {"arm64-v8a": "AArch64", "x86_64": "Advanced Micro Devices X86-64"}
 
-def names_from_nested(apk, member):
+
+def run_readelf(readelf, flag, path):
+    proc = subprocess.run(
+        [readelf, flag, str(path)], text=True, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, check=False,
+    )
+    if proc.returncode:
+        raise RuntimeError(f"readelf {flag} failed for {path}: {proc.stdout[-2000:]}")
+    return proc.stdout
+
+
+def archive_entries(apk, member):
     with zipfile.ZipFile(apk) as outer:
         raw = outer.read(member)
     with zipfile.ZipFile(io.BytesIO(raw)) as inner:
-        return inner.namelist()
+        return {name: inner.read(name) for name in inner.namelist() if not name.endswith("/")}
 
 
-def verify(apk):
+def extract_so_payload(apk, temp):
+    payload = {}
+    with zipfile.ZipFile(apk) as outer:
+        for name in outer.namelist():
+            if name.endswith(".so"):
+                payload[name] = outer.read(name)
+            elif name.endswith(".imy"):
+                try:
+                    payload.update({f"{name}!/{k}": v for k, v in archive_entries(apk, name).items()
+                                    if k.endswith(".so")})
+                except zipfile.BadZipFile:
+                    continue
+    paths = {}
+    for index, (name, raw) in enumerate(payload.items()):
+        path = temp / f"{index}_{Path(name.split('!/')[-1]).name}"
+        path.write_bytes(raw)
+        paths[name] = path
+    return paths
+
+
+def verify_elfs(apk, abi, readelf):
+    expected = EXPECTED_MACHINE[abi]
+    with tempfile.TemporaryDirectory(prefix="zyro-elf-") as td:
+        paths = extract_so_payload(apk, Path(td))
+        if not paths:
+            raise RuntimeError(f"{apk}: no native shared libraries found")
+        sonames = set()
+        elf_info = {}
+        curl_libs = []
+        for name, path in paths.items():
+            header = run_readelf(readelf, "-h", path)
+            machine = re.search(r"Machine:\s*(.+)", header)
+            if not machine or expected not in machine.group(1):
+                raise RuntimeError(f"{apk}: wrong ELF machine for {name}: {machine.group(1) if machine else 'unknown'}")
+            dynamic = run_readelf(readelf, "-d", path)
+            needed = re.findall(r"Shared library: \[(.+?)\]", dynamic)
+            soname_match = re.search(r"Library soname: \[(.+?)\]", dynamic)
+            sonames.add(soname_match.group(1) if soname_match else path.name.split("_", 1)[-1])
+            elf_info[name] = (path, needed)
+            if "curl" in name.lower() and name.lower().endswith(".so"):
+                curl_libs.append((name, path))
+        available = sonames | {Path(name.split("!/")[-1]).name for name in paths}
+        missing = []
+        for name, (_, needed) in elf_info.items():
+            for dependency in needed:
+                if dependency not in available and dependency not in ANDROID_SYSTEM_LIBS:
+                    missing.append((name, dependency))
+        if missing:
+            raise RuntimeError(f"{apk}: unresolved DT_NEEDED dependencies: {missing[:30]}")
+        if not curl_libs:
+            raise RuntimeError(f"{apk}: no native libcurl/libcurl-impersonate shared object found")
+        symbol_found = False
+        for name, path in curl_libs:
+            symbols = run_readelf(readelf, "-Ws", path)
+            if re.search(r"\bcurl_easy_impersonate\b", symbols):
+                symbol_found = True
+        if not symbol_found:
+            raise RuntimeError(f"{apk}: curl_easy_impersonate symbol not found in native curl libraries")
+        if any(dep in ("libssl.so", "libcrypto.so") for _, (_, deps) in elf_info.items() for dep in deps):
+            print(f"WARNING: {apk}: native TLS libraries reference OpenSSL SONAMEs; checked dependency closure above")
+        if any("liblzma.so" in deps for _, deps in elf_info.values()) and "liblzma.so" not in available:
+            raise RuntimeError(f"{apk}: liblzma.so is required but not packaged")
+        print(f"{apk}: ELF {abi} verified; {len(paths)} shared objects; all DT_NEEDED dependencies resolved")
+        print(f"{apk}: curl native libraries: {[name for name, _ in curl_libs]}")
+        print(f"{apk}: curl_easy_impersonate symbol: PRESENT")
+
+
+def verify_arm64(apk, readelf):
     with zipfile.ZipFile(apk) as outer:
         members = set(outer.namelist())
     common = next((p for p in members if p.endswith("assets/chaquopy/requirements-common.imy")), None)
     arm = next((p for p in members if p.endswith("assets/chaquopy/requirements-arm64-v8a.imy")), None)
-    x86 = next((p for p in members if p.endswith("assets/chaquopy/requirements-x86_64.imy")), None)
     if not common or not arm:
-        raise RuntimeError(f"{apk}: missing Chaquopy common/ARM64 package archive")
-    common_names = names_from_nested(apk, common)
-    arm_names = names_from_nested(apk, arm)
-    if not any("yt_dlp" in n for n in common_names):
-        raise RuntimeError(f"{apk}: yt-dlp package missing from common archive")
-    curl_py = any(n.startswith("curl_cffi/") for n in arm_names)
-    cffi_py = any(n.startswith("cffi/") for n in arm_names)
-    cffi_native = any("_cffi_backend" in n and n.endswith(".so") for n in arm_names)
-    curl_native = any(n.endswith(".so") and ("curl_cffi" in n or "libcurl" in n) for n in arm_names)
-    print(
-        f"{apk}: yt-dlp=present ARM64 curl_cffi_python={curl_py} "
-        f"cffi_python={cffi_py} cffi_backend_so={cffi_native} curl_native_so={curl_native}"
-    )
-    if curl_py and cffi_py and cffi_native and curl_native:
-        print(f"{apk}: ARM64 curl_cffi/cffi/native payloads are embedded (runtime import/linker/TLS still unverified)")
+        raise RuntimeError(f"{apk}: missing Chaquopy common/ARM64 requirements archive")
+    common_files = archive_entries(apk, common)
+    arm_files = archive_entries(apk, arm)
+    if not any(n.startswith("yt_dlp/") for n in common_files):
+        raise RuntimeError(f"{apk}: yt-dlp package missing")
+    required = {
+        "curl_cffi Python package": any(n.startswith("curl_cffi/") for n in arm_files),
+        "cffi Python package": any(n.startswith("cffi/") for n in arm_files),
+        "_cffi_backend native extension": any("_cffi_backend" in n and n.endswith(".so") for n in arm_files),
+        "curl-cffi wrapper native extension": any("curl_cffi" in n and n.endswith(".so") for n in arm_files),
+    }
+    for label, present in required.items():
+        print(f"{apk}: {label}: {'PRESENT' if present else 'MISSING'}")
+        if not present:
+            raise RuntimeError(f"{apk}: mandatory ARM64 payload missing: {label}")
+    native_names = [n for n in arm_files if n.endswith(".so")]
+    if not any("curl" in n.lower() for n in native_names):
+        raise RuntimeError(f"{apk}: no native libcurl shared object in ARM64 Python archive")
+    verify_elfs(apk, "arm64-v8a", readelf)
+
+
+def main():
+    readelf = shutil.which("readelf")
+    if not readelf:
+        raise SystemExit("ERROR: readelf is required; install binutils before APK verification")
+    arm_apks = sorted(Path("dist").glob("*arm64-v8a*.apk"))
+    if not arm_apks:
+        raise SystemExit("ERROR: no ARM64 APK found in dist/")
+    for apk in arm_apks:
+        verify_arm64(apk, readelf)
+    x86_apks = sorted(Path("dist").glob("*x86_64*.apk"))
+    if x86_apks:
+        for apk in x86_apks:
+            verify_elfs(apk, "x86_64", readelf)
+        print("x86_64 APK: curl-cffi is intentionally not required; ARM64 is the impersonation-enabled release ABI")
     else:
-        print(f"{apk}: ARM64 impersonation payload incomplete; inspect dependency probe and use urllib fallback")
-    if x86:
-        x86_names = names_from_nested(apk, x86)
-        print(f"{apk}: x86_64 archive entries={len(x86_names)} (curl_cffi is optional on this ABI)")
+        print("x86_64 APK: not present")
+    runner = Path("ytdlp/src/main/python/ytdlp_runner.py").read_text(encoding="utf-8")
+    for marker in ("CurlCFFIRH", "chrome-152", "curl_cffi_handler_registered", "_apply_provider_impersonation"):
+        if marker not in runner:
+            raise RuntimeError(f"runner is missing required curl-cffi integration marker: {marker}")
+    print("Runner source: curl-cffi handler diagnostics and provider impersonation integration present")
 
 
 if __name__ == "__main__":
-    files = list(Path("dist").glob("*arm64-v8a.apk"))
-    if not files:
-        sys.exit("No ARM64 APK found in dist/")
-    for apk in files:
-        verify(apk)
+    try:
+        main()
+    except Exception as exc:
+        print(f"FATAL Android Python runtime verification: {type(exc).__name__}: {exc}", file=sys.stderr)
+        raise
