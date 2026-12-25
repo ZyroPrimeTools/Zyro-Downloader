@@ -131,10 +131,10 @@ def resolve_public_share_url(provider, url):
         # Do not replace an original vm/vt short link with a TikTok homepage.
         path = urllib.parse.urlparse(current).path.lower()
         valid = (
-            re.fullmatch(r"/@[^/]+/video/\\d+/?", path)
-            or re.fullmatch(r"/share/video/\\d+/?", path)
+            re.fullmatch(r"/@[^/]+/video/\d+/?", path)
+            or re.fullmatch(r"/share/video/\d+/?", path)
             or re.fullmatch(r"/t/[a-z0-9]+/?", path)
-            or re.fullmatch(r"/(?:embed|v)/\\d+/?", path)
+            or re.fullmatch(r"/(?:embed|v)/\d+/?", path)
         )
         if not valid:
             return url
