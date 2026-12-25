@@ -22,6 +22,8 @@ class ImpersonateTarget:
 impersonate.ImpersonateTarget = ImpersonateTarget
 utils.download_range_func = lambda *args, **kwargs: None
 yt_dlp.networking = networking
+networking.impersonate = impersonate
+yt_dlp.utils = utils
 sys.modules.setdefault("yt_dlp", yt_dlp)
 sys.modules.setdefault("yt_dlp.networking", networking)
 sys.modules.setdefault("yt_dlp.networking.impersonate", impersonate)
