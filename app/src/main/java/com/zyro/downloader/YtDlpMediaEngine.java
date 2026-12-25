@@ -268,7 +268,6 @@ public final class YtDlpMediaEngine {
         }
     }
 
-    private static final class FormatRow {
     /**
      * Image-only post fallback. yt-dlp may correctly report "There is no video
      * in this post" while still exposing a best-available thumbnail or an
@@ -324,6 +323,7 @@ public final class YtDlpMediaEngine {
     }
 
 
+    private static final class FormatRow {
         String id, ext, videoCodec, audioCodec, note, extractorProfile;
         boolean video, audio;
         int height, width;
