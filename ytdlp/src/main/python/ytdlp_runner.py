@@ -21,8 +21,9 @@ def runtime_diagnostics():
     try:
         import curl_cffi
         result["curl_cffi_available"] = True
-        result["curl_cffi_version"] = getattr(
-            curl_cffi, "__version__", importlib.metadata.version("curl_cffi")
+        result["curl_cffi_version"] = (
+            getattr(curl_cffi, "__version__", "") or
+            importlib.metadata.version("curl_cffi")
         )
     except Exception as exc:
         result["curl_cffi_error"] = type(exc).__name__ + ": " + str(exc)[:240]
