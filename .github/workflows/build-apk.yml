@@ -49,7 +49,7 @@ jobs:
         id: app_version
         shell: bash
         run: |
-          APP_VERSION="$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\\1/')"
+          APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
           test -n "$APP_VERSION"
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
