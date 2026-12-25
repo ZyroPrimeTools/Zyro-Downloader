@@ -247,6 +247,54 @@ public final class UrlNormalizer {
         return "";
     }
 
+    /**
+     * Best-effort public Facebook photo URL from a share page. Only HTTPS
+     * Facebook-owned/CDN media hosts are returned; this never follows an
+     * arbitrary meta-refresh or external URL.
+     */
+    public static String facebookOpenGraphImage(String pageUrl) {
+        if (pageUrl == null) return "";
+        String host = hostOf(pageUrl).toLowerCase(Locale.US);
+        if (!isHostOrSubdomain(host, "facebook.com") && !host.equals("fb.watch")) return "";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(pageUrl).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", DESKTOP_UA);
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) return "";
+            String type = conn.getContentType();
+            if (type == null || !type.toLowerCase(Locale.US).contains("html")) return "";
+            String html = readBounded(conn.getInputStream(), 512 * 1024);
+            java.util.regex.Matcher tags = java.util.regex.Pattern
+                .compile("(?is)<meta\\b[^>]*>").matcher(html);
+            while (tags.find()) {
+                String tag = tags.group();
+                String property = htmlAttribute(tag, "property").toLowerCase(Locale.US);
+                String name = htmlAttribute(tag, "name").toLowerCase(Locale.US);
+                if (!property.equals("og:image") && !name.equals("og:image")
+                        && !property.equals("og:image:url")) continue;
+                String candidate = decodeHtml(htmlAttribute(tag, "content"));
+                if (candidate.isEmpty()) continue;
+                URL absolute = new URL(new URL(pageUrl), candidate);
+                String protocol = absolute.getProtocol().toLowerCase(Locale.US);
+                String mediaHost = absolute.getHost().toLowerCase(Locale.US);
+                if (!"https".equals(protocol)) continue;
+                if (isHostOrSubdomain(mediaHost, "fbcdn.net")
+                        || isHostOrSubdomain(mediaHost, "facebook.com")) {
+                    return absolute.toString();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
     private static String htmlAttribute(String tag, String name) {
         java.util.regex.Matcher quoted = java.util.regex.Pattern
             .compile("(?is)\\b" + java.util.regex.Pattern.quote(name) + "\\s*=\\s*(['\\\"])(.*?)\\1")
