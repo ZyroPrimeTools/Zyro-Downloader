@@ -196,5 +196,6 @@ jobs:
           files: |
             dist/*.apk
             dist/checksums.txt
+            CHANGELOG-${{ needs.build.outputs.app_version }}.md
           fail_on_unmatched_files: true
           generate_release_notes: false
