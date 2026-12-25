@@ -11,13 +11,19 @@ def runtime_diagnostics():
     """Return safe, non-secret runtime/package/impersonation diagnostics."""
     result = {
         "python_version": platform.python_version(),
-        "yt_dlp_version": getattr(yt_dlp.version, "__version__", "unknown"),
+        "yt_dlp_version": "",
         "curl_cffi_available": False,
         "curl_cffi_version": "",
         "curl_cffi_error": "",
         "impersonate_api_available": False,
         "impersonate_target_checks": {},
     }
+    try:
+        from yt_dlp.version import __version__ as ytdlp_version
+        result["yt_dlp_version"] = ytdlp_version
+    except Exception as exc:
+        result["yt_dlp_version"] = "unavailable: " + type(exc).__name__
+
     try:
         import curl_cffi
         result["curl_cffi_available"] = True
