@@ -234,6 +234,18 @@ public final class UrlNormalizer {
         }
     }
 
+    /**
+     * Return the exact recognized public post URL as Referer, not just the platform home page.
+     * CDN media URLs can validate the originating post path and query context.
+     */
+    public static String platformReferer(String url) {
+        if (url == null || LinkLogic.platformName(url) == null
+                || !LinkLogic.isValidHttpUrl(url)) return "";
+        String value = url.trim();
+        int fragment = value.indexOf('#');
+        return fragment >= 0 ? value.substring(0, fragment) : value;
+    }
+
     /** Full pipeline: extract first URL → redirect-resolve → canonical-page resolve → strip tracking. */
     public static String normalizeForExtractor(String rawInput) {
         String first = LinkLogic.cleanUrl(rawInput == null ? "" : rawInput);
