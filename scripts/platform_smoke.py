@@ -362,7 +362,7 @@ def safe_body_preview(value, max_chars=500):
     raw = re.sub(r"(?<!\w)\+?\d[\d .()/-]{7,}\d(?!\w)", "[PHONE_REDACTED]", raw)
     raw = re.sub(
         r"https?://[^\s<>\"]+",
-        lambda match: sanitize_url(match.group(0)),
+        "[URL_REDACTED]",
         raw,
     )
     return raw[:max_chars] + ("..." if len(raw) > max_chars else "")
