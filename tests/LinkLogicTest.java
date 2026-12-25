@@ -1,6 +1,7 @@
 import com.zyro.downloader.Dash;
 import com.zyro.downloader.Hls;
 import com.zyro.downloader.LinkLogic;
+import com.zyro.downloader.UrlNormalizer;
 import com.zyro.downloader.ProviderResolver;
 import com.zyro.downloader.DownloadErrorMapper;
 import com.zyro.downloader.YtDlpOptionPolicy;
@@ -201,7 +202,7 @@ public class LinkLogicTest {
         // Canonical URL recovery from short-link landing pages.
         check("TikTok canonical URL recovered",
             UrlNormalizer.canonicalFromHtml("https://vt.tiktok.com/ZStJ2gD1t/",
-                "<link rel=\"canonical\" href=\"https://www.tiktok.com/@creator/video/123?is_from_webapp=1\">"),
+                "<link rel=\"canonical\" href=\"https://www.tiktok.com/@creator/video/123?utm_source=share\">"),
             "https://www.tiktok.com/@creator/video/123");
         check("cross-platform canonical URL rejected",
             UrlNormalizer.canonicalFromHtml("https://vt.tiktok.com/ZStJ2gD1t/",
