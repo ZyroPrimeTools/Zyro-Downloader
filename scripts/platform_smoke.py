@@ -180,10 +180,10 @@ def safe_error(exc):
     message = str(exc) or exc.__class__.__name__
     message = re.sub(
         r"(?i)(cookie|authorization|access_token|auth_token|token|sessionid)"
-        r"(=|%3d)[^&\\s]+",
-        r"\\1\\2[REDACTED]", message,
+        r"(=|%3d)[^&\s]+",
+        r"\1\2[REDACTED]", message,
     )
-    message = re.sub(r"(?i)\\bBearer\\s+[^\\s]+", "Bearer [REDACTED]", message)
+    message = re.sub(r"(?i)\bBearer\s+[^\s]+", "Bearer [REDACTED]", message)
     return message[:1200]
 
 
