@@ -999,7 +999,6 @@ public final class YtDlpMediaEngine {
     private static volatile String cachedVersion;
     private static volatile String versionError = "";
 
-    /** Returns JSON-safe metadata through YoutubeDL.extract_info without starting a media download. */
     /**
      * Provider-aware metadata extraction. X gets one bounded legacy API fallback
      * only when the default extractor fails or exposes no real downloadable stream.
