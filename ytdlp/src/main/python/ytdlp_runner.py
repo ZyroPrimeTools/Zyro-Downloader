@@ -1,11 +1,52 @@
 """
-yt-dlp runner for yt-dlp-android free (Chaquopy / Python 3.13).
-
-Called from Java via Chaquopy's Java-Python bridge.
-This is the free version — no curl_cffi, no browser impersonation.
-For TLS fingerprint impersonation (bypassing bot detection), use yt-dlp-android Pro.
+Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.15).
 """
+import importlib.metadata
+import json
+import platform
 import yt_dlp
+
+
+def runtime_diagnostics():
+    """Return safe, non-secret runtime/package/impersonation diagnostics."""
+    result = {
+        "python_version": platform.python_version(),
+        "yt_dlp_version": getattr(yt_dlp.version, "__version__", "unknown"),
+        "curl_cffi_available": False,
+        "curl_cffi_version": "",
+        "curl_cffi_error": "",
+        "impersonate_api_available": False,
+        "impersonate_target_checks": {},
+    }
+    try:
+        import curl_cffi
+        result["curl_cffi_available"] = True
+        result["curl_cffi_version"] = getattr(
+            curl_cffi, "__version__", importlib.metadata.version("curl_cffi")
+        )
+    except Exception as exc:
+        result["curl_cffi_error"] = type(exc).__name__ + ": " + str(exc)[:240]
+
+    try:
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+        result["impersonate_api_available"] = True
+        for target in ("chrome", "chrome-120", "safari"):
+            try:
+                parsed = ImpersonateTarget.from_str(target)
+                result["impersonate_target_checks"][target] = (
+                    "parsed" if parsed is not None else "unavailable"
+                )
+            except Exception as exc:
+                result["impersonate_target_checks"][target] = (
+                    "unavailable: " + type(exc).__name__
+                )
+    except Exception as exc:
+        result["impersonate_error"] = type(exc).__name__ + ": " + str(exc)[:240]
+    return result
+
+
+def runtime_diagnostics_json():
+    return json.dumps(runtime_diagnostics(), sort_keys=True)
 
 # ---------------------------------------------------------------------------
 # CLI flag → YoutubeDL option mapping
