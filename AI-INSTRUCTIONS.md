@@ -4,7 +4,7 @@
 
 ## 1. Project facts (do not guess, verify in repo)
 
-- Single-module Android app, plain **Java** (no Kotlin), package `com.zyro.downloader`.
+- Android app with a plain **Java** application module (`:app`) plus a local Chaquopy-backed yt-dlp library module (`:ytdlp`); app package `com.zyro.downloader`.
 - Root build files: `build.gradle` (AGP 8.7.3), `settings.gradle` (`rootProject.name = "Zyro Downloader"`, includes `:app`).
 - App module: `app/build.gradle` — `compileSdk 35`, `minSdk 29`, `targetSdk 34`. Verify the current `versionName` and `versionCode` directly in this file; do not rely on stale version numbers in docs.
 - Key native dependencies: `dev.ffmpegkit-maintained:yt-dlp-android:2.0.2` and `dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9`. Check the Gradle file for the complete dependency list.
@@ -16,6 +16,7 @@
 
 - UI / entry: `app/src/main/java/com/zyro/downloader/MainActivity.java` (large file — search before editing).
 - Download engine: `DownloadService.java`, `MediaTools.java`, `YtDlpMediaEngine.java`.
+- Bundled extractor bridge: `ytdlp/src/main/java/dev/ffmpegkit_maintained/ytdlp/` and `ytdlp/src/main/python/ytdlp_runner.py`.
 - Link parsing / resolution: `LinkLogic.java`, `Analyzer.java`, `ProviderResolver.java`, `Hls.java`, `Dash.java`.
 - Storage / prefs: `Db.java`, `Prefs.java`, `SafStorage.java`.
 - Players: `VideoPlayerActivity.java`, `AudioPlayerActivity.java`, `AudioPlaybackService.java`.
@@ -38,11 +39,11 @@ When the owner asks to "update / fix / push" something:
 9. Commit with a clear message, e.g. `feat: ...` / `fix: ...` + version bump, then `git push`.
 10. **Release/tag gate.** Bump `versionCode` and `versionName` on every release. After a tested change is merged to `main`, `.github/workflows/build-apk.yml` builds both ABI APKs, verifies alignment/signatures and checksums, then creates the matching `v<versionName>` GitHub Release from `CHANGELOG-<versionName>.md`. The tag workflow rebuilds and reattaches assets; confirm that the Release exists and both APK assets plus `checksums.txt` are present before telling the owner it is live. Do not manually re-use an existing tag. The in-app updater (`UpdateManager`) reads `https://api.github.com/repos/ZyroPrimeTools/Zyro-Downloader/releases/latest`, so users receive the update only after a tagged release exists.
 
-If Android SDK / JDK is unavailable in your sandbox, still commit and push the code change, state clearly that the APK was built by GitHub Actions instead, and give the Actions run link. Do not claim an APK exists if you did not build or verify it.
+If Android SDK / JDK / Python 3.13 is unavailable in your sandbox, still push code only if the change is statically reviewed, state clearly that the APK was built by GitHub Actions instead, and give the Actions run link. Do not claim a build passed without inspecting the workflow logs and artifacts. Do not claim an APK exists if you did not build or verify it.
 
 ## 4. Build requirements
 
-- JDK 17+, Android SDK platform 35, Build Tools 35.0.0, network on first build (Maven/Gradle downloads).
+- JDK 17+, Python 3.13, Android SDK platform 35, Build Tools 35.0.0, network on first build (Maven/Gradle/Python package downloads).
 - Env: `ANDROID_SDK_ROOT` or `ANDROID_HOME` pointing at the SDK.
 - Local build entry points: `./build-apk.sh` (Linux/macOS/CI), `build-apk.bat` (Windows), or `./gradlew clean :app:assembleRelease`.
 
