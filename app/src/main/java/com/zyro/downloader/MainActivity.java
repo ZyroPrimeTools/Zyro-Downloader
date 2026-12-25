@@ -362,9 +362,11 @@ public class MainActivity extends Activity {
             latestRelease = release;
             long id = UpdateManager.startDownload(this, release);
             if (id < 0) {
-                setUpdateStatus("Could not start the update download. Please try again.");
+                String reason = UpdateManager.lastStartError();
+                if (reason == null || reason.trim().isEmpty()) reason = "Could not start the update download. Please try again.";
+                setUpdateStatus(reason);
                 refreshUpdateButton();
-                toast("Could not start the update download. Please try again.");
+                toast(reason);
                 return;
             }
             setUpdateStatus("Downloading v" + release.versionName
@@ -372,10 +374,12 @@ public class MainActivity extends Activity {
             refreshUpdateButton();
             if (screen == SETTINGS) refreshUpdateArea();
             toast("Update downloading in the background — see the system Downloads notification.");
-        } catch (Exception ignored) {
-            setUpdateStatus("Could not start the update download. Please try again.");
+        } catch (Exception e) {
+            String reason = e.getMessage();
+            if (reason == null || reason.trim().isEmpty()) reason = "Unexpected error while starting the update download.";
+            setUpdateStatus(reason);
             refreshUpdateButton();
-            toast("Could not start the update download. Please try again.");
+            toast(reason);
         }
     }
 
