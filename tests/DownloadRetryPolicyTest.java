@@ -10,6 +10,8 @@ public class DownloadRetryPolicyTest {
         check("retry seconds parsed", DownloadRetryPolicy.parseRetryAfterMillis("12", 1_000L), 12_000L);
         check("retry zero parsed", DownloadRetryPolicy.parseRetryAfterMillis("0", 1_000L), 0L);
         check("retry-after invalid ignored", DownloadRetryPolicy.parseRetryAfterMillis("later", 1_000L), -1L);
+        check("retry-after HTTP date parsed",
+            DownloadRetryPolicy.parseRetryAfterMillis("Thu, 1 Jan 1970 00:00:10 GMT", 1_000L), 9_000L);
         check("retry-after capped", DownloadRetryPolicy.parseRetryAfterMillis("999", 1_000L), 60_000L);
         check("backoff first attempt", DownloadRetryPolicy.backoffMillis(0), 2_000L);
         check("backoff increases", DownloadRetryPolicy.backoffMillis(1), 4_000L);
