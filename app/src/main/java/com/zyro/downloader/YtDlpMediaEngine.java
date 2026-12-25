@@ -598,7 +598,7 @@ public final class YtDlpMediaEngine {
                 if (!isImageExtension(ext)) ext = extensionOfUrl(imageUrl);
                 if (!isImageExtension(ext)) ext = "jpg";
                 File target = new File(root, safeBase + "." + ext);
-                downloadDirectImage(imageUrl, target, listener);
+                downloadDirectImage(imageUrl, target, url, listener);
                 return requireOutput(target);
             }
 
@@ -763,7 +763,7 @@ public final class YtDlpMediaEngine {
     }
 
     /** Plain HTTP(S) download for an extracted image URL (public, as returned by the platform). */
-    private static void downloadDirectImage(String imageUrl, File target,
+    private static void downloadDirectImage(String imageUrl, File target, String sourcePageUrl,
                                             ProgressListener listener) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(imageUrl).openConnection();
         conn.setInstanceFollowRedirects(true);
@@ -771,6 +771,13 @@ public final class YtDlpMediaEngine {
         conn.setReadTimeout(60000);
         conn.setRequestProperty("User-Agent", BROWSER_UA);
         conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
+        conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
+        String referer = UrlNormalizer.platformReferer(sourcePageUrl);
+        if (!referer.isEmpty()) {
+            conn.setRequestProperty("Referer", referer);
+            String origin = platformOrigin(referer);
+            if (!origin.isEmpty()) conn.setRequestProperty("Origin", origin);
+        }
         try {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) {

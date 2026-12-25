@@ -43,14 +43,34 @@ public class LinkLogicTest {
         check("youtu.be platform", LinkLogic.platformName("https://youtu.be/x"), "YouTube");
         check("instagram platform", LinkLogic.platformName("https://instagram.com/reel/x"), "Instagram");
         check("x platform", LinkLogic.platformName("https://x.com/user/status/1"), "X");
+        check("X short URL platform", LinkLogic.platformName("https://t.co/abc123"), "X");
+        check("Threads current domain", LinkLogic.platformName("https://www.threads.com/@user/post/123"), "Threads");
+        check("LinkedIn platform", LinkLogic.platformName("https://www.linkedin.com/posts/user_post-123"), "LinkedIn");
+        check("Pinterest short URL platform", LinkLogic.platformName("https://pin.it/abc123"), "Pinterest");
+        check("Dailymotion short URL platform", LinkLogic.platformName("https://dai.ly/abc123"), "Dailymotion");
         check("TikTok Referer retains exact post URL",
             UrlNormalizer.platformReferer("https://www.tiktok.com/@creator/video/123?lang=en#fragment"),
             "https://www.tiktok.com/@creator/video/123?lang=en");
         check("Facebook Referer retains reel URL",
             UrlNormalizer.platformReferer("https://www.facebook.com/reel/123/"),
             "https://www.facebook.com/reel/123/");
+        check("LinkedIn exact post URL is retained as Referer",
+            UrlNormalizer.platformReferer("https://www.linkedin.com/posts/user_post-123?x=1#frag"),
+            "https://www.linkedin.com/posts/user_post-123?x=1");
         check("unknown host cannot become platform Referer",
             UrlNormalizer.platformReferer("https://evil.example/post/1"), "");
+        check("X short URLs require canonical redirect",
+            UrlNormalizer.needsRedirectResolution("https://t.co/abc123"), true);
+        check("Pinterest short URLs require canonical redirect",
+            UrlNormalizer.needsRedirectResolution("https://pin.it/abc123"), true);
+        check("Dailymotion short URLs require canonical redirect",
+            UrlNormalizer.needsRedirectResolution("https://dai.ly/abc123"), true);
+        check("OneDrive short URLs require canonical redirect",
+            UrlNormalizer.needsRedirectResolution("https://1drv.ms/v/s!abc"), true);
+        check("lookalike Facebook host is not redirect-resolved",
+            UrlNormalizer.needsRedirectResolution("https://facebook.com.evil.example/video"), false);
+        check("lookalike TikTok host is not redirect-resolved",
+            UrlNormalizer.needsRedirectResolution("https://tiktok.com.evil.example/video"), false);
         check("direct host not platform", LinkLogic.platformName("https://example.com/a.mp4"), null);
         check("fake youtube subdomain trick",
             LinkLogic.platformName("https://youtube.com.evil.com/a.mp4"), null);
@@ -222,6 +242,11 @@ public class LinkLogicTest {
         check("cross-platform canonical URL rejected",
             UrlNormalizer.canonicalFromHtml("https://vt.tiktok.com/ZStJ2gD1t/",
                 "<meta property=\"og:url\" content=\"https://youtube.com/watch?v=123\">"), "");
+
+        check("X t.co canonical URL accepted",
+            UrlNormalizer.canonicalFromHtml("https://t.co/abc123",
+                "<link rel=\"canonical\" href=\"https://x.com/user/status/123\">"),
+            "https://x.com/user/status/123");
 
         // Extra direct-link handling
         check("ext query string", LinkLogic.extensionOf("https://e.com/dl?id=9&f=song.mp3"), "");

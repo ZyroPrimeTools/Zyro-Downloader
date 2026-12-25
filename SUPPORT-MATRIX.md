@@ -1,4 +1,4 @@
-# Zyro Downloader 1.4.0 support matrix
+# Zyro Downloader 1.6.20 support matrix
 
 | Source / feature | 1.4.0 implementation | Guarantee / limitation |
 |---|---|---|
@@ -19,3 +19,11 @@
 ## Platform extraction notes
 
 The app uses yt-dlp Android 2.0.2. The upstream library documents support for 1000+ extractors but its free version does not include curl-cffi TLS fingerprint impersonation. Some providers that actively block ordinary HTTP TLS clients may still fail. The app reports extraction errors rather than marking a failed platform as supported. See `Source/README.md` and the upstream dependency notes.
+
+## URL recognition and source-page context (1.6.20)
+
+The URL resolver recognizes YouTube, Facebook, Instagram, TikTok, X/Twitter (including `t.co`), Threads (`threads.net` and `threads.com`), LinkedIn, Vimeo, Dailymotion (including `dai.ly`), Pinterest (including `pin.it`), Reddit, Twitch, Snapchat, Spotify, SoundCloud, and the additional providers listed in `LinkLogic.PLATFORM_HOSTS`.
+
+Short-link redirects are bounded and now include X, Pinterest, Dailymotion, and OneDrive short domains. Redirects that change from one recognized platform to another are rejected rather than silently changing the source. Direct image CDN requests now carry the originating recognized post URL as `Referer` and its origin as `Origin`, when available.
+
+**Support status:** host recognition and URL normalization are not proof of successful media extraction. A provider is only confirmed after metadata, actual media transfer, final file validation, and playback have passed on a real device. Public-only extraction remains subject to provider access controls, account requirements, region, rate limits, anti-bot systems and extractor updates. DRM and private/login-only content are not bypassed.
