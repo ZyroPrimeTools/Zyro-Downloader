@@ -69,6 +69,8 @@ public final class YtDlpMediaEngine {
         public String label = "";
         public double bitrate;
         public long size = -1;
+        /** True when the selected source format is muxed video+audio; FFmpeg must strip video for audio-only output. */
+        public boolean sourceHasVideo;
     }
 
     /** One image extracted from a page/post link (highest resolution first). */
@@ -79,8 +81,6 @@ public final class YtDlpMediaEngine {
         public int width;
         public int height;
         public long size = -1;
-        /** True when the selected source format is muxed video+audio; FFmpeg must strip video for audio-only output. */
-        public boolean sourceHasVideo;
     }
 
     /** One item inside a detected playlist, with its own format choices. */
