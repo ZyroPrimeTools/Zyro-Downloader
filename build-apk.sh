@@ -31,18 +31,14 @@ BT="$SDK/build-tools/35.0.0"
 "${GRADLE[@]}" --no-daemon --stacktrace clean :app:assembleRelease
 
 ARM64_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*arm64-v8a*.apk" -print -quit)"
-X86_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*x86_64*.apk" -print -quit)"
 [ -n "$ARM64_APK" ] && [ -s "$ARM64_APK" ] || fail "arm64-v8a release APK was not created."
-[ -n "$X86_APK" ] && [ -s "$X86_APK" ] || fail "x86_64 release APK was not created."
 VERSION_NAME="$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\1/')"
 [ -n "$VERSION_NAME" ] || fail "Could not read versionName from app/build.gradle."
 mkdir -p dist
 rm -f dist/*.apk
 ARM64_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-arm64-v8a.apk"
-X86_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-x86_64.apk"
 cp "$ARM64_APK" "$ARM64_OUT"
-cp "$X86_APK" "$X86_OUT"
-for APK in "$ARM64_OUT" "$X86_OUT"; do
+for APK in "$ARM64_OUT"; do
   "$BT/zipalign" -c 4 "$APK"
   "$BT/apksigner" verify --verbose "$APK"
   "$BT/aapt" dump badging "$APK" | sed -n '1,5p'
@@ -50,6 +46,6 @@ for APK in "$ARM64_OUT" "$X86_OUT"; do
   ls -lh "$APK"
 done
 
-# Publish one deterministic manifest with a separate SHA-256 entry per ABI APK.
+# Publish the ARM64-only release APK with a deterministic SHA-256 manifest.
 (cd dist && sha256sum *.apk > checksums.txt)
 [ -s dist/checksums.txt ] || fail "SHA-256 checksum manifest was not generated."

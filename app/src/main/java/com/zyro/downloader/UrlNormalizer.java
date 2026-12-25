@@ -68,10 +68,39 @@ public final class UrlNormalizer {
         return "";
     }
 
+    /**
+     * A usable TikTok URL must identify an individual video or a supported
+     * short/share route. Homepage redirects such as /?_r=1 are not media URLs.
+     */
+    public static boolean isTikTokMediaUrl(String url) {
+        if (url == null || !"TikTok".equalsIgnoreCase(LinkLogic.platformName(url))) return false;
+        try {
+            URL parsed = new URL(url);
+            String host = parsed.getHost().toLowerCase(Locale.US);
+            String path = parsed.getPath().toLowerCase(Locale.US);
+            if ((host.equals("vm.tiktok.com") || host.equals("vt.tiktok.com"))
+                    && path.matches("/[a-z0-9]+/?")) return true;
+            return path.matches("/@[^/]+/video/\\d+/?")
+                || path.matches("/share/video/\\d+/?")
+                || path.matches("/t/[a-z0-9]+/?")
+                || path.matches("/(?:embed|v)/\\d+/?");
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     /** True for hosts whose short/share URLs must be redirect-resolved first. */
     public static boolean needsRedirectResolution(String url) {
         if (url == null) return false;
         String h = hostOf(url).toLowerCase(Locale.US);
+        if (isHostOrSubdomain(h, "instagram.com")) {
+            String path = "";
+            try { path = new URL(url).getPath().toLowerCase(Locale.US); }
+            catch (Exception ignored) { }
+            // Instagram share links are intermediate landing pages; resolve
+            // them to the canonical reel/post before extraction.
+            if (path.startsWith("/share/")) return true;
+        }
         return h.equals("fb.watch") || isHostOrSubdomain(h, "facebook.com")
             || isHostOrSubdomain(h, "tiktok.com") || h.equals("youtu.be")
             || h.equals("t.co") || h.equals("pin.it") || h.equals("dai.ly")
@@ -122,6 +151,19 @@ public final class UrlNormalizer {
     }
 
     /**
+     * Allow redirect hops only when both URLs resolve to the same known provider.
+     * This prevents a social short-link preflight from probing arbitrary hosts
+     * (including private/local network destinations) before the final URL check.
+     */
+    public static boolean isSamePlatformRedirect(String sourceUrl, String targetUrl) {
+        if (!isSafeHttpUrl(sourceUrl) || !isSafeHttpUrl(targetUrl)) return false;
+        String sourcePlatform = LinkLogic.platformName(sourceUrl);
+        String targetPlatform = LinkLogic.platformName(targetUrl);
+        return sourcePlatform != null && targetPlatform != null
+            && sourcePlatform.equalsIgnoreCase(targetPlatform);
+    }
+
+    /**
      * Follow redirects (max [maxHops]) with timeouts + browser UA and return
      * the final canonical URL. On any failure the input URL is returned
      * unchanged so extraction can still be attempted by the engine.
@@ -149,7 +191,7 @@ public final class UrlNormalizer {
                     String loc = conn.getHeaderField("Location");
                     if (loc == null || loc.trim().isEmpty()) break;
                     String next = new URL(new URL(current), loc).toString();
-                    if (next.equals(current)) break;
+                    if (next.equals(current) || !isSamePlatformRedirect(url, next)) break;
                     current = next;
                     continue;
                 }
@@ -201,6 +243,141 @@ public final class UrlNormalizer {
                 String targetPlatform = LinkLogic.platformName(absolute);
                 if (sourcePlatform.equalsIgnoreCase(targetPlatform)) return stripTracking(absolute);
             } catch (Exception ignored) { }
+        }
+        return "";
+    }
+
+    /** Best-effort direct video stream URL exposed by a public Facebook share page. */
+    public static String facebookOpenGraphVideo(String pageUrl) {
+        if (pageUrl == null) return "";
+        String host = hostOf(pageUrl).toLowerCase(Locale.US);
+        if (!isHostOrSubdomain(host, "facebook.com") && !host.equals("fb.watch")) return "";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(pageUrl).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", DESKTOP_UA);
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) return "";
+            String type = conn.getContentType();
+            if (type == null || !type.toLowerCase(Locale.US).contains("html")) return "";
+            String html = readBounded(conn.getInputStream(), 512 * 1024);
+            java.util.regex.Matcher tags = java.util.regex.Pattern
+                .compile("(?is)<meta\\b[^>]*>").matcher(html);
+            while (tags.find()) {
+                String tag = tags.group();
+                String property = htmlAttribute(tag, "property").toLowerCase(Locale.US);
+                String name = htmlAttribute(tag, "name").toLowerCase(Locale.US);
+                if (!property.equals("og:video") && !property.equals("og:video:url")
+                        && !property.equals("og:video:secure_url")
+                        && !name.equals("twitter:player:stream")) continue;
+                String candidate = decodeHtml(htmlAttribute(tag, "content"));
+                if (candidate.isEmpty()) continue;
+                URL absolute = new URL(new URL(pageUrl), candidate);
+                String mediaHost = absolute.getHost().toLowerCase(Locale.US);
+                if ("https".equalsIgnoreCase(absolute.getProtocol())
+                        && (isHostOrSubdomain(mediaHost, "fbcdn.net")
+                            || isHostOrSubdomain(mediaHost, "facebook.com"))) {
+                    return absolute.toString();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
+    /** Best-effort HTTPS Open Graph image for a public Instagram post page. */
+    public static String instagramOpenGraphImage(String pageUrl) {
+        if (pageUrl == null) return "";
+        String host = hostOf(pageUrl).toLowerCase(Locale.US);
+        if (!isHostOrSubdomain(host, "instagram.com")) return "";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(pageUrl).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", DESKTOP_UA);
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) return "";
+            String type = conn.getContentType();
+            if (type == null || !type.toLowerCase(Locale.US).contains("html")) return "";
+            String html = readBounded(conn.getInputStream(), 512 * 1024);
+            java.util.regex.Matcher tags = java.util.regex.Pattern
+                .compile("(?is)<meta\\b[^>]*>").matcher(html);
+            while (tags.find()) {
+                String tag = tags.group();
+                String property = htmlAttribute(tag, "property").toLowerCase(Locale.US);
+                String name = htmlAttribute(tag, "name").toLowerCase(Locale.US);
+                if (!property.equals("og:image") && !name.equals("og:image")
+                        && !property.equals("og:image:url")) continue;
+                String candidate = decodeHtml(htmlAttribute(tag, "content"));
+                if (candidate.isEmpty()) continue;
+                URL absolute = new URL(new URL(pageUrl), candidate);
+                String mediaHost = absolute.getHost().toLowerCase(Locale.US);
+                if ("https".equalsIgnoreCase(absolute.getProtocol())
+                        && (isHostOrSubdomain(mediaHost, "cdninstagram.com")
+                            || isHostOrSubdomain(mediaHost, "fbcdn.net"))) {
+                    return absolute.toString();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return "";
+    }
+
+    /**
+     * Best-effort public Facebook photo URL from a share page. Only HTTPS
+     * Facebook-owned/CDN media hosts are returned; this never follows an
+     * arbitrary meta-refresh or external URL.
+     */
+    public static String facebookOpenGraphImage(String pageUrl) {
+        if (pageUrl == null) return "";
+        String host = hostOf(pageUrl).toLowerCase(Locale.US);
+        if (!isHostOrSubdomain(host, "facebook.com") && !host.equals("fb.watch")) return "";
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(pageUrl).openConnection();
+            conn.setInstanceFollowRedirects(true);
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("User-Agent", DESKTOP_UA);
+            conn.setRequestProperty("Accept", "text/html,application/xhtml+xml");
+            int status = conn.getResponseCode();
+            if (status < 200 || status >= 300) return "";
+            String type = conn.getContentType();
+            if (type == null || !type.toLowerCase(Locale.US).contains("html")) return "";
+            String html = readBounded(conn.getInputStream(), 512 * 1024);
+            java.util.regex.Matcher tags = java.util.regex.Pattern
+                .compile("(?is)<meta\\b[^>]*>").matcher(html);
+            while (tags.find()) {
+                String tag = tags.group();
+                String property = htmlAttribute(tag, "property").toLowerCase(Locale.US);
+                String name = htmlAttribute(tag, "name").toLowerCase(Locale.US);
+                if (!property.equals("og:image") && !name.equals("og:image")
+                        && !property.equals("og:image:url")) continue;
+                String candidate = decodeHtml(htmlAttribute(tag, "content"));
+                if (candidate.isEmpty()) continue;
+                URL absolute = new URL(new URL(pageUrl), candidate);
+                String protocol = absolute.getProtocol().toLowerCase(Locale.US);
+                String mediaHost = absolute.getHost().toLowerCase(Locale.US);
+                if (!"https".equals(protocol)) continue;
+                if (isHostOrSubdomain(mediaHost, "fbcdn.net")
+                        || isHostOrSubdomain(mediaHost, "facebook.com")) {
+                    return absolute.toString();
+                }
+            }
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) conn.disconnect();
         }
         return "";
     }
@@ -261,6 +438,13 @@ public final class UrlNormalizer {
         String resolvedPlatform = LinkLogic.platformName(resolved);
         if (sourcePlatform != null && resolvedPlatform != null
                 && !sourcePlatform.equalsIgnoreCase(resolvedPlatform)) {
+            return first;
+        }
+        // Short-link anti-bot redirects sometimes land on the TikTok homepage
+        // with tracking query parameters. Keep the original vm/vt link so yt-dlp's
+        // dedicated TikTokVMIE can perform its own canonical resolution.
+        if ("TikTok".equalsIgnoreCase(sourcePlatform)
+                && !isTikTokMediaUrl(resolved)) {
             return first;
         }
         if (isFacebookLoginUrl(resolved)) {

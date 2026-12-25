@@ -1,0 +1,33 @@
+plugins {
+    id 'com.android.library'
+    id 'com.chaquo.python'
+}
+
+android {
+    namespace 'dev.ffmpegkit_maintained.ytdlp'
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 24
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+        python {
+            // ARM64-only release: CPython 3.14 Android wheels are verified for both native packages.
+            buildPython 'python3.14'
+            version '3.14'
+            pip {
+                options '--extra-index-url', 'https://pypi.flet.dev'
+                install 'yt-dlp==2026.12.12'
+                install 'certifi==2026.11.20'
+                install 'cffi==2.1.1'
+                install 'curl-cffi==0.17.1'
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+}

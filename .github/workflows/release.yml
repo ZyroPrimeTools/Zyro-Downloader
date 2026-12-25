@@ -1,6 +1,11 @@
-name: Manual Release
+name: Automatic Main Release
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "app/build.gradle"
+      - "CHANGELOG-*.md"
   workflow_dispatch:
     inputs:
       publish_release:
@@ -22,16 +27,22 @@ jobs:
       - name: Require explicit approval and main branch
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           PUBLISH_RELEASE: ${{ inputs.publish_release }}
           REF_TO_CHECK: ${{ github.ref }}
         run: |
-          if [ "$PUBLISH_RELEASE" != "true" ]; then
-            echo "publish_release must be true."
+          if [ "$REF_TO_CHECK" != "refs/heads/main" ]; then
+            echo "Releases can only run from main."
             exit 1
           fi
 
-          if [ "$REF_TO_CHECK" != "refs/heads/main" ]; then
-            echo "Releases can only be dispatched from main."
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$PUBLISH_RELEASE" != "true" ]; then
+            echo "publish_release must be true for manual dispatch."
+            exit 1
+          fi
+
+          if [ "$EVENT_NAME" != "workflow_dispatch" ] && [ "$EVENT_NAME" != "push" ]; then
+            echo "Unsupported release trigger: $EVENT_NAME"
             exit 1
           fi
 
@@ -55,8 +66,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+
+      - name: Install ELF inspection tools
+        run: sudo apt-get update && sudo apt-get install -y binutils
 
       - name: Install SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
@@ -65,12 +84,20 @@ jobs:
         run: |
           chmod +x run-tests.sh build-apk.sh gradlew
           ./run-tests.sh
+          python -m py_compile ytdlp/src/main/python/ytdlp_runner.py
+          python -m unittest discover -s ytdlp/tests -v
 
       - name: Read and validate app version
         id: version
         shell: bash
         run: |
           APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
+          VERSION_CODE="$(awk '/^[[:space:]]*versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)"
+
+          if [ "$VERSION_CODE" != "34" ]; then
+            echo "This workflow only publishes versionCode 34; found $VERSION_CODE"
+            exit 1
+          fi
 
           if [[ ! "$APP_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "Invalid release version: $APP_VERSION (expected X.Y.Z)"
@@ -78,6 +105,10 @@ jobs:
           fi
 
           test -n "$APP_VERSION"
+          if [ "$APP_VERSION" != "1.7.1" ]; then
+            echo "This workflow only publishes the approved v1.7.1 release; found $APP_VERSION"
+            exit 1
+          fi
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Verify changelog exists
@@ -107,6 +138,9 @@ jobs:
 
       - name: Build release APK
         run: ./build-apk.sh
+
+      - name: Hard-verify ARM64 curl-cffi packages and native ELF dependencies
+        run: python scripts/verify_android_python_runtime.py
 
       - name: Upload tested APK artifact
         uses: actions/upload-artifact@v4
@@ -168,5 +202,6 @@ jobs:
           files: |
             dist/*.apk
             dist/checksums.txt
+            CHANGELOG-${{ needs.build.outputs.app_version }}.md
           fail_on_unmatched_files: true
           generate_release_notes: false

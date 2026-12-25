@@ -59,6 +59,53 @@ public class LinkLogicTest {
             "https://www.linkedin.com/posts/user_post-123?x=1");
         check("unknown host cannot become platform Referer",
             UrlNormalizer.platformReferer("https://evil.example/post/1"), "");
+        check("Facebook redirect remains on Facebook",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://www.facebook.com/share/v/123/",
+                "https://m.facebook.com/watch/?v=123"), true);
+        check("TikTok redirect cannot probe unrelated host",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://vm.tiktok.com/AbCd/",
+                "http://127.0.0.1:8080/admin"), false);
+        check("Facebook redirect cannot cross to Instagram",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://www.facebook.com/share/v/123/",
+                "https://www.instagram.com/reel/123/"), false);
+
+        check("Instagram share reel URL requires canonical redirect",
+            UrlNormalizer.needsRedirectResolution("https://www.instagram.com/share/reel/AbCdEf/"), true);
+        check("Instagram public reel URL does not need redirect preflight",
+            UrlNormalizer.needsRedirectResolution("https://www.instagram.com/reel/AbCdEf/"), false);
+        check("Instagram post URL does not need redirect preflight",
+            UrlNormalizer.needsRedirectResolution("https://www.instagram.com/p/AbCdEf/"), false);
+        check("Facebook share video URL is recognized",
+            LinkLogic.platformName("https://www.facebook.com/share/v/AbCdEf/"), "Facebook");
+        check("TikTok vm short URL is recognized",
+            LinkLogic.platformName("https://vm.tiktok.com/ZM123/"), "TikTok");
+        check("TikTok vt short URL is recognized",
+            LinkLogic.platformName("https://vt.tiktok.com/ZM123/"), "TikTok");
+        check("TikTok canonical video route is media URL",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/@creator/video/12345"), true);
+        check("TikTok share video route is media URL",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/share/video/12345/"), true);
+        check("TikTok short vm route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://vm.tiktok.com/ZM123/"), true);
+        check("TikTok home redirect is not a media URL",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/?_r=1"), false);
+
+        DownloadErrorMapper.Mapped facebookBlocked = DownloadErrorMapper.map(
+            "ERROR: [facebook] 123: No video found. This post may require logging in.");
+        check("Facebook hidden stream is platform blocked", facebookBlocked.kindName(), "PLATFORM_BLOCKED");
+        check("Facebook hidden stream is not automatically retried", facebookBlocked.retryable, false);
+        DownloadErrorMapper.Mapped instagramEmpty = DownloadErrorMapper.map(
+            "ERROR: [Instagram] abc: Instagram sent an empty media response.");
+        check("Instagram empty media is platform blocked", instagramEmpty.kindName(), "PLATFORM_BLOCKED");
+        check("Instagram empty media is not automatically retried", instagramEmpty.retryable, false);
+
+        check("X broadcast URL is recognized",
+            LinkLogic.platformName("https://x.com/i/broadcasts/123456"), "X");
+        check("X status URL is recognized",
+            LinkLogic.platformName("https://twitter.com/user/status/123456"), "X");
         check("X short URLs require canonical redirect",
             UrlNormalizer.needsRedirectResolution("https://t.co/abc123"), true);
         check("Pinterest short URLs require canonical redirect",
@@ -304,6 +351,9 @@ public class LinkLogicTest {
         try { YtDlpOptionPolicy.validate(Arrays.asList("--dump-single-json")); }
         catch (IllegalArgumentException expected) { rejected = true; }
         check("unsupported option rejected", rejected, true);
+        YtDlpOptionPolicy.validate(Arrays.asList("--extractor-args", "twitter:api=legacy"));
+        check("validated X legacy extractor option", true, true);
+
 
         System.out.println("Tests: " + passed + " passed, " + failed + " failed");
         if (failed > 0) System.exit(1);

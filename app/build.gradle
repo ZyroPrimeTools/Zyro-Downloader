@@ -10,17 +10,17 @@ android {
         applicationId "com.zyro.downloader"
         minSdk 29
         targetSdk 34
-        versionCode 32
-        versionName "1.6.20"
+        versionCode 34
+        versionName "1.7.1"
     }
 
-    // Produce device-specific APKs instead of one APK carrying both native ABIs.
-    // Keep both supported ABIs; each release asset is installable on its matching devices.
+    // ARM64-only: curl-cffi 0.17.1 has a verified CPython 3.14 Android ARM64 wheel;
+    // no matching Android x86_64 wheel is available for this pinned release runtime.
     splits {
         abi {
             enable true
             reset()
-            include "arm64-v8a", "x86_64"
+            include "arm64-v8a"
             universalApk false
         }
     }
@@ -46,7 +46,7 @@ android {
 }
 
 dependencies {
-    implementation 'dev.ffmpegkit-maintained:yt-dlp-android:2.0.2'
+    implementation project(':ytdlp')
     implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9'
     // FileProvider for the in-app updater installer (direct distribution only).
     implementation 'androidx.core:core:1.13.1'

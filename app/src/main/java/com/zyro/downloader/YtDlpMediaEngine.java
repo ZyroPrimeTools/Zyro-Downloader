@@ -45,6 +45,23 @@ public final class YtDlpMediaEngine {
     private static volatile boolean initialized;
     private static final Object INIT_LOCK = new Object();
     private static final String PREFIX = "ytdlp:";
+    private static final String PLATFORM_COOKIES_FILE = "platform-cookies.txt";
+
+    /** Optional Netscape-format cookies imported explicitly by the device owner. */
+    public static File platformCookiesFile(Context context) {
+        File file = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
+        return file.isFile() && file.length() > 0 ? file : null;
+    }
+
+    public static boolean hasPlatformCookies(Context context) {
+        return platformCookiesFile(context) != null;
+    }
+
+    public static void clearPlatformCookies(Context context) {
+        File file = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
+        if (file.exists()) file.delete();
+    }
+
 
     private YtDlpMediaEngine() { }
 
@@ -55,6 +72,8 @@ public final class YtDlpMediaEngine {
         public String label = "";
         public String videoCodec = "";
         public String audioCodec = "";
+        public String videoExtractorProfile = "";
+        public String audioExtractorProfile = "";
         public int height;
         public int width;
         public double fps;
@@ -67,6 +86,7 @@ public final class YtDlpMediaEngine {
         public String formatId = "";
         public String ext = "";
         public String label = "";
+        public String extractorProfile = "";
         public double bitrate;
         public long size = -1;
         /** True when the selected source format is muxed video+audio; FFmpeg must strip video for audio-only output. */
@@ -205,7 +225,7 @@ public final class YtDlpMediaEngine {
                 }
                 cleanUrl = UrlNormalizer.stripTracking(next);
             }
-            String output = extractMetadataJson(cleanUrl, false);
+            String output = extractMetadataJson(context, cleanUrl, false);
             if (output == null || output.trim().isEmpty()) {
                 info.message = "The platform returned no readable media details.";
                 info.debug = buildDebug(context, url, cleanUrl, stagingDir(context).getAbsolutePath(), info.message);
@@ -224,6 +244,25 @@ public final class YtDlpMediaEngine {
             info.thumbnail = root.optString("thumbnail", "");
             info.duration = Math.max(0, root.optLong("duration", 0));
             fillFormatsAndImages(root, info.videos, info.audios, info.images);
+            if (info.videos.isEmpty() && info.audios.isEmpty() && info.images.isEmpty()
+                    && "Facebook".equalsIgnoreCase(LinkLogic.platformName(cleanUrl))
+                    && cleanUrl.toLowerCase(Locale.US).contains("/share/r/")) {
+                String directVideo = UrlNormalizer.facebookOpenGraphVideo(cleanUrl);
+                if (!directVideo.isEmpty()) {
+                    try {
+                        JSONObject videoRoot = lastJsonObject(extractMetadataJson(context, directVideo, true));
+                        if (videoRoot != null) {
+                            fillFormatsAndImages(videoRoot, info.videos, info.audios, info.images);
+                            if (info.title.isEmpty()) info.title = videoRoot.optString("title", "");
+                        }
+                    } catch (Exception ignored) {
+                        // Preserve the original share-page diagnostics if the direct stream is inaccessible.
+                    }
+                }
+            }
+            if (info.videos.isEmpty() && info.audios.isEmpty() && info.images.isEmpty()) {
+                addImageOnlyFallback(url, cleanUrl, root, info.images);
+            }
             info.isImage = !info.images.isEmpty() && info.videos.isEmpty() && info.audios.isEmpty();
             info.ok = !info.videos.isEmpty() || !info.audios.isEmpty() || !info.images.isEmpty();
             if (!info.ok) {
@@ -237,6 +276,16 @@ public final class YtDlpMediaEngine {
             }
             return info;
         } catch (Exception e) {
+            addImageOnlyFallback(url, UrlNormalizer.normalizeForExtractor(url), new JSONObject(), info.images);
+            if (!info.images.isEmpty()) {
+                info.isImage = true;
+                info.ok = true;
+                info.title = info.title.isEmpty() ? "Image post" : info.title;
+                info.message = "Video extraction was unavailable; showing the best available post image fallback.";
+                info.debug = buildDebug(context, url, UrlNormalizer.normalizeForExtractor(url),
+                    stagingDir(context).getAbsolutePath(), e.getMessage());
+                return info;
+            }
             String state = NetworkDiagnostics.label(NetworkDiagnostics.state(context));
             DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(e.getMessage(), state);
             info.message = mapped.userMessage;
@@ -245,8 +294,70 @@ public final class YtDlpMediaEngine {
         }
     }
 
+    /**
+     * Image-only post fallback. yt-dlp may correctly report "There is no video
+     * in this post" while still exposing a best-available thumbnail or an
+     * Open Graph image. These are explicitly labelled as fallback images.
+     */
+    private static void addImageOnlyFallback(String originalUrl, String cleanUrl,
+                                             JSONObject root, List<ImageOption> images) {
+        String platform = LinkLogic.platformName(cleanUrl);
+        String path = "";
+        try { path = new java.net.URL(cleanUrl).getPath().toLowerCase(Locale.US); }
+        catch (Exception ignored) { }
+        boolean instagram = "Instagram".equalsIgnoreCase(platform)
+            && (path.contains("/p/") || path.contains("/share/"));
+        boolean facebookPhotoShare = "Facebook".equalsIgnoreCase(platform)
+            && cleanUrl.toLowerCase(Locale.US).contains("/share/p/");
+        if (!instagram && !facebookPhotoShare) return;
+
+        String candidate = "";
+        if (facebookPhotoShare) {
+            candidate = UrlNormalizer.facebookOpenGraphImage(cleanUrl);
+        }
+        if (candidate.isEmpty() && instagram) {
+            JSONArray thumbnails = root.optJSONArray("thumbnails");
+            JSONObject best = null;
+            long bestArea = -1;
+            if (thumbnails != null) {
+                for (int i = 0; i < thumbnails.length(); i++) {
+                    JSONObject item = thumbnails.optJSONObject(i);
+                    if (item == null) continue;
+                    String u = item.optString("url", "");
+                    if (!u.startsWith("https://")) continue;
+                    long area = (long) item.optInt("width", 0) * item.optInt("height", 0);
+                    if (area >= bestArea) {
+                        bestArea = area;
+                        best = item;
+                    }
+                }
+            }
+            if (best != null) candidate = best.optString("url", "");
+        }
+        if (candidate.isEmpty() && instagram) {
+            candidate = root.optString("display_url", "");
+        }
+        if (candidate.isEmpty() && instagram) {
+            candidate = UrlNormalizer.instagramOpenGraphImage(cleanUrl);
+        }
+        if (!candidate.startsWith("https://")) return;
+
+        ImageOption image = new ImageOption();
+        image.url = candidate;
+        image.ext = extensionOfUrl(candidate);
+        if (!isImageExtension(image.ext)) image.ext = "jpg";
+        image.width = root.optInt("width", 0);
+        image.height = root.optInt("height", 0);
+        image.size = -1;
+        image.label = instagram
+            ? "Best available post image (fallback; original resolution not guaranteed)"
+            : "Facebook post image (Open Graph fallback)";
+        images.add(image);
+    }
+
+
     private static final class FormatRow {
-        String id, ext, videoCodec, audioCodec, note;
+        String id, ext, videoCodec, audioCodec, note, extractorProfile;
         boolean video, audio;
         int height, width;
         double fps, tbr, abr;
@@ -313,7 +424,7 @@ public final class YtDlpMediaEngine {
         try {
             ensureInitialized(context);
             String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
-            String output = extractMetadataJson(cleanUrl, true);
+            String output = extractMetadataJson(context, cleanUrl, true);
             JSONObject root = lastJsonObject(output);
             if (root == null) return null;
             Info single = new Info();
@@ -383,6 +494,7 @@ public final class YtDlpMediaEngine {
                 FormatRow row = new FormatRow();
                 row.id = id;
                 row.ext = ext.isEmpty() ? "mp4" : ext;
+                row.extractorProfile = root.optString("_zyro_extractor_profile", "");
                 row.video = video;
                 row.audio = audio;
                 row.videoCodec = vc;
@@ -461,6 +573,7 @@ public final class YtDlpMediaEngine {
             option.bitrate = row.abr > 0 ? row.abr : row.tbr;
             option.size = row.size;
             option.sourceHasVideo = row.video;
+            option.extractorProfile = row.extractorProfile;
             String rate = option.bitrate > 0 ? "  •  " + Math.round(option.bitrate) + " kbps" : "";
             option.label = (i == 0 ? "Best audio" : "Audio") + rate + "  •  " + row.ext.toUpperCase(Locale.US);
             out.add(option);
@@ -492,6 +605,9 @@ public final class YtDlpMediaEngine {
             VideoOption option = new VideoOption();
             option.formatId = row.id;
             option.audioFormatId = row.audio ? "" : bestAudioId;
+            option.videoExtractorProfile = row.extractorProfile;
+            option.audioExtractorProfile = row.audio ? row.extractorProfile
+                : (bestAudio == null ? "" : bestAudio.extractorProfile);
             option.ext = row.ext;
             option.videoCodec = row.videoCodec;
             option.audioCodec = row.audio ? row.audioCodec : (bestAudio == null ? "" : bestAudio.audioCodec);
@@ -537,6 +653,8 @@ public final class YtDlpMediaEngine {
             json.put("height", option.height);
             json.put("videoCodec", option.videoCodec);
             json.put("audioCodec", option.audioCodec);
+            json.put("videoExtractorProfile", option.videoExtractorProfile);
+            json.put("audioExtractorProfile", option.audioExtractorProfile);
         } catch (Exception ignored) { }
         return PREFIX + json;
     }
@@ -549,6 +667,7 @@ public final class YtDlpMediaEngine {
             json.put("output", normalizeAudioFormat(outputFormat));
             json.put("sourceExt", option.ext);
             json.put("sourceHasVideo", option.sourceHasVideo);
+            json.put("extractorProfile", option.extractorProfile);
         } catch (Exception ignored) { }
         return PREFIX + json;
     }
@@ -605,7 +724,8 @@ public final class YtDlpMediaEngine {
             if ("audio".equals(mode)) {
                 String id = spec.optString("formatId", "");
                 String output = normalizeAudioFormat(spec.optString("output", "mp3"));
-                File source = fetchFormat(context, url, id, root, temp, "audio", listener);
+                String extractorProfile = spec.optString("extractorProfile", "");
+                File source = fetchFormat(context, url, id, extractorProfile, root, temp, "audio", listener);
                 String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
                 File target = new File(root, safeBase + "." + output);
                 boolean sourceHasVideo = spec.optBoolean("sourceHasVideo", false);
@@ -621,7 +741,9 @@ public final class YtDlpMediaEngine {
             String videoId = spec.optString("formatId", "");
             String audioId = spec.optString("audioId", "");
             String sourceExt = safeExtension(spec.optString("ext", "mp4"));
-            File video = fetchFormat(context, url, videoId, root, temp, "video", listener);
+            String videoProfile = spec.optString("videoExtractorProfile", "");
+            String audioProfile = spec.optString("audioExtractorProfile", videoProfile);
+            File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
             if (audioId.isEmpty()) {
                 File target = new File(root, safeBase + "." + sourceExt);
                 String actualExt = extensionOfFile(video);
@@ -633,7 +755,7 @@ public final class YtDlpMediaEngine {
                 }
                 return requireOutput(target);
             }
-            File audio = fetchFormat(context, url, audioId, root, temp, "audio", listener);
+            File audio = fetchFormat(context, url, audioId, audioProfile, root, temp, "audio", listener);
             String outExt = chooseMuxExtension(sourceExt, spec.optString("videoCodec", ""), spec.optString("audioCodec", ""));
             File target = new File(root, safeBase + "." + outExt);
             String command = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
@@ -650,8 +772,8 @@ public final class YtDlpMediaEngine {
         }
     }
 
-    private static File fetchFormat(Context context, String url, String formatId, File dir, File temp,
-                                    String prefix,
+    private static File fetchFormat(Context context, String url, String formatId, String extractorProfile,
+                                    File dir, File temp, String prefix,
                                     ProgressListener listener) throws Exception {
         if (formatId == null || formatId.trim().isEmpty()) throw new IOException("The selected media format is no longer available.");
         String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
@@ -661,37 +783,45 @@ public final class YtDlpMediaEngine {
         // yt-dlp can never fall back to its title-based default in the
         // read-only process working directory ([Errno 30]).
         try {
-            return fetchFormatOnce(context, url, cleanUrl, formatId, dir, temp, prefix, template, false, listener);
+            return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, false, listener);
         } catch (DownloadFailure failure) {
             String raw = failure.debug.rawStderr == null ? "" : failure.debug.rawStderr.toLowerCase(Locale.US);
             boolean fsError = raw.contains("errno 30") || raw.contains("read-only file system")
                 || raw.contains("read only file system") || raw.contains("permission denied");
             if (!fsError) throw failure;
             cleanupPartFiles(dir, prefix);
-            return fetchFormatOnce(context, url, cleanUrl, formatId, dir, temp, prefix, template, true, listener);
+            return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, true, listener);
         }
     }
 
-    private static File fetchFormatOnce(Context context, String url, String cleanUrl, String formatId, File dir, File temp,
+    private static File fetchFormatOnce(Context context, String url, String cleanUrl, String formatId,
+                                        String extractorProfile, File dir, File temp,
                                         String prefix, String template, boolean explicitOutput,
                                         ProgressListener listener) throws Exception {
         YtDlpRequest request = new YtDlpRequest(cleanUrl);
         // Safe ID-only filename during download: titles with |, middle-dot,
         // emojis or long text can never break filesystem writes.
-        // The AAR runner only sets outtmpl when this is non-null; always set
+        // The bundled Python runner only sets outtmpl when this is non-null; always set
         // it so yt-dlp never uses its title-based default template.
         request.setOutputTemplate(template);
         if (explicitOutput) request.addOption("-o", template);
         request.addOption("--restrict-filenames");
+        File cookies = platformCookiesFile(context);
+        if (cookies != null) request.addOption("--cookies", cookies.getAbsolutePath());
         request.addOption("--user-agent", BROWSER_UA);
         request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
-        String referer = UrlNormalizer.platformReferer(url);
+        // Use the resolved canonical post URL, not a short/share wrapper, as
+        // the media request's Referer and Origin context.
+        String referer = UrlNormalizer.platformReferer(cleanUrl);
         if (!referer.isEmpty()) {
             request.addOption("--add-header", "Referer:" + referer);
-            request.addOption("--add-header", "Origin:" + platformOrigin(url));
+            request.addOption("--add-header", "Origin:" + platformOrigin(cleanUrl));
         }
         request.addOption("--no-playlist");
         request.addOption("--newline");
+        if ("twitter_legacy".equals(extractorProfile)) {
+            request.addOption("--extractor-args", "twitter:api=legacy");
+        }
         request.addOption("-f", formatId);
         YtDlpOptionPolicy.validate(request.getOptions());
         StringBuilder errorLog = new StringBuilder();
@@ -981,16 +1111,96 @@ public final class YtDlpMediaEngine {
     private static volatile String cachedVersion;
     private static volatile String versionError = "";
 
-    /** Returns JSON-safe metadata through YoutubeDL.extract_info without starting a media download. */
-    private static String extractMetadataJson(String url, boolean singleVideo) {
+    /**
+     * Provider-aware metadata extraction. X gets one bounded legacy API fallback
+     * only when the default extractor fails or exposes no real downloadable stream.
+     * The selected profile is tagged into sanitized metadata and carried into the
+     * subsequent format download, so IDs are never mixed across extractor modes.
+     */
+    private static String extractMetadataJson(Context context, String url, boolean singleVideo) {
+        boolean isX = "X".equalsIgnoreCase(LinkLogic.platformName(url));
+        String primary = "";
+        RuntimeException primaryError = null;
+        try {
+            primary = extractMetadataJsonOnce(context, url, singleVideo, false);
+        } catch (RuntimeException e) {
+            primaryError = e;
+        }
+        if (!isX || (primaryError == null && hasPlayableMedia(primary))) {
+            if (primaryError != null) throw primaryError;
+            return primary;
+        }
+        try {
+            String legacy = extractMetadataJsonOnce(context, url, singleVideo, true);
+            if (hasPlayableMedia(legacy)) {
+                JSONObject root = lastJsonObject(legacy);
+                if (root != null) {
+                    root.put("_zyro_extractor_profile", "twitter_legacy");
+                    return root.toString();
+                }
+            }
+        } catch (Exception ignored) {
+            // Keep the primary result/error; do not hide the original failure.
+        }
+        if (primaryError != null) throw primaryError;
+        return primary;
+    }
+
+    private static boolean hasPlayableMedia(String json) {
+        JSONObject root = lastJsonObject(json);
+        if (root == null) return false;
+        JSONArray formats = root.optJSONArray("formats");
+        if (formats == null || formats.length() == 0) {
+            JSONArray requested = root.optJSONArray("requested_formats");
+            if (requested != null) formats = requested;
+        }
+        if (formats == null) return false;
+        for (int i = 0; i < formats.length(); i++) {
+            JSONObject f = formats.optJSONObject(i);
+            if (f == null) continue;
+            String ext = f.optString("ext", "");
+            if (PlayableMediaPolicy.isPlayableAudioVideo(
+                    f.optString("url", ""), ext,
+                    f.optString("vcodec", "none"), f.optString("acodec", "none"))) return true;
+        }
+        return false;
+    }
+
+    private static volatile boolean runtimeDiagnosticsLogged;
+
+    private static String extractMetadataJsonOnce(Context context, String url, boolean singleVideo, boolean twitterLegacy) {
         Python python = Python.getInstance();
+        if (!runtimeDiagnosticsLogged) {
+            synchronized (YtDlpMediaEngine.class) {
+                if (!runtimeDiagnosticsLogged) {
+                    try {
+                        android.util.Log.i("ZyroYtDlpRuntime", YtDlp.runtimeDiagnostics());
+                    } catch (Exception diagnosticError) {
+                        android.util.Log.w("ZyroYtDlpRuntime",
+                            "Runtime diagnostics unavailable: " + diagnosticError.getClass().getSimpleName());
+                    }
+                    runtimeDiagnosticsLogged = true;
+                }
+            }
+        }
         PyObject options = python.getBuiltins().callAttr("dict");
         setPythonItem(options, "quiet", Boolean.TRUE);
         setPythonItem(options, "no_warnings", Boolean.TRUE);
         setPythonItem(options, "skip_download", Boolean.TRUE);
         setPythonItem(options, "restrictfilenames", Boolean.TRUE);
         if (singleVideo) setPythonItem(options, "noplaylist", Boolean.TRUE);
+        File cookies = platformCookiesFile(context);
+        if (cookies != null) setPythonItem(options, "cookiefile", cookies.getAbsolutePath());
         else setPythonItem(options, "extract_flat", "in_playlist");
+        if (twitterLegacy) {
+            PyObject extractorArgs = python.getBuiltins().callAttr("dict");
+            PyObject twitterArgs = python.getBuiltins().callAttr("dict");
+            PyObject apiValues = python.getBuiltins().callAttr("list");
+            apiValues.callAttr("append", "legacy");
+            setPythonItem(twitterArgs, "api", apiValues);
+            setPythonItem(extractorArgs, "twitter", twitterArgs);
+            setPythonItem(options, "extractor_args", extractorArgs);
+        }
         PyObject headers = python.getBuiltins().callAttr("dict");
         setPythonItem(headers, "User-Agent", BROWSER_UA);
         setPythonItem(headers, "Accept-Language", "en-US,en;q=0.9");

@@ -10,8 +10,8 @@ package com.zyro.downloader;
  *  - Raw yt-dlp text (including "please report this issue on
  *    github.com/yt-dlp/yt-dlp/issues") never reaches the primary message;
  *    it is kept in {@link #technicalDetails(String)} behind a collapsed toggle.
- *  - HTTP 403/410 expired stream URLs are flagged retryable so the caller
- *    re-resolves a fresh URL once before failing.
+ *  - Generic HTTP 403 is permanent for the current request and is not retried.
+ *    Explicitly expired URLs and transient HTTP 408/429/5xx responses may retry.
  */
 public final class DownloadErrorMapper {
 
@@ -154,6 +154,23 @@ public final class DownloadErrorMapper {
                 tech, false);
         }
 
+        // Facebook may return thumbnail-only metadata or explicitly report no video
+        // when the post is login-gated / hidden from this request. This is not a
+        // transport error and repeating the same request will not make a stream appear.
+        if (lower.contains("[facebook]") && lower.contains("no video found")) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "Facebook did not expose a downloadable video stream. The post may require a signed-in session, may no longer be public, or may be blocked from automated access.",
+                tech, false);
+        }
+
+        // Instagram's empty media payload is often an access/session/rate-limit
+        // response. Do not label it as a generic outdated extractor or auto-retry it.
+        if (lower.contains("[instagram]") && lower.contains("empty media response")) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "Instagram returned no media data for this post. It may require a signed-in session, may be unavailable, or Instagram may be refusing automated requests.",
+                tech, false);
+        }
+
         // TikTok commonly reports status code 0 when its extractor request is blocked.
         if (lower.contains("[tiktok]") && lower.contains("status code 0")
                 && lower.contains("video not available")) {
@@ -185,6 +202,15 @@ public final class DownloadErrorMapper {
             return new Mapped(Kind.EXPIRED_URL,
                 "This media URL has expired. Re-check the link to obtain a fresh stream URL.",
                 tech, true);
+        }
+
+        // Snapchat Spotlight 403 is tracked separately: the status alone does
+        // not prove whether the cause is session, region, IP, WAF, or request policy.
+        if ((lower.contains("snapchat") || lower.contains("snap.com"))
+                && (lower.contains("403") || lower.contains("forbidden"))) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "Snapchat refused this Spotlight request (HTTP 403). The cause is not yet established; it may be session, network/IP, region, or platform access policy. The same rejected request will not be retried automatically.",
+                tech, false);
         }
 
         // HTTP 403 is a refusal, not proof that a signed URL expired.

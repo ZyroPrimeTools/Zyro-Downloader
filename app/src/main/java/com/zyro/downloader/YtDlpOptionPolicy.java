@@ -5,17 +5,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Guards the CLI-like flags sent to the pinned v2.0.2 runner, which silently ignores unknown flags. */
+/** Guards the CLI-like flags sent to the bundled Zyro runner; unsupported flags are rejected. */
 public final class YtDlpOptionPolicy {
     private static final Set<String> VALUE_FLAGS = new HashSet<>(Arrays.asList(
         "-f", "--format", "-o", "--output", "--cookies", "--proxy", "--add-header",
-        "--user-agent", "--audio-format", "--audio-quality", "--sub-lang", "--merge-output-format"));
+        "--user-agent", "--audio-format", "--audio-quality", "--sub-lang", "--merge-output-format",
+        "--extractor-args"));
     private static final Set<String> BOOLEAN_FLAGS = new HashSet<>(Arrays.asList(
         "--restrict-filenames", "--newline", "--no-playlist", "-F", "-x", "--extract-audio", "--write-sub"));
 
     private YtDlpOptionPolicy() { }
 
-    /** Throws before a request reaches the runner if a flag is not in its v2.0.2 map. */
+    /** Throws before a request reaches the bundled Python runner if a flag is not supported. */
     public static void validate(List<String> flags) {
         if (flags == null) return;
         for (int i = 0; i < flags.size();) {
@@ -28,7 +29,7 @@ public final class YtDlpOptionPolicy {
             } else if (BOOLEAN_FLAGS.contains(flag)) {
                 i++;
             } else {
-                throw new IllegalArgumentException("Unsupported yt-dlp-android 2.0.2 option: " + flag);
+                throw new IllegalArgumentException("Unsupported bundled yt-dlp option: " + flag);
             }
         }
     }

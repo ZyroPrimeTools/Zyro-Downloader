@@ -48,6 +48,7 @@ public class DownloadService extends Service {
         volatile boolean cancel = false;
         volatile boolean retryable = false;
         volatile boolean waitForNetwork = false;
+        volatile long retryDelayMs = 0;
         volatile HttpURLConnection conn = null;
         volatile Future<?> extractionFuture = null;
         volatile Future<?> retryFuture = null;
@@ -154,6 +155,8 @@ public class DownloadService extends Service {
     private void runDownloadAttempt(long id, Control control, int attempt, boolean slotAlready) {
         CURRENT.set(control);
         control.retryable = false;
+        control.waitForNetwork = false;
+        control.retryDelayMs = 0;
         Db db = Db.get(this);
         boolean slotTaken = slotAlready;
         try {
@@ -243,6 +246,10 @@ public class DownloadService extends Service {
                 return;
             }
             if (code >= 400) {
+                if (code == 429 || code >= 500) {
+                    control.retryDelayMs = DownloadRetryPolicy.parseRetryAfterMillis(
+                        conn.getHeaderField("Retry-After"), System.currentTimeMillis());
+                }
                 conn.disconnect();
                 fail(it, "The server refused this download (error " + code + ").",
                     code == 408 || code == 429 || code >= 500);
@@ -378,7 +385,8 @@ public class DownloadService extends Service {
                 final boolean waitForNetwork = control.waitForNetwork;
                 control.waitForNetwork = false;
                 if (slotTaken) running.decrementAndGet();
-                final long backoffMs = Math.min(15000L, 2000L << attempt);
+                final long backoffMs = DownloadRetryPolicy.backoffMillis(attempt, control.retryDelayMs);
+                control.retryDelayMs = 0;
                 control.retryFuture = pool.submit(() -> {
                     try { Thread.sleep(backoffMs); }
                     catch (InterruptedException e) { Thread.currentThread().interrupt(); }

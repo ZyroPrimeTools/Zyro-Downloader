@@ -5,7 +5,7 @@ on:
     branches: [main, 'feature/v1.6.14-below-title-format-ui', 'work/apk-size-optimization-v1.6.15', 'fix/settings-battery-update-download-v1.6.16']
     tags: ["v*"]
   pull_request:
-    branches: [main]
+    branches: [main, 'fix/v1.7.0-four-platform-reliability']
   workflow_dispatch:
 
 permissions:
@@ -23,19 +23,85 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Set up Python 3.14 for Chaquopy
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
+
+      - name: Install ELF inspection tools
+        run: sudo apt-get update && sudo apt-get install -y binutils
 
       - name: Install SDK components
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
 
       - name: Run tests
+        id: regression_tests
         run: |
           chmod +x run-tests.sh build-apk.sh gradlew
           ./run-tests.sh
+          python -m py_compile ytdlp/src/main/python/ytdlp_runner.py
+          python -m unittest discover -s ytdlp/tests -v
+
+      - name: Install FFmpeg for live media verification
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')
+        run: |
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Install live smoke-test extractor
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')
+        run: |
+          python -m pip install --disable-pip-version-check "yt-dlp[default,curl-cffi]==2026.12.12" certifi==2026.11.20
+          yt-dlp --list-impersonate-targets
+          python -c "import curl_cffi; print('curl_cffi import: OK')"
+          TARGET_VERSION="$(yt-dlp --list-impersonate-targets | awk '$1 ~ /^Chrome-[0-9]+$/ && $2 == "Windows-10" {sub(/^Chrome-/, "", $1); print $1}' | sort -nr | head -n1)"
+          if [ -z "$TARGET_VERSION" ]; then
+            TARGET_VERSION="$(yt-dlp --list-impersonate-targets | awk '$1 ~ /^Chrome-[0-9]+$/ {sub(/^Chrome-/, "", $1); print $1}' | sort -nr | head -n1)"
+          fi
+          test -n "$TARGET_VERSION" || { echo "No Chrome curl_cffi impersonation target is available"; exit 1; }
+          echo "ZYRO_IMPERSONATE_TARGET=chrome-$TARGET_VERSION" >> "$GITHUB_ENV"
+          echo "Selected available Chrome impersonation target: chrome-$TARGET_VERSION"
+
+      - name: Live public-link smoke test for Facebook, Instagram, TikTok and X
+        id: platform_smoke
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')
+        continue-on-error: true
+        # Never expose session cookies to pull-request code or forks.
+        # The merged B64 secret is preferred; split ZIP secrets remain a fallback.
+        # Secrets are available only on trusted main/tag pushes or manual runs
+        # on the dedicated reliability branch.
+        env:
+          ZYRO_PLATFORM_COOKIES_B64: ${{ (((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')) && secrets.ZYRO_PLATFORM_COOKIES_B64) || '' }}
+          ZYRO_PLATFORM_COOKIES_PART_1: ${{ (((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')) && secrets.ZYRO_PLATFORM_COOKIES_PART_1) || '' }}
+          ZYRO_PLATFORM_COOKIES_PART_2: ${{ (((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')) && secrets.ZYRO_PLATFORM_COOKIES_PART_2) || '' }}
+        run: python scripts/platform_smoke.py --enforce
+
+      - name: Upload live provider smoke report
+        if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability'))
+        uses: actions/upload-artifact@v4
+        with:
+          name: four-platform-live-smoke-report
+          path: platform-smoke-results.json
+          if-no-files-found: ignore
+
+      - name: Enforce four-platform public-route gate
+        if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability'))
+        env:
+          SMOKE_OUTCOME: ${{ steps.platform_smoke.outcome }}
+        run: |
+          if [ "$SMOKE_OUTCOME" != "success" ]; then
+            echo "Four-platform public media smoke tests did not all pass."
+            echo "See the uploaded four-platform-live-smoke-report artifact for route-by-route evidence."
+            exit 1
+          fi
 
       - name: Validate release tag matches app version
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: success() && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           APP_VERSION="$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\1/')"
@@ -45,12 +111,29 @@ jobs:
             exit 1
           }
 
+      - name: Read app version
+        id: app_version
+        if: always() && steps.regression_tests.outcome == 'success'
+        shell: bash
+        run: |
+          APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
+          test -n "$APP_VERSION"
+          echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build release APK
+        id: apk_build
+        if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success'
         run: ./build-apk.sh
 
+      - name: Verify embedded Android Python packages and native ELF closure
+        if: steps.apk_build.outcome == 'success'
+        run: python scripts/verify_android_python_runtime.py
+
       - name: Upload APK artifact
+        if: success() && steps.apk_build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: Zyro-Downloader-APK
           path: dist/*
           if-no-files-found: error
+
