@@ -333,7 +333,7 @@ public final class YtDlpMediaEngine {
         try {
             ensureInitialized(context);
             String cleanUrl = UrlNormalizer.normalizeForExtractor(url);
-            String output = extractMetadataJson(cleanUrl, true);
+            String output = extractMetadataJson(context, cleanUrl, true);
             JSONObject root = lastJsonObject(output);
             if (root == null) return null;
             Info single = new Info();
