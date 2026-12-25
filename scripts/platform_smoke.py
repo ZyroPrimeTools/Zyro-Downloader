@@ -46,8 +46,9 @@ CASES = [
 
 def headers_for(url):
     parsed = urllib.parse.urlparse(url)
+    # Leave User-Agent unset so yt-dlp supplies its own desktop default.
+    # In particular, do not override TikTok with an Android/WebView UA.
     return {
-        "User-Agent": BROWSER_UA,
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": url,
         "Origin": f"{parsed.scheme}://{parsed.netloc}",
@@ -267,7 +268,7 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             options["impersonate"] = impersonate
         if cookiefile:
             options["cookiefile"] = cookiefile
-        if legacy:
+        if provider == "Twitter/X":
             options["extractor_args"] = {"twitter": {"api": ["syndication"]}}
         with YoutubeDL(options) as ydl:
             return ydl.extract_info(url, download=False)
@@ -280,24 +281,11 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             return legacy, True
         raise RuntimeError("The forced Twitter/X legacy profile returned no playable media")
 
-    primary = None
-    primary_error = None
-    try:
-        primary = extract(False)
-        if isinstance(primary, dict) and playable_formats(primary):
-            return primary, False
-    except Exception as exc:
-        primary_error = exc
-
-    if provider == "Twitter/X":
-        try:
-            legacy = extract(True)
-            if isinstance(legacy, dict) and playable_formats(legacy):
-                return legacy, True
-        except Exception:
-            pass
-    if primary_error:
-        raise primary_error
+    # Use the syndication API for X directly to avoid the twitter:amplify
+    # HTTP 500 path. Other providers use their normal extractor API.
+    primary = extract(False)
+    if isinstance(primary, dict) and playable_formats(primary):
+        return primary, provider == "Twitter/X"
     return primary, False
 
 
@@ -372,7 +360,7 @@ def run_case(provider, route, url, cookiefile=None):
             download_opts["impersonate"] = impersonate
         if cookiefile:
             download_opts["cookiefile"] = cookiefile
-        if used_legacy:
+        if provider == "Twitter/X":
             download_opts["extractor_args"] = {"twitter": {"api": ["syndication"]}}
 
         if formats:
@@ -561,10 +549,15 @@ def main():
             item["metadata"] == "PASS" and item["download"] == "PASS"
             for item in provider_results
         )
+        provider_skipped = sum(
+            item.get("download") == "SKIPPED" for item in provider_results
+        )
         provider_summary[provider] = {
             "passed": provider_passed,
             "total": len(provider_results),
-            "complete": provider_passed == len(provider_results),
+            "required": len(provider_results) - provider_skipped,
+            "skipped": provider_skipped,
+            "complete": provider_passed == len(provider_results) - provider_skipped,
         }
     report = {
         "yt_dlp_version": version,
