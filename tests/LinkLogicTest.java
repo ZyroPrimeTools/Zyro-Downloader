@@ -59,6 +59,22 @@ public class LinkLogicTest {
             "https://www.linkedin.com/posts/user_post-123?x=1");
         check("unknown host cannot become platform Referer",
             UrlNormalizer.platformReferer("https://evil.example/post/1"), "");
+        check("Instagram share reel URL requires canonical redirect",
+            UrlNormalizer.needsRedirectResolution("https://www.instagram.com/share/reel/AbCdEf/"), true);
+        check("Instagram public reel URL does not need redirect preflight",
+            UrlNormalizer.needsRedirectResolution("https://www.instagram.com/reel/AbCdEf/"), false);
+        check("Instagram post URL does not need redirect preflight",
+            UrlNormalizer.needsRedirectResolution("https://www.instagram.com/p/AbCdEf/"), false);
+        check("Facebook share video URL is recognized",
+            LinkLogic.platformName("https://www.facebook.com/share/v/AbCdEf/"), "Facebook");
+        check("TikTok vm short URL is recognized",
+            LinkLogic.platformName("https://vm.tiktok.com/ZM123/"), "TikTok");
+        check("TikTok vt short URL is recognized",
+            LinkLogic.platformName("https://vt.tiktok.com/ZM123/"), "TikTok");
+        check("X broadcast URL is recognized",
+            LinkLogic.platformName("https://x.com/i/broadcasts/123456"), "X");
+        check("X status URL is recognized",
+            LinkLogic.platformName("https://twitter.com/user/status/123456"), "X");
         check("X short URLs require canonical redirect",
             UrlNormalizer.needsRedirectResolution("https://t.co/abc123"), true);
         check("Pinterest short URLs require canonical redirect",
