@@ -73,6 +73,15 @@ class ExtractorError(Exception):
 
 
 class PlatformDiagnosticsTest(unittest.TestCase):
+    def test_control_characters_are_stripped_but_newlines_preserved(self):
+        hostile = "captcha\\x1b[2J\\x1b[H\\x00hidden\\rline\\x7f\\x85\\nnext"
+        cleaned = platform_smoke.sanitize_diagnostic_text(hostile)
+        for control in ("\\x1b", "\\x00", "\\r", "\\x7f", "\\x85"):
+            self.assertNotIn(control, cleaned)
+        self.assertIn("\\n", cleaned)
+        self.assertIn("captcha", cleaned)
+        self.assertIn("next", cleaned)
+
     def test_tiktok_header_allowlist_is_exact(self):
         summary = platform_smoke.safe_response_summary(FakeResponse(), "TikTok")
         self.assertEqual(summary["status"], 200)
