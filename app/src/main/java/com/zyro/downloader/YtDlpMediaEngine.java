@@ -700,10 +700,12 @@ public final class YtDlpMediaEngine {
         request.addOption("--restrict-filenames");
         request.addOption("--user-agent", BROWSER_UA);
         request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
-        String referer = UrlNormalizer.platformReferer(url);
+        // Use the resolved canonical post URL, not a short/share wrapper, as
+        // the media request's Referer and Origin context.
+        String referer = UrlNormalizer.platformReferer(cleanUrl);
         if (!referer.isEmpty()) {
             request.addOption("--add-header", "Referer:" + referer);
-            request.addOption("--add-header", "Origin:" + platformOrigin(url));
+            request.addOption("--add-header", "Origin:" + platformOrigin(cleanUrl));
         }
         request.addOption("--no-playlist");
         request.addOption("--newline");
