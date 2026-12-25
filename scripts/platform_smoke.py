@@ -34,6 +34,7 @@ CASES = [
     ("TikTok", "public-video", "https://www.tiktok.com/@patroxofficial/video/6742501081818877190?langCountry=en"),
     ("Twitter/X", "x-com-post", "https://x.com/SpaceX/status/2077785645645209727"),
     ("Twitter/X", "twitter-com-post", "https://twitter.com/starwars/status/665052190608723968"),
+    ("Twitter/X", "x-legacy-profile", "https://x.com/SpaceX/status/2077785645645209727"),
 ]
 
 
@@ -161,7 +162,7 @@ def playable_formats(info):
     return result
 
 
-def extract_metadata(provider, url, headers):
+def extract_metadata(provider, url, headers, force_legacy=False):
     def extract(legacy=False):
         options = {
             "quiet": True,
@@ -176,6 +177,14 @@ def extract_metadata(provider, url, headers):
             options["extractor_args"] = {"twitter": {"api": ["legacy"]}}
         with YoutubeDL(options) as ydl:
             return ydl.extract_info(url, download=False)
+
+    if force_legacy:
+        if provider != "Twitter/X":
+            raise RuntimeError("The legacy extractor profile is only supported for Twitter/X")
+        legacy = extract(True)
+        if isinstance(legacy, dict) and playable_formats(legacy):
+            return legacy, True
+        raise RuntimeError("The forced Twitter/X legacy profile returned no playable media")
 
     primary = None
     primary_error = None
@@ -212,7 +221,10 @@ def run_case(provider, route, url):
     case_dir = Path(tempfile.mkdtemp(prefix="zyro-smoke-"))
     try:
         headers = headers_for(resolved_url)
-        info, used_legacy = extract_metadata(provider, resolved_url, headers)
+        force_legacy = route == "x-legacy-profile"
+        info, used_legacy = extract_metadata(
+            provider, resolved_url, headers, force_legacy=force_legacy
+        )
         if not isinstance(info, dict):
             raise RuntimeError("Extractor returned no metadata object")
         formats = playable_formats(info)
