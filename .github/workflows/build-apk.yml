@@ -43,7 +43,7 @@ jobs:
           python -m unittest discover -s ytdlp/tests -v
 
       - name: Install FFmpeg for live media verification
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')
         run: |
           if ! command -v ffprobe >/dev/null 2>&1; then
             sudo apt-get update
@@ -51,21 +51,21 @@ jobs:
           fi
 
       - name: Install live smoke-test extractor
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')
         run: python -m pip install --disable-pip-version-check yt-dlp==2026.12.12 certifi==2026.11.20
 
       - name: Live public-link smoke test for Facebook, Instagram, TikTok and X
         id: platform_smoke
-        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')
         continue-on-error: true
         # Never expose session cookies to pull-request code. Authenticated
         # smoke testing is enabled only on trusted pushes to main or release tags.
         env:
-          ZYRO_PLATFORM_COOKIES_B64: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && secrets.ZYRO_PLATFORM_COOKIES_B64) || '' }}
+          ZYRO_PLATFORM_COOKIES_B64: ${{ (((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability')) && secrets.ZYRO_PLATFORM_COOKIES_B64) || '' }}
         run: python scripts/platform_smoke.py --enforce
 
       - name: Upload live provider smoke report
-        if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v'))
+        if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability'))
         uses: actions/upload-artifact@v4
         with:
           name: four-platform-live-smoke-report
@@ -73,7 +73,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Enforce four-platform public-route gate
-        if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v'))
+        if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability'))
         env:
           SMOKE_OUTCOME: ${{ steps.platform_smoke.outcome }}
         run: |
