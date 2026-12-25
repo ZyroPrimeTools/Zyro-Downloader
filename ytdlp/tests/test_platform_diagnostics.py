@@ -163,6 +163,31 @@ class PlatformDiagnosticsTest(unittest.TestCase):
         self.assertNotIn("private-user-id", snapshot["response_body_preview"])
         self.assertEqual(snapshot["body_preview_source"], "response_read_observer")
 
+    def test_html_error_preview_keeps_only_generic_error_text(self):
+        html = (
+            b"<html><body><h1>Your IP address is blocked from accessing this post</h1>"
+            b"<p>Account: Alice Example</p><a href='https://example.test/user/alice'>profile</a>"
+            b"</body></html>"
+        )
+        preview = platform_smoke.safe_body_preview(html)
+        self.assertIn("Your IP address is blocked from accessing this post", preview)
+        self.assertNotIn("Alice Example", preview)
+        self.assertNotIn("example.test", preview)
+
+    def test_html_response_is_observed_without_extra_read(self):
+        body = b"<html><body><h1>Your IP address is blocked</h1><p>User: private</p></body></html>"
+        response = FakeResponse(body)
+        response.headers["content-type"] = "text/html; charset=utf-8"
+        ydl = FakeYDL(response)
+        capture = platform_smoke.TikTokResponseCapture()
+        platform_smoke.install_tiktok_response_capture(ydl, capture)
+        returned = ydl.urlopen("https://www.tiktok.com/video")
+        self.assertEqual(returned.read(), body)
+        self.assertEqual(response.read_calls, 1)
+        snapshot = capture.snapshot()
+        self.assertIn("Your IP address is blocked", snapshot["response_body_preview"])
+        self.assertNotIn("private", snapshot["response_body_preview"])
+
     def test_response_attached_to_network_exception_is_observed(self):
         body = b'{"message":"IP blocked","token":"private-token"}'
         response = FakeResponse(body)
