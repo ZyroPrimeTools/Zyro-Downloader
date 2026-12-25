@@ -18,6 +18,7 @@ rm -rf build/test-classes && mkdir -p build/test-classes
   app/src/main/java/com/zyro/downloader/UrlNormalizer.java \
   app/src/main/java/com/zyro/downloader/DownloadErrorMapper.java \
   app/src/main/java/com/zyro/downloader/YtDlpOptionPolicy.java \
+  app/src/main/java/com/zyro/downloader/DownloadRetryPolicy.java \
   app/src/main/java/com/zyro/downloader/UpdateChecksum.java \
   tests/LinkLogicTest.java \
   tests/UpdateChecksumTest.java
