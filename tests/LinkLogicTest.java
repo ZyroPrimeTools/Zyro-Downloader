@@ -59,6 +59,19 @@ public class LinkLogicTest {
             "https://www.linkedin.com/posts/user_post-123?x=1");
         check("unknown host cannot become platform Referer",
             UrlNormalizer.platformReferer("https://evil.example/post/1"), "");
+        check("Facebook redirect remains on Facebook",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://www.facebook.com/share/v/123/",
+                "https://m.facebook.com/watch/?v=123"), true);
+        check("TikTok redirect cannot probe unrelated host",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://vm.tiktok.com/AbCd/",
+                "http://127.0.0.1:8080/admin"), false);
+        check("Facebook redirect cannot cross to Instagram",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://www.facebook.com/share/v/123/",
+                "https://www.instagram.com/reel/123/"), false);
+
         check("Instagram share reel URL requires canonical redirect",
             UrlNormalizer.needsRedirectResolution("https://www.instagram.com/share/reel/AbCdEf/"), true);
         check("Instagram public reel URL does not need redirect preflight",
