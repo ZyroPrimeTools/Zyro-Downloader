@@ -72,9 +72,14 @@ public final class UrlNormalizer {
     public static boolean needsRedirectResolution(String url) {
         if (url == null) return false;
         String h = hostOf(url).toLowerCase(Locale.US);
-        return h.equals("fb.watch") || h.endsWith("facebook.com")
-            || h.equals("vt.tiktok.com") || h.equals("vm.tiktok.com") || h.endsWith("tiktok.com")
-            || h.equals("youtu.be");
+        return h.equals("fb.watch") || isHostOrSubdomain(h, "facebook.com")
+            || isHostOrSubdomain(h, "tiktok.com") || h.equals("youtu.be")
+            || h.equals("t.co") || h.equals("pin.it") || h.equals("dai.ly")
+            || h.equals("1drv.ms");
+    }
+
+    private static boolean isHostOrSubdomain(String host, String domain) {
+        return host.equals(domain) || host.endsWith("." + domain);
     }
 
     /**
@@ -252,6 +257,12 @@ public final class UrlNormalizer {
         if (first.isEmpty()) return first;
         if (isFacebookProfileUrl(first)) return first;
         String resolved = needsRedirectResolution(first) ? resolveRedirects(first) : first;
+        String sourcePlatform = LinkLogic.platformName(first);
+        String resolvedPlatform = LinkLogic.platformName(resolved);
+        if (sourcePlatform != null && resolvedPlatform != null
+                && !sourcePlatform.equalsIgnoreCase(resolvedPlatform)) {
+            return first;
+        }
         if (isFacebookLoginUrl(resolved)) {
             String next = facebookNextUrl(resolved);
             if (!next.isEmpty() && !isFacebookLoginUrl(next) && !isFacebookProfileUrl(next)) {

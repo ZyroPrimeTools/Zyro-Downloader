@@ -19,9 +19,9 @@ public final class LinkLogic {
 
     private static final String[] PLATFORM_HOSTS = {
         "youtube.com", "youtu.be", "instagram.com", "facebook.com", "fb.watch",
-        "tiktok.com", "twitter.com", "x.com", "reddit.com", "redd.it",
+        "tiktok.com", "twitter.com", "x.com", "t.co", "reddit.com", "redd.it",
         "pinterest.com", "pin.it", "vimeo.com", "dailymotion.com", "dai.ly",
-        "twitch.tv", "snapchat.com", "threads.net", "spotify.com", "soundcloud.com",
+        "twitch.tv", "snapchat.com", "threads.net", "threads.com", "linkedin.com", "spotify.com", "soundcloud.com",
         "streamable.com", "rumble.com", "kick.com", "bilibili.com", "loom.com",
         "odysee.com", "peertube.tv", "mixcloud.com", "bandcamp.com", "archive.org",
         "tumblr.com", "vk.com", "vk.ru", "ok.ru", "likee.video", "kwai.com",
@@ -150,7 +150,7 @@ public final class LinkLogic {
                 if (p.contains("instagram")) return "Instagram";
                 if (p.contains("facebook") || p.equals("fb.watch")) return "Facebook";
                 if (p.contains("tiktok")) return "TikTok";
-                if (p.equals("x.com") || p.contains("twitter")) return "X";
+                if (p.equals("x.com") || p.equals("t.co") || p.contains("twitter")) return "X";
                 if (p.contains("reddit") || p.equals("redd.it")) return "Reddit";
                 if (p.contains("pinterest") || p.equals("pin.it")) return "Pinterest";
                 if (p.contains("vimeo")) return "Vimeo";
