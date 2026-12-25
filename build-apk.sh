@@ -49,3 +49,7 @@ for APK in "$ARM64_OUT" "$X86_OUT"; do
   sha256sum "$APK"
   ls -lh "$APK"
 done
+
+# Publish one deterministic manifest with a separate SHA-256 entry per ABI APK.
+(cd dist && sha256sum *.apk > checksums.txt)
+[ -s dist/checksums.txt ] || fail "SHA-256 checksum manifest was not generated."
