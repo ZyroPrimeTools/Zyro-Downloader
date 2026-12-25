@@ -18,8 +18,8 @@ for %%F in ("app\build\outputs\apk\release\*x86_64*.apk") do set "X86APK=%%~fF"
 if not defined ARM64APK (echo BUILD ERROR: arm64-v8a APK missing.& exit /b 2)
 if not defined X86APK (echo BUILD ERROR: x86_64 APK missing.& exit /b 2)
 if not exist dist mkdir dist
-copy /y "%ARM64APK%" "dist\Zyro-Downloader-v1.6.15-arm64-v8a.apk" >nul
-copy /y "%X86APK%" "dist\Zyro-Downloader-v1.6.15-x86_64.apk" >nul
+copy /y "%ARM64APK%" "dist\Zyro-Downloader-v1.6.16-arm64-v8a.apk" >nul
+copy /y "%X86APK%" "dist\Zyro-Downloader-v1.6.16-x86_64.apk" >nul
 for %%F in (dist\*.apk) do (
   "%SDK%\build-tools\35.0.0\zipalign.exe" -c 4 "%%F" || exit /b 2
   if exist "%SDK%\build-tools\35.0.0\apksigner.bat" (call "%SDK%\build-tools\35.0.0\apksigner.bat" verify --verbose "%%F") else ("%SDK%\build-tools\35.0.0\apksigner.exe" verify --verbose "%%F")
