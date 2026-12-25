@@ -945,18 +945,7 @@ public final class YtDlpMediaEngine {
         return "'" + path.replace("'", "'\\''") + "'";
     }
 
-    /**
-     * Return the actual public post URL as Referer, not merely the platform home page.
-     * CDN media URLs commonly validate the originating post path and query context.
-     * Only recognized platform URLs are accepted; fragments are never sent.
-     */
-    public static String platformReferer(String url) {
-        if (url == null || LinkLogic.platformName(url) == null
-                || !LinkLogic.isValidHttpUrl(url)) return "";
-        String value = url.trim();
-        int fragment = value.indexOf('#');
-        return fragment >= 0 ? value.substring(0, fragment) : value;
-    }
+
 
     private static String platformOrigin(String url) {
         String referer = platformReferer(url);
