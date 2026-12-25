@@ -52,6 +52,17 @@ public class YtDlp {
         }
     }
 
+    /** Runtime package and impersonation diagnostics for support tooling. */
+    public static String runtimeDiagnostics() throws YtDlpException {
+        ensureInitialized();
+        try {
+            PyObject runner = Python.getInstance().getModule("ytdlp_runner");
+            return runner.callAttr("runtime_diagnostics_json").toJava(String.class);
+        } catch (Exception e) {
+            throw new YtDlpException("Failed to read extractor runtime diagnostics", e);
+        }
+    }
+
     public static Future<YtDlpResponse> executeAsync(YtDlpRequest request,
                                                      DownloadProgressCallback callback) {
         return executor.submit((Callable<YtDlpResponse>) () -> execute(request, callback));
