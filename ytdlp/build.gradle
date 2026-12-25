@@ -10,20 +10,18 @@ android {
     defaultConfig {
         minSdk 24
         ndk {
-            abiFilters 'arm64-v8a', 'x86_64'
+            abiFilters 'arm64-v8a'
         }
         python {
-            // curl-cffi 0.17.1 publishes a CPython 3.14 Android ARM64 wheel.
-            // cffi's Android wheel is supplied by the Flet wheel index.
-            // x86_64 intentionally excludes curl-cffi until an Android wheel exists.
+            // ARM64-only release: CPython 3.14 Android wheels are verified for both native packages.
             buildPython 'python3.14'
             version '3.14'
             pip {
                 options '--extra-index-url', 'https://pypi.flet.dev'
                 install 'yt-dlp==2026.12.12'
                 install 'certifi==2026.11.20'
-                install 'cffi==2.1.1; platform_machine == "aarch64"'
-                install 'curl-cffi==0.17.1; platform_machine == "aarch64"'
+                install 'cffi==2.1.1'
+                install 'curl-cffi==0.17.1'
             }
         }
     }
