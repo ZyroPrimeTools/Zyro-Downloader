@@ -141,10 +141,11 @@ def verify_arm64(apk, readelf):
         raise RuntimeError(f"{apk}: yt-dlp runtime does not expose Chrome 152 target")
     print(f"{apk}: yt-dlp CurlCFFIRH registration source: PRESENT")
     print(f"{apk}: yt-dlp Chrome 152 target source: PRESENT")
-    print(f"{apk}: ARM64 archive cffi/curl-related entries: {[n for n in arm_files if 'cffi' in n.lower() or 'curl' in n.lower()][:100]}")
+    package_files = set(common_files) | set(arm_files)
+    print(f"{apk}: common/ARM64 cffi/curl-related entries: {[n for n in package_files if 'cffi' in n.lower() or 'curl' in n.lower()][:100]}")
     required = {
-        "curl_cffi Python package": any("/curl_cffi/" in ("/" + n) for n in arm_files),
-        "cffi Python package": any("/cffi/" in ("/" + n) for n in arm_files),
+        "curl_cffi Python package": any("/curl_cffi/" in ("/" + n) for n in package_files),
+        "cffi Python package": any("/cffi/" in ("/" + n) for n in package_files),
         "_cffi_backend native extension": any("_cffi_backend" in n and n.endswith(".so") for n in arm_files),
         "curl-cffi wrapper native extension": any("curl_cffi" in n and n.endswith(".so") for n in arm_files),
     }
