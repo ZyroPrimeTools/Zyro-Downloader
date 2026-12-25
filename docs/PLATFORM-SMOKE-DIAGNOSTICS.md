@@ -36,10 +36,10 @@ The TikTok `request_diagnostics` object may contain:
   200 characters.
 - `response_body_preview`: at most 500 characters from an already-materialized
   local named `body`, `data`, `response_body`, `response_data`, `content`,
-  or `text`, or from the bounded observer on bytes yt-dlp itself reads.
+  or `text`, or from the bounded observer on JSON/HTML bytes yt-dlp itself reads.
 - `body_preview_source`: `response_read_observer` when bytes were observed as
   yt-dlp consumed a JSON response, or `extractor_local_payload` for an exposed
-  extractor-local payload. Neither source causes an additional network read.
+  extractor-local payload. Neither source causes an additional network read. For HTML, only generic error phrases (such as an IP-block message) survive; arbitrary page text and identifying content are omitted.
 
 Before truncation, the preview redacts token/access-token/refresh-token, cookie,
 set-cookie, authorization, session ID, CSRF token, password and secret fields;
