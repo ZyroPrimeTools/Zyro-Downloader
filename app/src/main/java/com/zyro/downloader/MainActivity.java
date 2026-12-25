@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private Button updateActionButton;
     private boolean startupRequirementsActive;
     private boolean waitingForBatterySettings;
+    private boolean refreshSettingsOnResume;
     private final UpdateManager.Listener updateListener = new UpdateManager.Listener() {
         @Override public void onStarted(String versionName) {
             try {
@@ -174,6 +175,10 @@ public class MainActivity extends Activity {
         if (waitingForBatterySettings) {
             waitingForBatterySettings = false;
             showStorageReadyDialog();
+        }
+        if (refreshSettingsOnResume && screen == SETTINGS) {
+            refreshSettingsOnResume = false;
+            show(SETTINGS);
         }
         // Returning from "install unknown apps" settings: resume the installer.
         try {
@@ -2196,21 +2201,35 @@ public class MainActivity extends Activity {
         background.addView(switchRow("Continue in background", "Keep downloading when the app is closed",
             prefs.backgroundDownloads(), v -> prefs.setBackgroundDownloads(v)));
         background.addView(ui.spacer(this, 8));
-        LinearLayout batteryRow = ui.row(this);
-        boolean unrestricted = isBatteryUnrestricted();
-        TextView batteryLabel = ui.text(this, unrestricted ? "Battery optimization" : "Battery optimization is on", 14, ui.text, true);
-        batteryRow.addView(batteryLabel, ui.weight(1f));
-        if (unrestricted) {
-            batteryRow.addView(ui.text(this, "Off", 12, ui.accent, true));
-        } else {
-            Button battery = ui.ghostButton(this, "Optional settings");
-            battery.setTextSize(12);
-            battery.setMinHeight(dp(36)); battery.setMinimumHeight(dp(36));
-            battery.setPadding(dp(12), dp(4), dp(12), dp(4));
-            battery.setOnClickListener(v -> requestUnrestrictedBattery());
-            batteryRow.addView(battery);
-        }
-        background.addView(batteryRow);
+        background.addView(ui.text(this,
+            "Battery controls differ by Android version and phone maker. Zyro checks Android's Doze exemption separately from the manufacturer's Unrestricted setting.",
+            12, ui.muted, false));
+        background.addView(ui.spacer(this, 10));
+        LinearLayout dozeRow = ui.row(this);
+        dozeRow.addView(ui.text(this, "Doze optimization exemption", 13, ui.text, true), ui.weight(1f));
+        TextView dozeState = ui.text(this, isBatteryUnrestricted() ? "Granted" : "Not granted", 12,
+            isBatteryUnrestricted() ? ui.accent : ui.muted, true);
+        dozeRow.addView(dozeState);
+        background.addView(dozeRow);
+        background.addView(ui.spacer(this, 8));
+        LinearLayout actions = ui.row(this);
+        Button deviceBattery = ui.ghostButton(this, "Device battery settings");
+        deviceBattery.setTextSize(12);
+        deviceBattery.setMinHeight(dp(38)); deviceBattery.setMinimumHeight(dp(38));
+        deviceBattery.setPadding(dp(10), dp(4), dp(10), dp(4));
+        deviceBattery.setOnClickListener(v -> openDeviceBatterySettings());
+        actions.addView(deviceBattery, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        actions.addView(gap(8));
+        Button doze = ui.ghostButton(this, "Doze exemption");
+        doze.setTextSize(12);
+        doze.setMinHeight(dp(38)); doze.setMinimumHeight(dp(38));
+        doze.setPadding(dp(10), dp(4), dp(10), dp(4));
+        doze.setOnClickListener(v -> {
+            refreshSettingsOnResume = true;
+            requestUnrestrictedBattery();
+        });
+        actions.addView(doze, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        background.addView(actions);
         page.addView(background);
 
         LinearLayout engine = ui.card(this);
@@ -2292,6 +2311,22 @@ public class MainActivity extends Activity {
             return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /** Open the OEM app-battery page; its Unrestricted toggle is not exposed by a portable Android API. */
+    private void openDeviceBatterySettings() {
+        refreshSettingsOnResume = true;
+        try {
+            Intent appInfo = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName()));
+            startActivity(appInfo);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {
+                toast("Open Android Settings → Apps → Zyro Downloader → Battery.");
+            }
         }
     }
 
