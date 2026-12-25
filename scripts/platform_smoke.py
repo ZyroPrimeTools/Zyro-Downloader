@@ -230,7 +230,7 @@ def classify_failure(exc):
 def impersonation_for(provider):
     # CI discovers the newest installed Chrome target from yt-dlp's own list.
     # Never assume chrome-99 or a generic alias exists on the runner.
-    if provider in ("Facebook", "TikTok"):
+    if provider in ("Facebook", "Instagram", "TikTok"):
         return os.environ.get("ZYRO_IMPERSONATE_TARGET") or None
     return None
 
@@ -1038,7 +1038,7 @@ def main():
         "environment": (
             "GitHub-hosted Linux runner; " +
             ("authorized Netscape cookies configured" if cookie_file else "public links; no cookies") +
-            "; curl_cffi Chrome impersonation for Facebook/TikTok; short media segments"
+            "; curl_cffi Chrome impersonation for Facebook/Instagram/TikTok; short media segments"
         ),
         "results": results,
         "provider_summary": provider_summary,
