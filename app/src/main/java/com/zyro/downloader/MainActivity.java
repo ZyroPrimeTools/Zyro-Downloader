@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private Button updateActionButton;
     private boolean startupRequirementsActive;
     private boolean waitingForBatterySettings;
+    private boolean refreshSettingsOnResume;
     private final UpdateManager.Listener updateListener = new UpdateManager.Listener() {
         @Override public void onStarted(String versionName) {
             try {
@@ -174,6 +175,10 @@ public class MainActivity extends Activity {
         if (waitingForBatterySettings) {
             waitingForBatterySettings = false;
             showStorageReadyDialog();
+        }
+        if (refreshSettingsOnResume && screen == SETTINGS) {
+            refreshSettingsOnResume = false;
+            show(SETTINGS);
         }
         // Returning from "install unknown apps" settings: resume the installer.
         try {
@@ -357,9 +362,11 @@ public class MainActivity extends Activity {
             latestRelease = release;
             long id = UpdateManager.startDownload(this, release);
             if (id < 0) {
-                setUpdateStatus("Could not start the update download. Please try again.");
+                String reason = UpdateManager.lastStartError();
+                if (reason == null || reason.trim().isEmpty()) reason = "Could not start the update download. Please try again.";
+                setUpdateStatus(reason);
                 refreshUpdateButton();
-                toast("Could not start the update download. Please try again.");
+                toast(reason);
                 return;
             }
             setUpdateStatus("Downloading v" + release.versionName
@@ -367,10 +374,12 @@ public class MainActivity extends Activity {
             refreshUpdateButton();
             if (screen == SETTINGS) refreshUpdateArea();
             toast("Update downloading in the background — see the system Downloads notification.");
-        } catch (Exception ignored) {
-            setUpdateStatus("Could not start the update download. Please try again.");
+        } catch (Exception e) {
+            String reason = e.getMessage();
+            if (reason == null || reason.trim().isEmpty()) reason = "Unexpected error while starting the update download.";
+            setUpdateStatus(reason);
             refreshUpdateButton();
-            toast("Could not start the update download. Please try again.");
+            toast(reason);
         }
     }
 
@@ -1547,7 +1556,8 @@ public class MainActivity extends Activity {
         it.kind = r.kind;
         it.mime = r.mime;
         it.total = r.size;
-        it.extra = audioOnly ? DownloadService.AUDIO_ONLY + "|Original" : "Original";
+        it.extra = Analyzer.attachReferer(
+            audioOnly ? DownloadService.AUDIO_ONLY + "|Original" : "Original", r.referer);
         it.status = Db.QUEUED;
         db.insert(it);
         DownloadService.start(this, it.id);
@@ -1678,7 +1688,7 @@ public class MainActivity extends Activity {
         it.mime = audio ? ("webm".equals(ext) ? "audio/webm" : "audio/mp4")
             : ("webm".equals(ext) ? "video/webm" : "video/mp4");
         it.total = rep.estimatedSize;
-        it.extra = "dash:" + rep.id + "|" + rep.label;
+        it.extra = Analyzer.attachReferer("dash:" + rep.id + "|" + rep.label, r.referer);
         it.status = Db.QUEUED;
         db.insert(it);
         DownloadService.start(this, it.id);
@@ -1703,7 +1713,7 @@ public class MainActivity extends Activity {
             : "mp3".equals(ext) ? "audio/mpeg"
             : "video/mp2t";
         it.total = v.estimatedSize;
-        it.extra = v.label;
+        it.extra = Analyzer.attachReferer(v.label, r.referer);
         it.status = Db.QUEUED;
         db.insert(it);
         DownloadService.start(this, it.id);
@@ -2196,21 +2206,35 @@ public class MainActivity extends Activity {
         background.addView(switchRow("Continue in background", "Keep downloading when the app is closed",
             prefs.backgroundDownloads(), v -> prefs.setBackgroundDownloads(v)));
         background.addView(ui.spacer(this, 8));
-        LinearLayout batteryRow = ui.row(this);
-        boolean unrestricted = isBatteryUnrestricted();
-        TextView batteryLabel = ui.text(this, unrestricted ? "Battery optimization" : "Battery optimization is on", 14, ui.text, true);
-        batteryRow.addView(batteryLabel, ui.weight(1f));
-        if (unrestricted) {
-            batteryRow.addView(ui.text(this, "Off", 12, ui.accent, true));
-        } else {
-            Button battery = ui.ghostButton(this, "Optional settings");
-            battery.setTextSize(12);
-            battery.setMinHeight(dp(36)); battery.setMinimumHeight(dp(36));
-            battery.setPadding(dp(12), dp(4), dp(12), dp(4));
-            battery.setOnClickListener(v -> requestUnrestrictedBattery());
-            batteryRow.addView(battery);
-        }
-        background.addView(batteryRow);
+        background.addView(ui.text(this,
+            "Battery controls differ by Android version and phone maker. Zyro checks Android's Doze exemption separately from the manufacturer's Unrestricted setting.",
+            12, ui.muted, false));
+        background.addView(ui.spacer(this, 10));
+        LinearLayout dozeRow = ui.row(this);
+        dozeRow.addView(ui.text(this, "Doze optimization exemption", 13, ui.text, true), ui.weight(1f));
+        TextView dozeState = ui.text(this, isBatteryUnrestricted() ? "Granted" : "Not granted", 12,
+            isBatteryUnrestricted() ? ui.accent : ui.muted, true);
+        dozeRow.addView(dozeState);
+        background.addView(dozeRow);
+        background.addView(ui.spacer(this, 8));
+        LinearLayout actions = ui.row(this);
+        Button deviceBattery = ui.ghostButton(this, "Device battery settings");
+        deviceBattery.setTextSize(12);
+        deviceBattery.setMinHeight(dp(38)); deviceBattery.setMinimumHeight(dp(38));
+        deviceBattery.setPadding(dp(10), dp(4), dp(10), dp(4));
+        deviceBattery.setOnClickListener(v -> openDeviceBatterySettings());
+        actions.addView(deviceBattery, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        actions.addView(gap(8));
+        Button doze = ui.ghostButton(this, "Doze exemption");
+        doze.setTextSize(12);
+        doze.setMinHeight(dp(38)); doze.setMinimumHeight(dp(38));
+        doze.setPadding(dp(10), dp(4), dp(10), dp(4));
+        doze.setOnClickListener(v -> {
+            refreshSettingsOnResume = true;
+            requestUnrestrictedBattery();
+        });
+        actions.addView(doze, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        background.addView(actions);
         page.addView(background);
 
         LinearLayout engine = ui.card(this);
@@ -2292,6 +2316,22 @@ public class MainActivity extends Activity {
             return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         } catch (Exception e) {
             return false;
+        }
+    }
+
+    /** Open the OEM app-battery page; its Unrestricted toggle is not exposed by a portable Android API. */
+    private void openDeviceBatterySettings() {
+        refreshSettingsOnResume = true;
+        try {
+            Intent appInfo = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:" + getPackageName()));
+            startActivity(appInfo);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {
+                toast("Open Android Settings → Apps → Zyro Downloader → Battery.");
+            }
         }
     }
 

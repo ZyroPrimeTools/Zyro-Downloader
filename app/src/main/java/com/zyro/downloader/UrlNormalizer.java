@@ -1,7 +1,10 @@
 package com.zyro.downloader;
 
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -145,6 +148,17 @@ public final class UrlNormalizer {
                     current = next;
                     continue;
                 }
+                if (code >= 200 && code < 300) {
+                    String contentType = conn.getContentType();
+                    if (contentType != null && contentType.toLowerCase(Locale.US).contains("html")) {
+                        String canonical = canonicalFromHtml(current,
+                            readBounded(conn.getInputStream(), 512 * 1024));
+                        if (!canonical.isEmpty() && !canonical.equals(current)) {
+                            current = canonical;
+                            continue;
+                        }
+                    }
+                }
                 break;
             } catch (Exception e) {
                 break;
@@ -155,7 +169,84 @@ public final class UrlNormalizer {
         return current;
     }
 
-    /** Full pipeline: extract first URL → (optional) redirect-resolve → strip tracking. */
+    /** Resolve canonical metadata on a public HTML page without crossing platforms. */
+    public static String canonicalFromHtml(String sourceUrl, String html) {
+        if (sourceUrl == null || html == null || html.isEmpty()) return "";
+        String sourcePlatform = LinkLogic.platformName(sourceUrl);
+        if (sourcePlatform == null) return "";
+        java.util.regex.Matcher tags = java.util.regex.Pattern
+            .compile("(?is)<link\\b[^>]*>|<meta\\b[^>]*>").matcher(html);
+        while (tags.find()) {
+            String tag = tags.group();
+            String rel = htmlAttribute(tag, "rel").toLowerCase(Locale.US);
+            String property = htmlAttribute(tag, "property").toLowerCase(Locale.US);
+            String name = htmlAttribute(tag, "name").toLowerCase(Locale.US);
+            String candidate = "";
+            if (tag.regionMatches(true, 0, "<link", 0, 5) && rel.contains("canonical")) {
+                candidate = htmlAttribute(tag, "href");
+            } else if (tag.regionMatches(true, 0, "<meta", 0, 5)
+                    && (property.equals("og:url") || name.equals("og:url"))) {
+                candidate = htmlAttribute(tag, "content");
+            }
+            if (candidate.isEmpty()) continue;
+            candidate = decodeHtml(candidate);
+            try {
+                String absolute = new URL(new URL(sourceUrl), candidate).toString();
+                if (!isSafeHttpUrl(absolute)) continue;
+                String targetPlatform = LinkLogic.platformName(absolute);
+                if (sourcePlatform.equalsIgnoreCase(targetPlatform)) return stripTracking(absolute);
+            } catch (Exception ignored) { }
+        }
+        return "";
+    }
+
+    private static String htmlAttribute(String tag, String name) {
+        java.util.regex.Matcher quoted = java.util.regex.Pattern
+            .compile("(?is)\\b" + java.util.regex.Pattern.quote(name) + "\\s*=\\s*(['\\\"])(.*?)\\1")
+            .matcher(tag);
+        if (quoted.find()) return quoted.group(2).trim();
+        java.util.regex.Matcher bare = java.util.regex.Pattern
+            .compile("(?is)\\b" + java.util.regex.Pattern.quote(name) + "\\s*=\\s*([^\\s>]+)")
+            .matcher(tag);
+        return bare.find() ? bare.group(1).trim() : "";
+    }
+
+    private static String decodeHtml(String value) {
+        return value.replace("&amp;", "&").replace("&quot;", "\"");
+    }
+
+    private static boolean isSafeHttpUrl(String value) {
+        try {
+            String protocol = new URL(value).getProtocol();
+            return "http".equalsIgnoreCase(protocol) || "https".equalsIgnoreCase(protocol);
+        } catch (Exception e) { return false; }
+    }
+
+    private static String readBounded(InputStream input, int maxBytes) throws Exception {
+        try (InputStream in = input; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int total = 0, count;
+            while (total < maxBytes && (count = in.read(buffer, 0, Math.min(buffer.length, maxBytes - total))) != -1) {
+                out.write(buffer, 0, count);
+                total += count;
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    /**
+     * Return the exact recognized public post URL as Referer, not just the platform home page.
+     * CDN media URLs can validate the originating post path and query context.
+     */
+    public static String platformReferer(String url) {
+        if (url == null || LinkLogic.platformName(url) == null
+                || !LinkLogic.isValidHttpUrl(url)) return "";
+        String value = url.trim();
+        int fragment = value.indexOf('#');
+        return fragment >= 0 ? value.substring(0, fragment) : value;
+    }
+
+    /** Full pipeline: extract first URL → redirect-resolve → canonical-page resolve → strip tracking. */
     public static String normalizeForExtractor(String rawInput) {
         String first = LinkLogic.cleanUrl(rawInput == null ? "" : rawInput);
         if (first.isEmpty()) return first;

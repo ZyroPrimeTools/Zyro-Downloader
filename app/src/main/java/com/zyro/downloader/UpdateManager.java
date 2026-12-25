@@ -93,6 +93,7 @@ public final class UpdateManager {
     private static volatile String activeApkUrl = "";
     private static volatile long activeExpectedSize = -1;
     private static volatile String activeSha256 = "";
+    private static volatile String lastStartError = "";
     private static BroadcastReceiver completionReceiver;
     private static ScheduledExecutorService poller;
     private static final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -175,6 +176,9 @@ public final class UpdateManager {
     /** Version of the update being downloaded, or "" when idle. */
     public static String activeVersion() { return activeVersion == null ? "" : activeVersion; }
 
+    /** Last actionable reason an update download could not be queued. */
+    public static String lastStartError() { return lastStartError == null ? "" : lastStartError; }
+
     /** Attach (or replace) the UI listener for download events. */
     public static void setListener(Listener l) { listener = l; }
 
@@ -205,13 +209,18 @@ public final class UpdateManager {
      * an existing running/failed download is resumed instead of duplicated.
      */
     public static long startDownload(Context ctx, Release rel) {
+        lastStartError = "";
         if (rel == null || rel.apkUrl == null
                 || !rel.apkUrl.toLowerCase(Locale.US).startsWith("https://")) {
+            lastStartError = "The update link is missing or is not a secure HTTPS link.";
             return -1;
         }
         try {
             DownloadManager dm = downloadManager(ctx);
-            if (dm == null) return -1;
+            if (dm == null) {
+                lastStartError = "Android Download Manager is unavailable. Enable it in system apps, then try again.";
+                return -1;
+            }
             String ver = rel.versionName == null ? "" : rel.versionName.trim();
             // Already running for this version? Just re-attach tracking.
             if (activeDownloadId > 0 && ver.equals(activeVersion)) {
@@ -219,6 +228,10 @@ public final class UpdateManager {
                 notifyStarted(ver);
                 pollNow(ctx);
                 return activeDownloadId;
+            }
+            if (activeDownloadId > 0 && !ver.equals(activeVersion)) {
+                lastStartError = "Another Zyro update download is already being tracked. Cancel or finish it before starting a different version.";
+                return -1;
             }
             String fileName = apkFileName(ver);
             DownloadManager.Request req = new DownloadManager.Request(Uri.parse(rel.apkUrl));
@@ -233,7 +246,10 @@ public final class UpdateManager {
             if (Build.VERSION.SDK_INT < 29) {
                 File dir = new File(Environment.getExternalStoragePublicDirectory(
                     Environment.DIRECTORY_DOWNLOADS), "Zyro/Updates");
-                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) return -1;
+                if (!dir.exists() && !dir.mkdirs() && !dir.isDirectory()) {
+                    lastStartError = "Could not create Download/Zyro/Updates. Check available storage and folder access.";
+                    return -1;
+                }
             }
             req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
                 "Zyro/Updates/" + fileName);
@@ -254,9 +270,16 @@ public final class UpdateManager {
             notifyStarted(ver);
             pollNow(ctx);
             return id;
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            lastStartError = "Could not start the update download: " + safeMessage(e);
             return -1;
         }
+    }
+
+    private static String safeMessage(Exception e) {
+        String message = e == null ? null : e.getMessage();
+        if (message == null || message.trim().isEmpty()) return e == null ? "unknown system error" : e.getClass().getSimpleName();
+        return message.length() > 140 ? message.substring(0, 140) : message;
     }
 
     /** Re-attach to a download persisted from a previous app session. */
@@ -362,7 +385,12 @@ public final class UpdateManager {
         Cursor c = null;
         try {
             c = dm.query(new DownloadManager.Query().setFilterById(id));
-            if (c == null || !c.moveToFirst()) return;
+            if (c == null || !c.moveToFirst()) {
+                String ver = activeVersion;
+                clearActive(ctx);
+                notifyFailed(ver, "Android Download Manager no longer has this update task. Start the update download again.");
+                return;
+            }
             int status = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS));
             long done = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
             long total = c.getLong(c.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
@@ -382,6 +410,30 @@ public final class UpdateManager {
         }
     }
 
+    private static String updateFailureMessage(int reason) {
+        switch (reason) {
+            case DownloadManager.ERROR_CANNOT_RESUME:
+                return "The update connection was interrupted and could not resume. Tap Download update to try again.";
+            case DownloadManager.ERROR_INSUFFICIENT_SPACE:
+                return "Not enough free storage for the update. Free some space, then try again.";
+            case DownloadManager.ERROR_DEVICE_NOT_FOUND:
+                return "The download storage is unavailable. Check your phone storage and try again.";
+            case DownloadManager.ERROR_FILE_ALREADY_EXISTS:
+                return "An update file with this name already exists. Remove the older update file and try again.";
+            case DownloadManager.ERROR_UNHANDLED_HTTP_CODE:
+                return "The update server returned an unsupported response. Try again later.";
+            case DownloadManager.ERROR_HTTP_DATA_ERROR:
+                return "The update data was interrupted or incomplete. Check your connection and retry.";
+            case DownloadManager.ERROR_TOO_MANY_REDIRECTS:
+                return "The update link redirected too many times. Try again later.";
+            case DownloadManager.ERROR_FILE_ERROR:
+                return "Android could not write the update file. Check storage access and free space.";
+            case DownloadManager.ERROR_UNKNOWN:
+            default:
+                return "Update download failed (system error " + reason + "). Check your connection and storage, then retry.";
+        }
+    }
+
     private static void handleStatus(Context ctx, long id, int status,
                                      long done, long total, String uriStr, int reason) {
         if (id != activeDownloadId) return;
@@ -397,9 +449,7 @@ public final class UpdateManager {
             return;
         }
         if (status == DownloadManager.STATUS_FAILED) {
-            String msg = reason == DownloadManager.ERROR_CANNOT_RESUME
-                ? "Update download was interrupted. Please try again."
-                : "Update download failed. Please try again.";
+            String msg = updateFailureMessage(reason);
             clearActive(ctx);
             notifyFailed(ver, msg);
             return;
@@ -598,29 +648,48 @@ public final class UpdateManager {
             rel.releaseNotes = root.optString("body", "");
             JSONArray assets = root.optJSONArray("assets");
             if (assets != null) {
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject a = assets.optJSONObject(i);
-                    if (a == null) continue;
-                    String name = a.optString("name", "").toLowerCase(Locale.US);
-                    if (!name.endsWith(".apk")) continue;
-                    rel.apkUrl = a.optString("browser_download_url", "");
-                    rel.sizeBytes = a.optLong("size", -1);
-                    // Prefer a checksums asset when the release ships one.
-                    if (name.contains("sha256") || name.contains("checksum")) continue;
-                    break;
-                }
-                // Optional checksums.txt asset: "<sha256>  <filename>".
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject a = assets.optJSONObject(i);
-                    if (a == null) continue;
-                    String name = a.optString("name", "").toLowerCase(Locale.US);
-                    if (!name.contains("sha256") && !name.contains("checksum")) continue;
-                    String sum = readSmallText(a.optString("browser_download_url", ""));
-                    if (!sum.isEmpty()) {
-                        String first = sum.trim().split("\\s+")[0];
-                        if (first.matches("[a-fA-F0-9]{64}")) rel.sha256 = first.toLowerCase(Locale.US);
+                String selectedApkName = "";
+                // Select the APK matching this device's native ABI. Never install an
+                // arm64-only package on an x86_64 device (or vice versa).
+                String[] supportedAbis = Build.SUPPORTED_ABIS;
+                for (String abi : supportedAbis) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(Locale.US);
+                        if (!name.endsWith(".apk") || !name.contains(abi.toLowerCase(Locale.US))) continue;
+                        rel.apkUrl = a.optString("browser_download_url", "");
+                        rel.sizeBytes = a.optLong("size", -1);
+                        selectedApkName = a.optString("name", "");
+                        break;
                     }
-                    break;
+                    if (!rel.apkUrl.isEmpty()) break;
+                }
+                // Backward compatibility with older releases that contain one universal APK.
+                if (rel.apkUrl.isEmpty()) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(Locale.US);
+                        if (!name.endsWith(".apk") || name.contains("arm64-v8a") || name.contains("x86_64")) continue;
+                        rel.apkUrl = a.optString("browser_download_url", "");
+                        rel.sizeBytes = a.optLong("size", -1);
+                        selectedApkName = a.optString("name", "");
+                        break;
+                    }
+                }
+                // Match the checksum to the exact APK selected for this device.
+                // Never accept the first hash in a multi-APK checksum manifest.
+                if (!selectedApkName.isEmpty()) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(Locale.US);
+                        if (!name.contains("sha256") && !name.contains("checksum")) continue;
+                        String manifest = readSmallText(a.optString("browser_download_url", ""));
+                        rel.sha256 = UpdateChecksum.findSha256(manifest, selectedApkName);
+                        break;
+                    }
                 }
             }
             rel.versionCode = versionCodeOf(rel.versionName);
