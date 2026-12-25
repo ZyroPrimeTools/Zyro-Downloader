@@ -6,7 +6,9 @@ Results are informational because public test posts can be removed, login-gated,
 geo-blocked, rate-limited, or changed by the platform.
 """
 import argparse
+import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -162,7 +164,7 @@ def playable_formats(info):
     return result
 
 
-def extract_metadata(provider, url, headers, force_legacy=False):
+def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None):
     def extract(legacy=False):
         options = {
             "quiet": True,
@@ -173,6 +175,8 @@ def extract_metadata(provider, url, headers, force_legacy=False):
             "retries": 1,
             "fragment_retries": 1,
         }
+        if cookiefile:
+            options["cookiefile"] = cookiefile
         if legacy:
             options["extractor_args"] = {"twitter": {"api": ["legacy"]}}
         with YoutubeDL(options) as ydl:
@@ -207,7 +211,7 @@ def extract_metadata(provider, url, headers, force_legacy=False):
     return primary, False
 
 
-def run_case(provider, route, url):
+def run_case(provider, route, url, cookiefile=None):
     started = time.time()
     resolved_url = resolve_public_share_url(provider, url)
     record = {
@@ -223,7 +227,8 @@ def run_case(provider, route, url):
         headers = headers_for(resolved_url)
         force_legacy = route == "x-legacy-profile"
         info, used_legacy = extract_metadata(
-            provider, resolved_url, headers, force_legacy=force_legacy
+            provider, resolved_url, headers, force_legacy=force_legacy,
+            cookiefile=cookiefile,
         )
         if not isinstance(info, dict):
             raise RuntimeError("Extractor returned no metadata object")
@@ -259,6 +264,8 @@ def run_case(provider, route, url):
             "max_filesize": 20 * 1024 * 1024,
             "overwrites": True,
         }
+        if cookiefile:
+            download_opts["cookiefile"] = cookiefile
         if used_legacy:
             download_opts["extractor_args"] = {"twitter": {"api": ["legacy"]}}
         with YoutubeDL(download_opts) as ydl:
@@ -320,10 +327,36 @@ def main():
     )
     args = parser.parse_args()
 
-    results = [
-        run_case(provider, route, url)
-        for provider, route, url in CASES
-    ]
+    cookie_b64 = os.environ.get("ZYRO_PLATFORM_COOKIES_B64", "").strip()
+    cookie_dir = None
+    cookie_file = None
+    if cookie_b64:
+        try:
+            cookie_bytes = base64.b64decode(cookie_b64, validate=True)
+            cookie_text = cookie_bytes.decode("utf-8")
+            if not cookie_text.strip() or not any(
+                line.startswith("# Netscape HTTP Cookie File")
+                or line.startswith("# HTTP Cookie File")
+                for line in cookie_text.splitlines()[:5]
+            ):
+                raise ValueError("Cookie secret must be a Netscape-format cookies.txt file")
+            cookie_dir = tempfile.mkdtemp(prefix="zyro-cookie-")
+            cookie_file = str(Path(cookie_dir) / "cookies.txt")
+            Path(cookie_file).write_bytes(cookie_bytes)
+            os.chmod(cookie_file, 0o600)
+        except Exception as exc:
+            if cookie_dir:
+                shutil.rmtree(cookie_dir, ignore_errors=True)
+            raise SystemExit("Invalid ZYRO_PLATFORM_COOKIES_B64 secret; expected base64-encoded Netscape cookies.txt") from exc
+
+    try:
+        results = [
+            run_case(provider, route, url, cookiefile=cookie_file)
+            for provider, route, url in CASES
+        ]
+    finally:
+        if cookie_dir:
+            shutil.rmtree(cookie_dir, ignore_errors=True)
     version = __import__(
         "yt_dlp.version", fromlist=["__version__"]
     ).__version__
@@ -346,8 +379,9 @@ def main():
     report = {
         "yt_dlp_version": version,
         "environment": (
-            "GitHub-hosted Linux runner; public links; no cookies or paid "
-            "TLS impersonation; short media segments"
+            "GitHub-hosted Linux runner; " +
+            ("authorized Netscape cookies configured" if cookie_file else "public links; no cookies") +
+            "; no paid TLS impersonation; short media segments"
         ),
         "results": results,
         "provider_summary": provider_summary,
