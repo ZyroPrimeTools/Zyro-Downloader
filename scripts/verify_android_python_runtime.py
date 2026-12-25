@@ -42,7 +42,7 @@ def expand_archive(raw, prefix, depth=0):
                 data = archive.read(name)
                 full_name = f"{prefix}!/{name}"
                 result[full_name] = data
-                if name.lower().endswith((".imy", ".zip")) and data[:4] == b"PK\\x03\\x04":
+                if name.lower().endswith((".imy", ".zip")) and data[:4] == b"PK\x03\x04":
                     result.update(expand_archive(data, full_name, depth + 1))
             return result
     except zipfile.BadZipFile:
@@ -60,9 +60,11 @@ def selected_requirement_archives(apk, abi):
         return {
             name: outer.read(name)
             for name in outer.namelist()
-            if name.endswith(".imy") and (
+            if name.endswith((".imy", ".im")) and (
                 name.endswith("requirements-common.imy")
                 or name.endswith(f"requirements-{abi}.imy")
+                or name.endswith("requirements-common.im")
+                or name.endswith(f"requirements-{abi.replace(chr(45), chr(95))}.im")
             )
         }
 
@@ -153,14 +155,14 @@ def verify_arm64(apk, readelf):
     common_files = archive_entries(apk, common)
     arm_files = archive_entries(apk, arm)
     all_files = {**common_files, **arm_files}
-    if not any(re.search(r"(^|!/)yt_dlp/__init__\\.py$", n) for n in all_files):
+    if not any(re.search(r"(^|!/)yt_dlp/__init__\\.pyc?$", n) for n in all_files):
         raise RuntimeError(
             f"{apk}: yt-dlp package missing; matching entries: "
             f"{[n for n in all_files if 'yt_dlp' in n.lower()][:80]}"
         )
     handler_sources = [
         data for name, data in all_files.items()
-        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\\.py$", name)
+        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\\.pyc?$", name)
     ]
     if not handler_sources:
         matches = [n for n in all_files if "curlcffi" in n.lower() or "yt_dlp/networking" in n.lower()]
