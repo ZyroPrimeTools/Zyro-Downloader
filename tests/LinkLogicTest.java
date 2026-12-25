@@ -6,6 +6,7 @@ import com.zyro.downloader.UrlNormalizer;
 import com.zyro.downloader.ProviderResolver;
 import com.zyro.downloader.DownloadErrorMapper;
 import com.zyro.downloader.YtDlpOptionPolicy;
+import com.zyro.downloader.YtDlpMediaEngine;
 
 import java.util.Arrays;
 import java.util.HashSet;
@@ -43,6 +44,14 @@ public class LinkLogicTest {
         check("youtu.be platform", LinkLogic.platformName("https://youtu.be/x"), "YouTube");
         check("instagram platform", LinkLogic.platformName("https://instagram.com/reel/x"), "Instagram");
         check("x platform", LinkLogic.platformName("https://x.com/user/status/1"), "X");
+        check("TikTok Referer retains exact post URL",
+            YtDlpMediaEngine.platformReferer("https://www.tiktok.com/@creator/video/123?lang=en#fragment"),
+            "https://www.tiktok.com/@creator/video/123?lang=en");
+        check("Facebook Referer retains reel URL",
+            YtDlpMediaEngine.platformReferer("https://www.facebook.com/reel/123/"),
+            "https://www.facebook.com/reel/123/");
+        check("unknown host cannot become platform Referer",
+            YtDlpMediaEngine.platformReferer("https://evil.example/post/1"), "");
         check("direct host not platform", LinkLogic.platformName("https://example.com/a.mp4"), null);
         check("fake youtube subdomain trick",
             LinkLogic.platformName("https://youtube.com.evil.com/a.mp4"), null);
