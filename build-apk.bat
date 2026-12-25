@@ -13,10 +13,14 @@ if not exist "%SDK%\build-tools\35.0.0\zipalign.exe" (echo BUILD ERROR: Install 
 if not exist "%SDK%\build-tools\35.0.0\apksigner.bat" if not exist "%SDK%\build-tools\35.0.0\apksigner.exe" (echo BUILD ERROR: apksigner missing from Build Tools 35.0.0.& exit /b 2)
 call gradlew.bat --no-daemon clean :app:assembleRelease
 if errorlevel 1 exit /b %ERRORLEVEL%
-for %%F in ("app\build\outputs\apk\release\*arm64-v8a*.apk") do set "ARM64APK=%%~fF"
-for %%F in ("app\build\outputs\apk\release\*x86_64*.apk") do set "X86APK=%%~fF"
+set "ARM64APK="
+set "X86APK="
+for /f "delims=" %%F in ('dir /b /a-d "app\build\outputs\apk\release\*arm64-v8a*.apk" 2^>nul') do if not defined ARM64APK set "ARM64APK=app\build\outputs\apk\release\%%F"
+for /f "delims=" %%F in ('dir /b /a-d "app\build\outputs\apk\release\*x86_64*.apk" 2^>nul') do if not defined X86APK set "X86APK=app\build\outputs\apk\release\%%F"
 if not defined ARM64APK (echo BUILD ERROR: arm64-v8a APK missing.& exit /b 2)
 if not defined X86APK (echo BUILD ERROR: x86_64 APK missing.& exit /b 2)
+if not exist "%ARM64APK%" (echo BUILD ERROR: arm64-v8a APK path is invalid.& exit /b 2)
+if not exist "%X86APK%" (echo BUILD ERROR: x86_64 APK path is invalid.& exit /b 2)
 if not exist dist mkdir dist
 copy /y "%ARM64APK%" "dist\Zyro-Downloader-v1.6.16-arm64-v8a.apk" >nul
 copy /y "%X86APK%" "dist\Zyro-Downloader-v1.6.16-x86_64.apk" >nul
