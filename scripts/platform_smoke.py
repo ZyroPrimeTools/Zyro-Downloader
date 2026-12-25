@@ -307,6 +307,7 @@ def run_case(provider, route, url, cookiefile=None):
         "route": route,
         "url": url,
         "resolved_url": resolved_url,
+        "impersonation_target": impersonation_for(provider),
         "metadata": "NOT_RUN",
         "download": "NOT_RUN",
     }
@@ -556,7 +557,7 @@ def main():
         "environment": (
             "GitHub-hosted Linux runner; " +
             ("authorized Netscape cookies configured" if cookie_file else "public links; no cookies") +
-            "; no paid TLS impersonation; short media segments"
+            "; curl_cffi Chrome impersonation for Facebook/TikTok; short media segments"
         ),
         "results": results,
         "provider_summary": provider_summary,
@@ -573,6 +574,7 @@ def main():
         print(
             f"[{item['provider']} / {item['route']}] "
             f"metadata={item['metadata']} download={item['download']} "
+            f"failure_class={item.get('failure_class', 'NONE')} "
             f"elapsed={item['elapsed_seconds']}s"
         )
         if item.get("error"):
