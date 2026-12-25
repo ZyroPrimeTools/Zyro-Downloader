@@ -8,8 +8,8 @@
 - Add a bounded Twitter/X legacy API fallback when the default extractor fails or exposes no real downloadable stream. Preserve the selected extractor profile through format selection and the actual download request.
 - Make the embedded runner reject unknown CLI-style options instead of silently ignoring them; explicitly map the supported --extractor-args form used by the X fallback.
 - Separate **Resume** (paused jobs) from **Retry download** (failed/cancelled jobs).
-- Respect HTTP Retry-After for eligible transient server responses, with a bounded delay and the existing exponential retry policy.
-- Add regression tests for platform URL forms, Retry-After timing, and the Python runner option mapper.
+- Respect HTTP Retry-After for eligible direct HTTP transfers, with a bounded delay and the existing exponential retry policy. Extractor-managed social-media transfers retain error-classified bounded retries; their response headers are not currently exposed to this Retry-After parser.
+- Add regression tests for platform URL forms, Retry-After timing, and strict Python runner option validation.
 
 ## Scope and verification notes
 
