@@ -1556,7 +1556,8 @@ public class MainActivity extends Activity {
         it.kind = r.kind;
         it.mime = r.mime;
         it.total = r.size;
-        it.extra = audioOnly ? DownloadService.AUDIO_ONLY + "|Original" : "Original";
+        it.extra = Analyzer.attachReferer(
+            audioOnly ? DownloadService.AUDIO_ONLY + "|Original" : "Original", r.referer);
         it.status = Db.QUEUED;
         db.insert(it);
         DownloadService.start(this, it.id);
@@ -1687,7 +1688,7 @@ public class MainActivity extends Activity {
         it.mime = audio ? ("webm".equals(ext) ? "audio/webm" : "audio/mp4")
             : ("webm".equals(ext) ? "video/webm" : "video/mp4");
         it.total = rep.estimatedSize;
-        it.extra = "dash:" + rep.id + "|" + rep.label;
+        it.extra = Analyzer.attachReferer("dash:" + rep.id + "|" + rep.label, r.referer);
         it.status = Db.QUEUED;
         db.insert(it);
         DownloadService.start(this, it.id);
@@ -1712,7 +1713,7 @@ public class MainActivity extends Activity {
             : "mp3".equals(ext) ? "audio/mpeg"
             : "video/mp2t";
         it.total = v.estimatedSize;
-        it.extra = v.label;
+        it.extra = Analyzer.attachReferer(v.label, r.referer);
         it.status = Db.QUEUED;
         db.insert(it);
         DownloadService.start(this, it.id);
