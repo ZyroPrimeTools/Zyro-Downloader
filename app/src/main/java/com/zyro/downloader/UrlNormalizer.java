@@ -202,18 +202,17 @@ public final class UrlNormalizer {
 
     private static String htmlAttribute(String tag, String name) {
         java.util.regex.Matcher quoted = java.util.regex.Pattern
-            .compile("(?is)\\\\b" + java.util.regex.Pattern.quote(name) + "\\\\s*=\\\\s*(['\\\"])(.*?)\\\\1")
+            .compile("(?is)\\b" + java.util.regex.Pattern.quote(name) + "\\s*=\\s*(['\\\"])(.*?)\\1")
             .matcher(tag);
         if (quoted.find()) return quoted.group(2).trim();
         java.util.regex.Matcher bare = java.util.regex.Pattern
-            .compile("(?is)\\\\b" + java.util.regex.Pattern.quote(name) + "\\\\s*=\\\\s*([^\\\\s>]+)")
+            .compile("(?is)\\b" + java.util.regex.Pattern.quote(name) + "\\s*=\\s*([^\\s>]+)")
             .matcher(tag);
         return bare.find() ? bare.group(1).trim() : "";
     }
 
     private static String decodeHtml(String value) {
-        return value.replace("&amp;", "&").replace("&quot;", "\\\"")
-            .replace("&#39;", "'").replace("&apos;", "'");
+        return value.replace("&amp;", "&").replace("&quot;", "\"");
     }
 
     private static boolean isSafeHttpUrl(String value) {
