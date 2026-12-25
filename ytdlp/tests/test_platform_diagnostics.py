@@ -97,24 +97,17 @@ class PlatformDiagnosticsTest(unittest.TestCase):
         self.assertTrue(preview.endswith("..."))
 
     def test_extractor_error_captures_response_from_traceback_frame(self):
-        response = FakeResponse()
-        data = {
-            "message": "Your IP address is blocked from accessing this post",
-            "token": "must-not-appear",
-        }
-
         def extractor_frame():
+            response = FakeResponse()
+            data = {
+                "message": "Your IP address is blocked from accessing this post",
+                "token": "must-not-appear",
+            }
             raise ExtractorError("platform returned an extractor error")
 
         try:
             extractor_frame()
         except ExtractorError as exc:
-            # Attach locals to the raising frame to simulate yt-dlp extractor code.
-            tb = exc.__traceback__
-            while tb.tb_next is not None:
-                tb = tb.tb_next
-            tb.tb_frame.f_locals["response"] = response
-            tb.tb_frame.f_locals["data"] = data
             details = platform_smoke.exception_diagnostics(exc, provider="TikTok")
 
         self.assertEqual(details["exception_path"], "extractor_level")
