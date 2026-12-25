@@ -648,6 +648,7 @@ public final class UpdateManager {
             rel.releaseNotes = root.optString("body", "");
             JSONArray assets = root.optJSONArray("assets");
             if (assets != null) {
+                String selectedApkName = "";
                 // Select the APK matching this device's native ABI. Never install an
                 // arm64-only package on an x86_64 device (or vice versa).
                 String[] supportedAbis = Build.SUPPORTED_ABIS;
@@ -659,6 +660,7 @@ public final class UpdateManager {
                         if (!name.endsWith(".apk") || !name.contains(abi.toLowerCase(Locale.US))) continue;
                         rel.apkUrl = a.optString("browser_download_url", "");
                         rel.sizeBytes = a.optLong("size", -1);
+                        selectedApkName = a.optString("name", "");
                         break;
                     }
                     if (!rel.apkUrl.isEmpty()) break;
@@ -672,21 +674,22 @@ public final class UpdateManager {
                         if (!name.endsWith(".apk") || name.contains("arm64-v8a") || name.contains("x86_64")) continue;
                         rel.apkUrl = a.optString("browser_download_url", "");
                         rel.sizeBytes = a.optLong("size", -1);
+                        selectedApkName = a.optString("name", "");
                         break;
                     }
                 }
-                // Optional checksums.txt asset: "<sha256>  <filename>".
-                for (int i = 0; i < assets.length(); i++) {
-                    JSONObject a = assets.optJSONObject(i);
-                    if (a == null) continue;
-                    String name = a.optString("name", "").toLowerCase(Locale.US);
-                    if (!name.contains("sha256") && !name.contains("checksum")) continue;
-                    String sum = readSmallText(a.optString("browser_download_url", ""));
-                    if (!sum.isEmpty()) {
-                        String first = sum.trim().split("\\s+")[0];
-                        if (first.matches("[a-fA-F0-9]{64}")) rel.sha256 = first.toLowerCase(Locale.US);
+                // Match the checksum to the exact APK selected for this device.
+                // Never accept the first hash in a multi-APK checksum manifest.
+                if (!selectedApkName.isEmpty()) {
+                    for (int i = 0; i < assets.length(); i++) {
+                        JSONObject a = assets.optJSONObject(i);
+                        if (a == null) continue;
+                        String name = a.optString("name", "").toLowerCase(Locale.US);
+                        if (!name.contains("sha256") && !name.contains("checksum")) continue;
+                        String manifest = readSmallText(a.optString("browser_download_url", ""));
+                        rel.sha256 = UpdateChecksum.findSha256(manifest, selectedApkName);
+                        break;
                     }
-                    break;
                 }
             }
             rel.versionCode = versionCodeOf(rel.versionName);
