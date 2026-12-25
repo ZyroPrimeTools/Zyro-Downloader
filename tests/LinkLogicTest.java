@@ -71,6 +71,15 @@ public class LinkLogicTest {
             LinkLogic.platformName("https://vm.tiktok.com/ZM123/"), "TikTok");
         check("TikTok vt short URL is recognized",
             LinkLogic.platformName("https://vt.tiktok.com/ZM123/"), "TikTok");
+        check("TikTok canonical video route is media URL",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/@creator/video/12345"), true);
+        check("TikTok share video route is media URL",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/share/video/12345/"), true);
+        check("TikTok short vm route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://vm.tiktok.com/ZM123/"), true);
+        check("TikTok home redirect is not a media URL",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/?_r=1"), false);
+
         check("X broadcast URL is recognized",
             LinkLogic.platformName("https://x.com/i/broadcasts/123456"), "X");
         check("X status URL is recognized",
