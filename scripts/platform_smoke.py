@@ -247,7 +247,7 @@ def safe_error(exc):
     return sanitize_diagnostic_text(message)[:1200]
 
 
-SAFE_RESPONSE_HEADERS = {"content-type", "x-request-id", "server", "cf-ray"}
+SAFE_RESPONSE_HEADERS = {"content-type", "x-request-id", "server", "cf-ray", "date"}
 
 
 def sanitize_diagnostic_text(value):
@@ -275,13 +275,16 @@ def sanitize_diagnostic_text(value):
 
 
 def safe_response_summary(response):
+    """Return only HTTP status and explicitly allowlisted response headers."""
     if response is None:
         return None
-    status = next((getattr(response, a, None) for a in ("status_code", "status", "code")
-                   if isinstance(getattr(response, a, None), (str, int, float))
-                   and not isinstance(getattr(response, a, None), bool)), None)
+    status = next((getattr(response, attr, None) for attr in ("status_code", "status", "code")
+                   if isinstance(getattr(response, attr, None), (str, int, float))
+                   and not isinstance(getattr(response, attr, None), bool)), None)
     selected = {}
     headers = getattr(response, "headers", None)
+    if headers is None:
+        headers = getattr(getattr(response, "response", None), "headers", None)
     if headers is not None:
         try:
             for key, value in headers.items():
@@ -296,6 +299,15 @@ def safe_response_summary(response):
 def safe_local_value(name, value):
     if name == "response":
         return safe_response_summary(value)
+    if name == "target":
+        return {
+            "type": type(value).__name__,
+            "module": type(value).__module__,
+            "client": getattr(value, "client", None),
+            "version": getattr(value, "version", None),
+            "os": getattr(value, "os", None),
+            "os_version": getattr(value, "os_version", None),
+        }
     if name == "url":
         try:
             p = urllib.parse.urlsplit(str(value))
@@ -325,16 +337,38 @@ def exception_diagnostics(exc):
     tb = exc.__traceback__
     while tb is not None and tb.tb_next is not None:
         tb = tb.tb_next
-    allowed = {"info", "data", "response", "status", "url", "video_id", "formats"}
+    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target"}
     locals_out, response = {}, None
     if tb is not None:
         for name in sorted(allowed.intersection(tb.tb_frame.f_locals)):
             locals_out[name] = safe_local_value(name, tb.tb_frame.f_locals[name])
             if name == "response":
                 response = locals_out[name]
+
+    # yt-dlp can wrap urllib/curl errors. Walk the chain without recording
+    # exception messages, request bodies, credentials, or arbitrary reprs.
+    chain, seen = [], set()
+    current = exc
+    while current is not None and id(current) not in seen and len(chain) < 8:
+        seen.add(id(current))
+        entry = {"type": type(current).__name__, "module": type(current).__module__}
+        summary = safe_response_summary(current)
+        if summary and (summary.get("status") is not None or summary.get("headers")):
+            entry["response_status"] = summary.get("status")
+            entry["response_headers"] = summary.get("headers", {})
+            if response is None:
+                response = summary
+        chain.append(entry)
+        current = (
+            getattr(current, "cause", None)
+            or getattr(current, "__cause__", None)
+            or getattr(current, "__context__", None)
+        )
+
     result = {
         "frames": [{"file": Path(x.filename).name, "line": x.lineno, "func": x.name} for x in frames],
         "locals": locals_out,
+        "exception_chain": chain,
     }
     if response is not None:
         result["response_status"] = response.get("status")
