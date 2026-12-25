@@ -375,6 +375,17 @@ def safe_body_preview(value, max_chars=500):
         return "[VALUE_OMITTED]"
 
     try:
+        if isinstance(value, bytes):
+            if len(value) > 10000:
+                return "[BODY OMITTED: source exceeds 10000 bytes]"
+            value = value.decode("utf-8", "replace")
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except (TypeError, ValueError):
+                parsed = None
+            if isinstance(parsed, (dict, list, tuple)):
+                value = parsed
         if isinstance(value, (dict, list, tuple)):
             raw = json.dumps(safe_payload(value), ensure_ascii=False)
         else:
@@ -415,6 +426,71 @@ def exception_path_kind(chain):
     if any("downloaderror" in name for name in names):
         return "ytdlp_download_level"
     return "other"
+
+
+class TikTokResponseCapture:
+    """Observe response metadata and bytes already read by yt-dlp; never read separately."""
+    MAX_CAPTURE_BYTES = 10000
+
+    def __init__(self):
+        self.status = None
+        self.headers = {}
+        self.body = bytearray()
+        self.body_capture_enabled = False
+        self.read_hook_installed = False
+
+    def attach(self, response):
+        summary = safe_response_summary(response, provider="TikTok") or {}
+        self.status = summary.get("status")
+        self.headers = summary.get("headers", {})
+        content_type = self.headers.get("content-type", "").lower()
+        self.body = bytearray()
+        self.body_capture_enabled = "json" in content_type
+        self.read_hook_installed = False
+        if not self.body_capture_enabled:
+            return
+        original_read = getattr(response, "read", None)
+        if not callable(original_read):
+            return
+
+        def tracked_read(*args, **kwargs):
+            chunk = original_read(*args, **kwargs)
+            if isinstance(chunk, (bytes, bytearray)):
+                remaining = self.MAX_CAPTURE_BYTES - len(self.body)
+                if remaining > 0:
+                    self.body.extend(chunk[:remaining])
+            return chunk
+
+        try:
+            # Instance-level wrapper preserves the original Response type and
+            # returns the exact bytes read by yt-dlp; no extra read is issued.
+            response.read = tracked_read
+            self.read_hook_installed = True
+        except Exception:
+            self.read_hook_installed = False
+
+    def snapshot(self):
+        preview = safe_body_preview(bytes(self.body)) if self.body else None
+        return {
+            "response_status": self.status,
+            "response_headers": dict(self.headers),
+            "response_body_preview": preview,
+            "body_preview_source": "response_read_observer" if preview else None,
+        }
+
+
+def install_tiktok_response_capture(ydl, capture):
+    """Wrap YoutubeDL.urlopen only for TikTok; leave request and response behavior intact."""
+    if capture is None:
+        return
+    original_urlopen = ydl.urlopen
+
+    def observed_urlopen(request):
+        response = original_urlopen(request)
+        capture.attach(response)
+        return response
+
+    ydl.urlopen = observed_urlopen
 
 
 def safe_local_value(name, value, provider=None):
@@ -568,7 +644,7 @@ def valid_image_file(path):
 
 
 def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None,
-                     diagnostic_lines=None):
+                     diagnostic_lines=None, response_capture=None):
     def extract(legacy=False):
         logger = DiagnosticLogger()
         options = {
@@ -594,6 +670,8 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             options["extractor_args"] = {"twitter": {"api": ["syndication"]}}
         try:
             with YoutubeDL(options) as ydl:
+                if provider == "TikTok":
+                    install_tiktok_response_capture(ydl, response_capture)
                 return ydl.extract_info(url, download=False)
         finally:
             if diagnostic_lines is not None:
@@ -644,6 +722,7 @@ def run_case(provider, route, url, cookiefile=None):
         }
     diagnostic_lines = []
     download_logger = None
+    response_capture = TikTokResponseCapture() if provider == "TikTok" else None
     case_dir = Path(tempfile.mkdtemp(prefix="zyro-smoke-"))
     try:
         headers = headers_for(resolved_url)
@@ -651,6 +730,7 @@ def run_case(provider, route, url, cookiefile=None):
         info, used_legacy = extract_metadata(
             provider, resolved_url, headers, force_legacy=force_legacy,
             cookiefile=cookiefile, diagnostic_lines=diagnostic_lines,
+            response_capture=response_capture,
         )
         if not isinstance(info, dict):
             raise RuntimeError("Extractor returned no metadata object")
@@ -715,6 +795,8 @@ def run_case(provider, route, url, cookiefile=None):
                 "max_filesize": 20 * 1024 * 1024,
             })
             with YoutubeDL(download_opts) as ydl:
+                if provider == "TikTok":
+                    install_tiktok_response_capture(ydl, response_capture)
                 ydl.download([resolved_url])
             media_files = [
                 p for p in case_dir.iterdir()
@@ -746,6 +828,8 @@ def run_case(provider, route, url, cookiefile=None):
             # Image-only posts: ask yt-dlp to save the extractor-provided thumbnail.
             download_opts.update({"skip_download": True, "writethumbnail": True})
             with YoutubeDL(download_opts) as ydl:
+                if provider == "TikTok":
+                    install_tiktok_response_capture(ydl, response_capture)
                 ydl.process_ie_result(info, download=True)
             image_files = [
                 p for p in case_dir.iterdir()
@@ -768,6 +852,15 @@ def run_case(provider, route, url, cookiefile=None):
         record["error"] = safe_error(exc)
         record["failure_class"] = classify_failure(exc)
         details = exception_diagnostics(exc, provider=provider)
+        if provider == "TikTok" and response_capture is not None:
+            captured = response_capture.snapshot()
+            if captured.get("response_status") is not None:
+                details["response_status"] = captured["response_status"]
+            if captured.get("response_headers"):
+                details["response_headers"] = captured["response_headers"]
+            if captured.get("response_body_preview") is not None:
+                details["response_body_preview"] = captured["response_body_preview"]
+                details["body_preview_source"] = captured["body_preview_source"]
         record["exception_diagnostics"] = details
         if download_logger is not None:
             diagnostic_lines.extend(download_logger.lines[-DiagnosticLogger.MAX_LINES:])
