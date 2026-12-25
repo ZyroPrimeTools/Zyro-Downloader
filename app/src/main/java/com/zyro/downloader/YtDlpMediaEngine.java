@@ -79,6 +79,8 @@ public final class YtDlpMediaEngine {
         public int width;
         public int height;
         public long size = -1;
+        /** True when the selected source format is muxed video+audio; FFmpeg must strip video for audio-only output. */
+        public boolean sourceHasVideo;
     }
 
     /** One item inside a detected playlist, with its own format choices. */
@@ -224,7 +226,15 @@ public final class YtDlpMediaEngine {
             fillFormatsAndImages(root, info.videos, info.audios, info.images);
             info.isImage = !info.images.isEmpty() && info.videos.isEmpty() && info.audios.isEmpty();
             info.ok = !info.videos.isEmpty() || !info.audios.isEmpty() || !info.images.isEmpty();
-            if (!info.ok) info.message = "No downloadable video, audio or image was exposed for this link.";
+            if (!info.ok) {
+                info.message = !info.thumbnail.isEmpty()
+                    ? "The platform returned only a preview thumbnail. No downloadable video, audio, or full-size image stream was exposed for this post."
+                    : "No downloadable video, audio or image stream was exposed for this link.";
+                int formatCount = root.optJSONArray("formats") == null ? 0 : root.optJSONArray("formats").length();
+                info.debug = buildDebug(context, url, cleanUrl, stagingDir(context).getAbsolutePath(),
+                    "Extractor returned no downloadable media formats (format_count=" + formatCount
+                        + ", preview_thumbnail=" + (!info.thumbnail.isEmpty()) + ").");
+            }
             return info;
         } catch (Exception e) {
             String state = NetworkDiagnostics.label(NetworkDiagnostics.state(context));
@@ -329,12 +339,17 @@ public final class YtDlpMediaEngine {
                                              List<AudioOption> audios,
                                              List<ImageOption> images) {
         JSONArray formats = root.optJSONArray("formats");
-        if (formats == null) {
-            JSONObject requested = root.optJSONObject("requested_formats");
-            if (requested != null) {
-                JSONArray one = new JSONArray();
-                one.put(requested);
-                formats = one;
+        if (formats == null || formats.length() == 0) {
+            JSONArray requestedArray = root.optJSONArray("requested_formats");
+            if (requestedArray != null && requestedArray.length() > 0) {
+                formats = requestedArray;
+            } else {
+                JSONObject requested = root.optJSONObject("requested_formats");
+                if (requested != null) {
+                    JSONArray one = new JSONArray();
+                    one.put(requested);
+                    formats = one;
+                }
             }
         }
         List<FormatRow> rows = new ArrayList<>();
@@ -382,23 +397,8 @@ public final class YtDlpMediaEngine {
                 rows.add(row);
             }
         }
-        // Thumbnails count as images too, when no real image format exists.
-        String thumb = root.optString("thumbnail", "");
-        if (!thumb.isEmpty()) {
-            String ext = extensionOfUrl(thumb);
-            if (ext.isEmpty()) ext = "jpg";
-            if (isImageExtension(ext)) {
-                boolean dup = false;
-                for (ImageOption img : foundImages) if (thumb.equals(img.url)) { dup = true; break; }
-                if (!dup) {
-                    ImageOption img = new ImageOption();
-                    img.url = thumb;
-                    img.ext = ext;
-                    img.label = imageLabel(img);
-                    foundImages.add(img);
-                }
-            }
-        }
+        // root.thumbnail is preview artwork, not a downloadable image format.
+        // Only explicit image entries in formats[] may become image download jobs.
         Collections.sort(foundImages, (a, b) -> {
             long pa = (long) a.width * a.height;
             long pb = (long) b.width * b.height;
@@ -439,7 +439,18 @@ public final class YtDlpMediaEngine {
 
     private static void buildAudioOptionsInto(List<AudioOption> out, List<FormatRow> rows) {
         List<FormatRow> audioRows = new ArrayList<>();
-        for (FormatRow row : rows) if (row.audio && !row.video) audioRows.add(row);
+        boolean hasDedicatedAudio = false;
+        for (FormatRow row : rows) {
+            if (row.audio && !row.video) {
+                audioRows.add(row);
+                hasDedicatedAudio = true;
+            }
+        }
+        // Some providers expose only a muxed video+audio stream. Offer audio
+        // extraction from that real format only when no dedicated audio stream exists.
+        if (!hasDedicatedAudio) {
+            for (FormatRow row : rows) if (row.audio && row.video) audioRows.add(row);
+        }
         Collections.sort(audioRows, (a, b) -> Double.compare(score(b), score(a)));
         int count = Math.min(5, audioRows.size());
         for (int i = 0; i < count; i++) {
@@ -449,6 +460,7 @@ public final class YtDlpMediaEngine {
             option.ext = row.ext;
             option.bitrate = row.abr > 0 ? row.abr : row.tbr;
             option.size = row.size;
+            option.sourceHasVideo = row.video;
             String rate = option.bitrate > 0 ? "  •  " + Math.round(option.bitrate) + " kbps" : "";
             option.label = (i == 0 ? "Best audio" : "Audio") + rate + "  •  " + row.ext.toUpperCase(Locale.US);
             out.add(option);
@@ -536,6 +548,7 @@ public final class YtDlpMediaEngine {
             json.put("formatId", option.formatId);
             json.put("output", normalizeAudioFormat(outputFormat));
             json.put("sourceExt", option.ext);
+            json.put("sourceHasVideo", option.sourceHasVideo);
         } catch (Exception ignored) { }
         return PREFIX + json;
     }
@@ -595,7 +608,8 @@ public final class YtDlpMediaEngine {
                 File source = fetchFormat(context, url, id, root, temp, "audio", listener);
                 String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
                 File target = new File(root, safeBase + "." + output);
-                if ("m4a".equals(output) && "m4a".equals(sourceExt)) {
+                boolean sourceHasVideo = spec.optBoolean("sourceHasVideo", false);
+                if ("m4a".equals(output) && "m4a".equals(sourceExt) && !sourceHasVideo) {
                     moveOrCopy(source, target); // preserve original audio without a needless generation loss
                 } else {
                     transcodeAudio(source, target, output);
@@ -671,6 +685,11 @@ public final class YtDlpMediaEngine {
         request.addOption("--restrict-filenames");
         request.addOption("--user-agent", BROWSER_UA);
         request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
+        String referer = platformReferer(url);
+        if (!referer.isEmpty()) {
+            request.addOption("--add-header", "Referer:" + referer);
+            request.addOption("--add-header", "Origin:" + platformOrigin(url));
+        }
         request.addOption("--no-playlist");
         request.addOption("--newline");
         request.addOption("-f", formatId);
@@ -926,6 +945,30 @@ public final class YtDlpMediaEngine {
         return "'" + path.replace("'", "'\\''") + "'";
     }
 
+    private static String platformReferer(String url) {
+        String platform = LinkLogic.platformName(url);
+        if (platform == null) return "";
+        switch (platform) {
+            case "TikTok": return "https://www.tiktok.com/";
+            case "Instagram": return "https://www.instagram.com/";
+            case "Facebook": return "https://www.facebook.com/";
+            case "X": return "https://x.com/";
+            case "YouTube": return "https://www.youtube.com/";
+            default:
+                try {
+                    URL parsed = new URL(url);
+                    return parsed.getProtocol() + "://" + parsed.getHost() + "/";
+                } catch (Exception ignored) { return ""; }
+        }
+    }
+
+    private static String platformOrigin(String url) {
+        String referer = platformReferer(url);
+        if (referer.isEmpty()) return "";
+        try { return new URL(referer).getProtocol() + "://" + new URL(referer).getHost(); }
+        catch (Exception ignored) { return ""; }
+    }
+
     private static final String BROWSER_UA =
         "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36";
@@ -959,6 +1002,11 @@ public final class YtDlpMediaEngine {
         PyObject headers = python.getBuiltins().callAttr("dict");
         setPythonItem(headers, "User-Agent", BROWSER_UA);
         setPythonItem(headers, "Accept-Language", "en-US,en;q=0.9");
+        String referer = platformReferer(url);
+        if (!referer.isEmpty()) {
+            setPythonItem(headers, "Referer", referer);
+            setPythonItem(headers, "Origin", platformOrigin(url));
+        }
         setPythonItem(options, "http_headers", headers);
 
         PyObject module = python.getModule("yt_dlp");
