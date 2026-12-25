@@ -45,6 +45,23 @@ public final class YtDlpMediaEngine {
     private static volatile boolean initialized;
     private static final Object INIT_LOCK = new Object();
     private static final String PREFIX = "ytdlp:";
+    private static final String PLATFORM_COOKIES_FILE = "platform-cookies.txt";
+
+    /** Optional Netscape-format cookies imported explicitly by the device owner. */
+    public static File platformCookiesFile(Context context) {
+        File file = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
+        return file.isFile() && file.length() > 0 ? file : null;
+    }
+
+    public static boolean hasPlatformCookies(Context context) {
+        return platformCookiesFile(context) != null;
+    }
+
+    public static void clearPlatformCookies(Context context) {
+        File file = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
+        if (file.exists()) file.delete();
+    }
+
 
     private YtDlpMediaEngine() { }
 
@@ -208,7 +225,7 @@ public final class YtDlpMediaEngine {
                 }
                 cleanUrl = UrlNormalizer.stripTracking(next);
             }
-            String output = extractMetadataJson(cleanUrl, false);
+            String output = extractMetadataJson(context, cleanUrl, false);
             if (output == null || output.trim().isEmpty()) {
                 info.message = "The platform returned no readable media details.";
                 info.debug = buildDebug(context, url, cleanUrl, stagingDir(context).getAbsolutePath(), info.message);
@@ -698,6 +715,8 @@ public final class YtDlpMediaEngine {
         request.setOutputTemplate(template);
         if (explicitOutput) request.addOption("-o", template);
         request.addOption("--restrict-filenames");
+        File cookies = platformCookiesFile(context);
+        if (cookies != null) request.addOption("--cookies", cookies.getAbsolutePath());
         request.addOption("--user-agent", BROWSER_UA);
         request.addOption("--add-header", "Accept-Language:en-US,en;q=0.9");
         // Use the resolved canonical post URL, not a short/share wrapper, as
@@ -1007,12 +1026,12 @@ public final class YtDlpMediaEngine {
      * The selected profile is tagged into sanitized metadata and carried into the
      * subsequent format download, so IDs are never mixed across extractor modes.
      */
-    private static String extractMetadataJson(String url, boolean singleVideo) {
+    private static String extractMetadataJson(Context context, String url, boolean singleVideo) {
         boolean isX = "X".equalsIgnoreCase(LinkLogic.platformName(url));
         String primary = "";
         RuntimeException primaryError = null;
         try {
-            primary = extractMetadataJsonOnce(url, singleVideo, false);
+            primary = extractMetadataJsonOnce(context, url, singleVideo, false);
         } catch (RuntimeException e) {
             primaryError = e;
         }
@@ -1021,7 +1040,7 @@ public final class YtDlpMediaEngine {
             return primary;
         }
         try {
-            String legacy = extractMetadataJsonOnce(url, singleVideo, true);
+            String legacy = extractMetadataJsonOnce(context, url, singleVideo, true);
             if (hasPlayableMedia(legacy)) {
                 JSONObject root = lastJsonObject(legacy);
                 if (root != null) {
@@ -1056,7 +1075,7 @@ public final class YtDlpMediaEngine {
         return false;
     }
 
-    private static String extractMetadataJsonOnce(String url, boolean singleVideo, boolean twitterLegacy) {
+    private static String extractMetadataJsonOnce(Context context, String url, boolean singleVideo, boolean twitterLegacy) {
         Python python = Python.getInstance();
         PyObject options = python.getBuiltins().callAttr("dict");
         setPythonItem(options, "quiet", Boolean.TRUE);
@@ -1064,6 +1083,8 @@ public final class YtDlpMediaEngine {
         setPythonItem(options, "skip_download", Boolean.TRUE);
         setPythonItem(options, "restrictfilenames", Boolean.TRUE);
         if (singleVideo) setPythonItem(options, "noplaylist", Boolean.TRUE);
+        File cookies = platformCookiesFile(context);
+        if (cookies != null) setPythonItem(options, "cookiefile", cookies.getAbsolutePath());
         else setPythonItem(options, "extract_flat", "in_playlist");
         if (twitterLegacy) {
             PyObject extractorArgs = python.getBuiltins().callAttr("dict");
