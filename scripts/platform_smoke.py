@@ -335,21 +335,58 @@ def safe_body_preview(value, max_chars=500):
     """Sanitize an already-materialized body/payload without consuming a response stream."""
     if value is None:
         return None
-    try:
-        if isinstance(value, bytes):
-            if len(value) > 10000:
+
+    sensitive_key = re.compile(
+        r"(?i)(token|cookie|authorization|session|csrf|password|secret|"
+        r"user|author|nickname|unique.?id|sec.?uid|open.?id|email|phone|"
+        r"avatar|device.?id|client.?ip)"
+    )
+    safe_keys = {
+        "message", "status_msg", "error", "error_message", "error_code",
+        "status_code", "code", "description", "detail", "log_id",
+        "trace_id", "status", "success", "reason", "type", "data",
+    }
+
+    def safe_payload(item, depth=0):
+        if depth > 4:
+            return "[NESTED_VALUE_OMITTED]"
+        if isinstance(item, dict):
+            cleaned = {}
+            for key, child in list(item.items())[:40]:
+                key_text = str(key)
+                normalized = key_text.lower().replace("-", "_")
+                if sensitive_key.search(normalized):
+                    cleaned[key_text] = "[REDACTED]"
+                elif normalized in safe_keys:
+                    if normalized == "data" and not isinstance(child, (dict, list, tuple)):
+                        continue
+                    cleaned[key_text] = safe_payload(child, depth + 1)
+            return cleaned
+        if isinstance(item, (list, tuple)):
+            return [safe_payload(child, depth + 1) for child in item[:10]]
+        if isinstance(item, bytes):
+            if len(item) > 10000:
                 return "[BODY OMITTED: source exceeds 10000 bytes]"
-            raw = value.decode("utf-8", "replace")
-        elif isinstance(value, (dict, list, tuple)):
-            raw = json.dumps(value, ensure_ascii=False, default=lambda item: "[UNSERIALIZABLE]")
+            return item.decode("utf-8", "replace")
+        if isinstance(item, str):
+            return item if len(item) <= 10000 else "[BODY OMITTED: source exceeds 10000 characters]"
+        if isinstance(item, (int, float, bool)) or item is None:
+            return item
+        return "[VALUE_OMITTED]"
+
+    try:
+        if isinstance(value, (dict, list, tuple)):
+            raw = json.dumps(safe_payload(value), ensure_ascii=False)
         else:
-            raw = str(value)
+            raw = safe_payload(value)
+            if not isinstance(raw, str):
+                raw = json.dumps(raw, ensure_ascii=False)
         if len(raw) > 10000:
-            return "[BODY OMITTED: source exceeds 10000 characters]"
+            return "[BODY OMITTED: sanitized source exceeds 10000 characters]"
     except Exception:
         return "[BODY OMITTED: unavailable]"
-    # Redact sensitive key/value pairs before truncation; preserve useful
-    # platform diagnostics such as an IP-block message.
+
+    # Redact sensitive key/value patterns in text bodies before truncation.
     raw = re.sub(
         r'''(?i)(["']?(?:access[_-]?token|refresh[_-]?token|token|cookie|set-cookie|authorization|session[_-]?id|csrf[_-]?token|password|secret)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^,\s}\]]+)''',
         r'\1"[REDACTED]"',
@@ -360,11 +397,7 @@ def safe_body_preview(value, max_chars=500):
     raw = re.sub(r"(?<![A-Za-z0-9])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9])", "[LONG_SECRET_REDACTED]", raw)
     raw = re.sub(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", "[EMAIL_REDACTED]", raw)
     raw = re.sub(r"(?<!\w)\+?\d[\d .()/-]{7,}\d(?!\w)", "[PHONE_REDACTED]", raw)
-    raw = re.sub(
-        r"https?://[^\s<>\"]+",
-        "[URL_REDACTED]",
-        raw,
-    )
+    raw = re.sub(r"https?://[^\s<>\"]+", "[URL_REDACTED]", raw)
     return raw[:max_chars - 3] + "..." if len(raw) > max_chars else raw
 
 
