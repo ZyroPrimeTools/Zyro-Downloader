@@ -365,7 +365,7 @@ def safe_body_preview(value, max_chars=500):
         "[URL_REDACTED]",
         raw,
     )
-    return raw[:max_chars] + ("..." if len(raw) > max_chars else "")
+    return raw[:max_chars - 3] + "..." if len(raw) > max_chars else raw
 
 
 def exception_path_kind(chain):
@@ -439,11 +439,19 @@ def exception_diagnostics(exc, provider=None):
     frames = traceback.extract_tb(exc.__traceback__)[-8:]
     tb = exc.__traceback__
     frame_nodes = []
-    while tb is not None and len(frame_nodes) < 64:
-        frame_nodes.append(tb.tb_frame)
-        tb = tb.tb_next
+    if provider == "TikTok":
+        while tb is not None and len(frame_nodes) < 64:
+            frame_nodes.append(tb.tb_frame)
+            tb = tb.tb_next
+    else:
+        while tb is not None and tb.tb_next is not None:
+            tb = tb.tb_next
+        if tb is not None:
+            frame_nodes.append(tb.tb_frame)
 
-    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target", "self", "body", "response_body", "response_data", "content", "text"}
+    allowed = {"info", "data", "response", "status", "url", "video_id", "formats", "target", "self"}
+    if provider == "TikTok":
+        allowed.update({"body", "response_body", "response_data", "content", "text"})
     locals_out = {}
     response = None
     body_preview = None
@@ -459,11 +467,11 @@ def exception_diagnostics(exc, provider=None):
                 summary = safe_response_summary(local_values[name], provider=provider)
                 if summary and (summary.get("status") is not None or summary.get("headers")):
                     response = summary
-            if name == "status" and response is None:
+            if provider == "TikTok" and name == "status" and response is None:
                 status_value = local_values[name]
                 if isinstance(status_value, (str, int, float)) and not isinstance(status_value, bool):
                     response = {"status": status_value, "headers": {}}
-            if body_preview is None and name in (
+            if provider == "TikTok" and body_preview is None and name in (
                 "body", "data", "response_body", "response_data", "content", "text"
             ):
                 candidate = local_values[name]
@@ -495,8 +503,9 @@ def exception_diagnostics(exc, provider=None):
         "frames": [{"file": Path(x.filename).name, "line": x.lineno, "func": x.name} for x in frames],
         "locals": locals_out,
         "exception_chain": chain,
-        "exception_path": exception_path_kind(chain),
     }
+    if provider == "TikTok":
+        result["exception_path"] = exception_path_kind(chain)
     if response is not None:
         result["response_status"] = response.get("status")
         result["response_headers"] = response.get("headers", {})
