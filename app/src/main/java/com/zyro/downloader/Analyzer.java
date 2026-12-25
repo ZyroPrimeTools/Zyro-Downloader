@@ -18,6 +18,8 @@ public final class Analyzer {
         public boolean isHls = false;
         public boolean isDash = false;
         public String source = "";
+        /** Original platform page URL, retained for CDN Referer/Origin headers. */
+        public String referer = "";
         public String title = "";
         public String thumbnail = "";
         public boolean providerResolved = false;
@@ -29,6 +31,27 @@ public final class Analyzer {
     }
 
     private Analyzer() {}
+
+    /** Appends a safely encoded source-page Referer to an existing queue extra field. */
+    public static String attachReferer(String extra, String referer) {
+        if (referer == null || referer.trim().isEmpty()) return extra == null ? "" : extra;
+        String encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(referer.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String base = extra == null ? "" : extra;
+        return base + "|zyro-ref=" + encoded;
+    }
+
+    /** Reads the Referer suffix without disturbing existing HLS/DASH/audio metadata. */
+    public static String refererFromExtra(String extra) {
+        if (extra == null) return "";
+        String marker = "|zyro-ref=";
+        int at = extra.lastIndexOf(marker);
+        if (at < 0) return "";
+        try {
+            byte[] data = java.util.Base64.getUrlDecoder().decode(extra.substring(at + marker.length()));
+            return new String(data, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception ignored) { return ""; }
+    }
 
     public static Result analyze(String rawUrl) {
         Result r = new Result();
@@ -52,32 +75,41 @@ public final class Analyzer {
                 r.message = resolved.reason;
                 return r;
             }
-            Result media = analyzeDirect(resolved.mediaUrl, false);
+            Result media = analyzeDirect(resolved.mediaUrl, false, url);
             if (media.ok) {
                 media.source = platform + " (public media link)";
+                media.referer = url;
                 media.title = resolved.title;
                 media.thumbnail = resolved.thumbnail;
                 media.providerResolved = true;
             }
             return media;
         }
-        return analyzeDirect(url, true);
+        return analyzeDirect(url, true, "");
     }
 
     /** followPage is false for a media link taken from a page, so two pages cannot loop. */
-    private static Result analyzeDirect(String url, boolean followPage) {
+    private static Result analyzeDirect(String url, boolean followPage, String referer) {
         Result r = new Result();
         r.url = url;
         r.source = LinkLogic.hostOf(url);
-        if (Hls.isHlsUrl(url)) return analyzeHls(url);
-        if (Dash.isDashUrl(url)) return analyzeDash(url);
+        if (Hls.isHlsUrl(url)) {
+            Result stream = analyzeHls(url);
+            stream.referer = referer == null ? "" : referer;
+            return stream;
+        }
+        if (Dash.isDashUrl(url)) {
+            Result stream = analyzeDash(url);
+            stream.referer = referer == null ? "" : referer;
+            return stream;
+        }
         HttpURLConnection conn = null;
         try {
-            conn = open(url, "HEAD", null);
+            conn = open(url, "HEAD", null, referer);
             int code = conn.getResponseCode();
             if (code == 405 || code == 403 || code == 501) {
                 conn.disconnect();
-                conn = open(url, "GET", "bytes=0-0");
+                conn = open(url, "GET", "bytes=0-0", referer);
                 code = conn.getResponseCode();
             }
             if (code >= 400) {
@@ -125,9 +157,10 @@ public final class Analyzer {
                 if (provider == null || provider.equals("This platform")) provider = LinkLogic.hostOf(finalUrl);
                 ProviderResolver.Resolution resolved = ProviderResolver.resolve(finalUrl, provider);
                 if (resolved.found()) {
-                    Result media = analyzeDirect(resolved.mediaUrl, false);
+                    Result media = analyzeDirect(resolved.mediaUrl, false, finalUrl);
                     if (media.ok) {
                         media.source = provider + " (public media link)";
+                        media.referer = finalUrl;
                         media.title = resolved.title;
                         media.thumbnail = resolved.thumbnail;
                         media.providerResolved = true;
@@ -151,6 +184,7 @@ public final class Analyzer {
             r.filename = LinkLogic.sanitizeFileName(name);
             r.size = size;
             r.url = finalUrl;
+            r.referer = referer == null ? "" : referer;
             r.ok = true;
             return r;
         } catch (java.net.UnknownHostException e) {
@@ -287,6 +321,10 @@ public final class Analyzer {
     }
 
     static HttpURLConnection open(String url, String method, String range) throws Exception {
+        return open(url, method, range, "");
+    }
+
+    static HttpURLConnection open(String url, String method, String range, String referer) throws Exception {
         String current = url;
         for (int hop = 0; hop < 6; hop++) {
             HttpURLConnection c = (HttpURLConnection) new URL(current).openConnection();
@@ -295,6 +333,13 @@ public final class Analyzer {
             c.setReadTimeout(20000);
             c.setRequestMethod(method);
             c.setRequestProperty("User-Agent", "ZyroDownloader/1.1 (Android)");
+            if (referer != null && !referer.trim().isEmpty()) {
+                c.setRequestProperty("Referer", referer);
+                try {
+                    URL page = new URL(referer);
+                    c.setRequestProperty("Origin", page.getProtocol() + "://" + page.getHost());
+                } catch (Exception ignored) { }
+            }
             if (range != null) c.setRequestProperty("Range", range);
             int code = c.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
