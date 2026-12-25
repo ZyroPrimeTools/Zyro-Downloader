@@ -11,4 +11,4 @@
 
 This is an implementation/proof-of-concept release candidate. CI must establish whether Chaquopy resolves and packages the ARM64 wheel. A successful Gradle build alone does not prove native linker loading, TLS verification, handler registration, impersonated requests, or provider extraction on a physical device.
 
-Facebook share-video/image extraction, Instagram image-only fallback, and Snapchat HTTP 403 remain under investigation and are not claimed as fixed by this changelog.
+Facebook Open Graph fallbacks require the public share page to expose same-platform media metadata. Instagram fallback uses the best available image/thumbnail and does not guarantee original resolution. Snapchat HTTP 403 is now classified separately, but its underlying cause remains unverified.
