@@ -170,12 +170,30 @@ def verify_arm64(apk, readelf):
             f"{apk}: yt-dlp curl_cffi request-handler source missing from common+ARM64 "
             f"Chaquopy archives; related entries: {matches[:120]}"
         )
-    handler_source = handler_sources[0].decode("utf-8", "replace")
-    for marker in ("@register_rh", "class CurlCFFIRH", "BROWSER_TARGETS"):
-        if marker not in handler_source:
-            raise RuntimeError(f"{apk}: yt-dlp curl_cffi handler registration marker missing: {marker}")
-    if "chrome152" not in handler_source:
-        raise RuntimeError(f"{apk}: yt-dlp runtime does not expose Chrome 152 target")
+    handler_name = next(
+        name for name in all_files
+        if re.search(r"(^|!/)yt_dlp/networking/_curlcffi\\.pyc?$", name)
+    )
+    handler_raw = handler_sources[0]
+    handler_source = handler_raw.decode("utf-8", "replace")
+    if handler_name.endswith(".pyc"):
+        # Chaquopy compiles pure-Python packages to bytecode; identifiers and
+        # constants remain embedded as marshal string constants.
+        marker_groups = {
+            "request-handler registration": (b"register_rh",),
+            "CurlCFFIRH class": (b"CurlCFFIRH",),
+            "browser target map": (b"BROWSER_TARGETS", b"_SUPPORTED_IMPERSONATE_TARGET_MAP"),
+            "Chrome 152 target": (b"chrome152",),
+        }
+        for label, alternatives in marker_groups.items():
+            if not any(marker in handler_raw for marker in alternatives):
+                raise RuntimeError(f"{apk}: compiled yt-dlp handler missing {label} marker")
+    else:
+        for marker in ("@register_rh", "class CurlCFFIRH", "BROWSER_TARGETS"):
+            if marker not in handler_source:
+                raise RuntimeError(f"{apk}: yt-dlp curl_cffi handler registration marker missing: {marker}")
+        if "chrome152" not in handler_source:
+            raise RuntimeError(f"{apk}: yt-dlp runtime does not expose Chrome 152 target")
     print(f"{apk}: yt-dlp CurlCFFIRH registration source: PRESENT")
     print(f"{apk}: yt-dlp Chrome 152 target source: PRESENT")
     package_files = set(all_files)
