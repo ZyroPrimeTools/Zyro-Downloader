@@ -276,6 +276,16 @@ public final class YtDlpMediaEngine {
             }
             return info;
         } catch (Exception e) {
+            addImageOnlyFallback(url, UrlNormalizer.normalizeForExtractor(url), new JSONObject(), info.images);
+            if (!info.images.isEmpty()) {
+                info.isImage = true;
+                info.ok = true;
+                info.title = info.title.isEmpty() ? "Image post" : info.title;
+                info.message = "Video extraction was unavailable; showing the best available post image fallback.";
+                info.debug = buildDebug(context, url, UrlNormalizer.normalizeForExtractor(url),
+                    stagingDir(context).getAbsolutePath(), e.getMessage());
+                return info;
+            }
             String state = NetworkDiagnostics.label(NetworkDiagnostics.state(context));
             DownloadErrorMapper.Mapped mapped = DownloadErrorMapper.map(e.getMessage(), state);
             info.message = mapped.userMessage;
@@ -326,6 +336,9 @@ public final class YtDlpMediaEngine {
         }
         if (candidate.isEmpty() && instagram) {
             candidate = root.optString("display_url", "");
+        }
+        if (candidate.isEmpty() && instagram) {
+            candidate = UrlNormalizer.instagramOpenGraphImage(cleanUrl);
         }
         if (!candidate.startsWith("https://")) return;
 
