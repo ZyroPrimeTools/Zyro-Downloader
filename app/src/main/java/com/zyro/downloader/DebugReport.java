@@ -52,7 +52,7 @@ public final class DebugReport {
             report.put("active_request_handler", safe(activeHandler));
             report.put("provider_name", platform(url));
             report.put("direct_vs_ytdlp", safe(YtDlpMediaEngine.lastDirectVsYtdlp));
-            report.put("selected_format_descriptor", new JSONObject(YtDlpMediaEngine.lastSelectedFormatDescriptorJson));
+            // Export only the allow-listed format fields below.
             report.put("matched_format_id", safe(YtDlpMediaEngine.lastMatchedFormatId));
             report.put("fresh_url_resolved", YtDlpMediaEngine.lastFreshUrlResolved);
             report.put("extraction_stage", "unknown");
@@ -61,14 +61,14 @@ public final class DebugReport {
             report.put("selected_format_descriptor", "redacted");
             report.put("sanitized_exact_error", safe(errorClass));
             report.put("error_class", safe(errorClass));
-            report.put("output_filename", "redacted");
-            report.put("output_extension", "unknown");
+            report.put("output_filename", DiagnosticSanitizer.sanitize(YtDlpMediaEngine.lastOutputFilename));
+            report.put("output_extension", safe(YtDlpMediaEngine.lastOutputExtension));
             report.put("downloaded_bytes", YtDlpMediaEngine.lastBytesWritten);
             report.put("bytes_written", YtDlpMediaEngine.lastBytesWritten);
-            report.put("save_location", "Download/Zyro/" + ("audio".equalsIgnoreCase(YtDlpMediaEngine.lastOutcome) ? "Audio" : "Video"));
-            report.put("final_file_status", finalFileStatus(outcome));
-            report.put("file_exists", false);
-            report.put("file_size", YtDlpMediaEngine.lastBytesWritten);
+            report.put("save_location", safe(YtDlpMediaEngine.lastSaveLocation));
+            report.put("final_file_status", safe(YtDlpMediaEngine.lastFileStatus));
+            report.put("file_exists", YtDlpMediaEngine.lastFileExists);
+            report.put("file_size", YtDlpMediaEngine.lastFileSize);
             report.put("java_traceback_frames", tracebackFrames(YtDlpMediaEngine.lastTraceback, errorClass));
             report.put("provider_http_status", safe(httpStatus));
             report.put("fallback_attempts", new JSONArray());
@@ -94,7 +94,7 @@ public final class DebugReport {
             report.put("outcome", safe(outcome));
             report.put("redaction", "No cookies, tokens, authorization headers, request headers, or URL query parameters are collected.");
         } catch (Exception ignored) { }
-        return report.toString();
+        return DiagnosticSanitizer.sanitize(report.toString());
     }
 
     private static JSONObject selectedFormat() {
@@ -120,7 +120,7 @@ public final class DebugReport {
     }
 
     private static String safe(String value) {
-        return value == null || value.trim().isEmpty() ? "unknown" : value.length() > 500 ? value.substring(0, 500) : value;
+        return value == null || value.trim().isEmpty() ? "unknown" : DiagnosticSanitizer.sanitize(value.length() > 500 ? value.substring(0, 500) : value);
     }
 
     private static String platform(String value) {
