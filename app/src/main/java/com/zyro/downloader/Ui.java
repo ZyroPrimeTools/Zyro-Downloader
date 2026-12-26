@@ -28,24 +28,24 @@ public final class Ui {
             surface2 = Color.parseColor("#16281F");
             text = Color.parseColor("#F2F7F4");
             muted = Color.parseColor("#9DB4A9");
-            accent = Color.parseColor("#10B981");
-            accentDeep = Color.parseColor("#047857");
+            accent = Color.parseColor("#00875A");
+            accentDeep = Color.parseColor("#007A4D");
             onAccent = Color.parseColor("#04120C");
-            liquidTop = Color.parseColor("#1E9E6B");
-            liquidBottom = Color.parseColor("#28B47B");
+            liquidTop = Color.parseColor("#007A4D");
+            liquidBottom = Color.parseColor("#00875A");
             border = Color.parseColor("#1E3A2E");
             danger = Color.parseColor("#F87171");
         } else {
             bg = Color.parseColor("#F7FAF8");
             surface = Color.parseColor("#FFFFFF");
-            surface2 = Color.parseColor("#EDF5F0");
+            surface2 = Color.parseColor("#E8F5EF");
             text = Color.parseColor("#122019");
             muted = Color.parseColor("#5C7267");
-            accent = Color.parseColor("#059669");
+            accent = Color.parseColor("#00875A");
             accentDeep = Color.parseColor("#047857");
             onAccent = Color.parseColor("#FFFFFF");
-            liquidTop = Color.parseColor("#1B8F61");
-            liquidBottom = Color.parseColor("#24A873");
+            liquidTop = Color.parseColor("#007A4D");
+            liquidBottom = Color.parseColor("#00875A");
             border = Color.parseColor("#D9E8DF");
             danger = Color.parseColor("#DC2626");
         }
@@ -67,7 +67,7 @@ public final class Ui {
         GradientDrawable g = new GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
             new int[]{surface2, surface});
-        g.setCornerRadius(dp(c, 24));
+        g.setCornerRadius(dp(c, 18));
         g.setStroke(dp(c, 1), border);
         return g;
     }
@@ -75,8 +75,8 @@ public final class Ui {
     public GradientDrawable accentBg(Context c) {
         GradientDrawable g = new GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
-            new int[]{accent, accentDeep});
-        g.setCornerRadius(dp(c, 20));
+            new int[]{accentDeep, accentDeep});
+        g.setCornerRadius(dp(c, 14));
         return g;
     }
 
@@ -89,14 +89,14 @@ public final class Ui {
         GradientDrawable base = new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{liquidTop, liquidBottom});
-        base.setCornerRadius(dp(c, 24));
+        base.setCornerRadius(dp(c, 14));
         // Ultra-fine inner rim (single light stroke approximation of the
         // top-strong / bottom-soft rim).
         base.setStroke(dp(c, 1), Color.argb(46, 255, 255, 255));
         GradientDrawable sheen = new GradientDrawable(
             GradientDrawable.Orientation.TOP_BOTTOM,
             new int[]{Color.argb(41, 255, 255, 255), Color.TRANSPARENT, Color.TRANSPARENT});
-        sheen.setCornerRadius(dp(c, 24));
+        sheen.setCornerRadius(dp(c, 14));
         return new LayerDrawable(new android.graphics.drawable.Drawable[]{base, sheen});
     }
 
@@ -114,11 +114,11 @@ public final class Ui {
         Button b = new Button(c);
         b.setText(label);
         b.setAllCaps(false);
-        b.setTextSize(16);
+        b.setTextSize(14);
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
         b.setTextColor(onAccent);
         b.setBackground(accentBg(c));
-        b.setPadding(dp(c, 20), dp(c, 12), dp(c, 20), dp(c, 12));
+        b.setPadding(dp(c, 14), dp(c, 7), dp(c, 14), dp(c, 7));
         b.setStateListAnimator(null);
         return b;
     }
@@ -134,7 +134,7 @@ public final class Ui {
         b.setBackground(liquidBg(c));
         b.setPadding(dp(c, 20), dp(c, 12), dp(c, 20), dp(c, 12));
         b.setStateListAnimator(null);
-        b.setElevation(dp(c, 3));
+        b.setElevation(dp(c, 1));
         return b;
     }
 
@@ -166,10 +166,10 @@ public final class Ui {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setBackground(cardBg(c));
-        l.setPadding(dp(c, 18), dp(c, 16), dp(c, 18), dp(c, 16));
+        l.setPadding(dp(c, 14), dp(c, 13), dp(c, 14), dp(c, 13));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.setMargins(0, 0, 0, dp(c, 14));
+        lp.setMargins(0, 0, 0, dp(c, 10));
         l.setLayoutParams(lp);
         return l;
     }

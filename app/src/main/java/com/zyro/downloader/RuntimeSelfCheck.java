@@ -103,6 +103,25 @@ public final class RuntimeSelfCheck {
         put(checks, "storage", storage ? "PASS" : "FAIL",
             storage ? "Private files/cache directories writable" : "Private app storage is not writable");
 
+        File stage = YtDlpMediaEngine.stagingDir(context);
+        File temp = YtDlpMediaEngine.tempDir(context);
+        boolean workReady = stage.isDirectory() && stage.canWrite()
+            && temp.isDirectory() && temp.canWrite();
+        put(checks, "working_directory", workReady ? "PASS" : "FAIL",
+            workReady ? "stage=" + stage.getAbsolutePath() + "; temp=" + temp.getAbsolutePath()
+                : "Private staging/temp directory unavailable or not writable");
+
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            put(checks, "public_storage", "PASS",
+                "Scoped Downloads MediaStore available; Download/Zyro/<type>");
+        } else {
+            boolean granted = context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            put(checks, "public_storage", granted ? "PASS" : "OPTIONAL",
+                granted ? "Legacy public Downloads permission granted"
+                    : "Android 7–9 requests WRITE_EXTERNAL_STORAGE before first save");
+        }
+
         File legacy = new File(context.getFilesDir(), "platform-cookies.txt");
         boolean hasSession = PlatformSessionManager.hasAnySession(context)
             || (legacy.isFile() && legacy.length() > 0);
@@ -140,6 +159,9 @@ public final class RuntimeSelfCheck {
             versions.put("js_runtime", runtime.optString("js_runtime", "unavailable"));
             versions.put("qjs_path", qjsPath.isEmpty() ? "not found" : qjsPath);
             versions.put("qjs_smoke_test", runtime.optBoolean("qjs_smoke_test"));
+            versions.put("working_directory", stage.getAbsolutePath());
+            versions.put("storage_api", android.os.Build.VERSION.SDK_INT >= 29
+                ? "MediaStore scoped storage" : "Legacy public Downloads");
             report.put("versions", versions);
         } catch (Exception ignored) { }
         return report;

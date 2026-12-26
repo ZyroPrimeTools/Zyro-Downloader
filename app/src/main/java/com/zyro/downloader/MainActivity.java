@@ -247,6 +247,13 @@ public class MainActivity extends Activity {
     }
 
     private void continueStartupRequirements() {
+        if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT <= 28
+                && !getSharedPreferences("zyro_startup", MODE_PRIVATE).getBoolean("legacy_storage_denied", false)
+                && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 6);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 23 && !isBatteryUnrestricted()) {
             new AlertDialog.Builder(this)
                 .setTitle("Allow background downloads")
@@ -285,6 +292,14 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 5) continueStartupRequirements();
+        else if (requestCode == 6) {
+            boolean granted = grantResults.length > 0
+                && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            getSharedPreferences("zyro_startup", MODE_PRIVATE).edit()
+                .putBoolean("legacy_storage_denied", !granted).apply();
+            if (!granted) toast("Legacy Downloads access was denied. Saving to Download/Zyro will require this permission.");
+            continueStartupRequirements();
+        }
         else if (requestCode == REQUEST_DEBUG_REPORT_STORAGE) {
             String report = pendingDebugReport;
             pendingDebugReport = null;
@@ -625,6 +640,10 @@ public class MainActivity extends Activity {
         Button studio = chip("✦ Studio", false);
         studio.setOnClickListener(v -> { toolsResult = ""; studioUri = null; show(STUDIO); });
         header.addView(studio);
+        Button account = iconButton("♙");
+        account.setContentDescription("Platform login");
+        account.setOnClickListener(v -> showPlatformChooser());
+        header.addView(account, new LinearLayout.LayoutParams(dp(40), dp(40)));
         Button settings = iconButton("⚙");
         settings.setContentDescription("Settings");
         settings.setOnClickListener(v -> show(SETTINGS));
@@ -662,8 +681,8 @@ public class MainActivity extends Activity {
         goButton = ui.liquidButton(this, analyzing ? "Checking link…"
             : (urlText == null || urlText.trim().isEmpty() ? "Paste & Download" : "Download"));
         goButton.setTextSize(17);
-        goButton.setMinHeight(dp(56));
-        goButton.setPadding(dp(20), dp(12), dp(20), dp(12));
+        goButton.setMinHeight(dp(44));
+        goButton.setPadding(dp(16), dp(6), dp(16), dp(6));
         goButton.setEnabled(!analyzing);
         ui.pressEffect(goButton);
         goButton.setOnClickListener(v -> {
@@ -688,6 +707,7 @@ public class MainActivity extends Activity {
         hint.setGravity(Gravity.CENTER);
         card.addView(hint, ui.matchWrap());
         page.addView(card);
+        page.addView(ui.spacer(this, 12));
 
         LinearLayout chips = ui.row(this);
         addFilter(chips, "All", null);
@@ -1246,7 +1266,7 @@ public class MainActivity extends Activity {
         box.addView(options);
 
         download.setTextSize(15);
-        download.setMinHeight(dp(50));
+        download.setMinHeight(dp(44));
         download.setOnClickListener(v -> {
             if (selectedTab[0] == TAB_VIDEO && !info.videos.isEmpty()) {
                 startYtDlpDownload(info, info.videos.get(selectedVideo[0]), null, null);
@@ -2047,6 +2067,17 @@ public class MainActivity extends Activity {
         catch (Exception e) { toast("No file picker found."); }
     }
 
+    private void showPlatformChooser() {
+        String[] labels = PlatformSessionManager.providerLabels();
+        String[] ids = PlatformSessionManager.providerIds();
+        new AlertDialog.Builder(this).setTitle("Choose platform")
+            .setItems(labels, (dialog, which) -> PlatformSessionManager.showLoginDialog(
+                this, ids[which], () -> {
+                    toast("Platform session saved securely.");
+                    if (screen == SETTINGS) show(SETTINGS);
+                })).show();
+    }
+
     private void pickPlatformCookies() {
         suppressBackgroundPause = true;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2401,61 +2432,24 @@ public class MainActivity extends Activity {
         page.addView(engine);
 
         LinearLayout platformAccess = ui.card(this);
-        platformAccess.addView(ui.text(this, "Platform access (optional)", 17, ui.text, true));
-        platformAccess.addView(ui.spacer(this, 6));
-        platformAccess.addView(ui.text(this,
-            "Public links work without signing in. For private or login-gated posts, sign in once inside Zyro. Session snapshots are encrypted with Android Keystore and passed privately to extraction/downloads. Manual cookies.txt import remains optional legacy support.",
-            12, ui.muted, false));
-        platformAccess.addView(ui.spacer(this, 10));
-        Button webSignIn = ui.primaryButton(this, "Sign in inside Zyro");
-        webSignIn.setMinHeight(dp(46)); webSignIn.setMinimumHeight(dp(46));
-        webSignIn.setOnClickListener(v -> {
-            String[] labels = PlatformSessionManager.providerLabels();
-            String[] ids = PlatformSessionManager.providerIds();
-            new AlertDialog.Builder(this).setTitle("Choose platform")
-                .setItems(labels, (dialog, which) -> PlatformSessionManager.showLoginDialog(
-                    this, ids[which], () -> {
-                        toast("Platform session saved securely.");
-                        show(SETTINGS);
-                    })).show();
-        });
-        platformAccess.addView(webSignIn, ui.matchWrap());
-        platformAccess.addView(ui.spacer(this, 8));
-        LinearLayout cookieActions = ui.row(this);
-        Button importCookies = ui.ghostButton(this,
-            new java.io.File(getFilesDir(), "platform-cookies.txt").isFile()
-                ? "Replace cookies.txt (optional)" : "Import cookies.txt (optional)");
-        importCookies.setMinHeight(dp(48)); importCookies.setMinimumHeight(dp(48));
-        importCookies.setOnClickListener(v -> pickPlatformCookies());
-        cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        if (YtDlpMediaEngine.hasPlatformCookies(this)) {
-            cookieActions.addView(gap(8));
-            Button clearCookies = ui.ghostButton(this, "Remove");
-            clearCookies.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("Remove platform sessions?")
-                .setMessage("Encrypted WebView sessions and optional imported cookies will be deleted from this device.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Remove", (d, w) -> clearPlatformCookies()).show());
-            clearCookies.setMinHeight(dp(48)); clearCookies.setMinimumHeight(dp(48));
-            cookieActions.addView(clearCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        }
-        platformAccess.addView(cookieActions);
-        platformAccess.addView(ui.spacer(this, 5));
+        LinearLayout platformRow = ui.row(this);
+        LinearLayout platformText = new LinearLayout(this);
+        platformText.setOrientation(LinearLayout.VERTICAL);
+        platformText.addView(ui.text(this, "Platform access", 15, ui.text, true));
+        platformText.addView(ui.spacer(this, 2));
         boolean webSessionReady = PlatformSessionManager.hasAnySession(this);
         boolean legacyCookiesReady = new java.io.File(getFilesDir(), "platform-cookies.txt").isFile();
-        TextView cookieStatus = ui.text(this,
-            webSessionReady ? "  WEBVIEW SESSION READY  "
-                : legacyCookiesReady ? "  IMPORTED COOKIES READY  "
-                : "  ANONYMOUS PUBLIC MODE  ",
-            11, ui.dark ? 0xFF8DE5D4 : 0xFF087F70, true);
-        GradientDrawable cookieChip = new GradientDrawable();
-        cookieChip.setColor(ui.dark ? 0x3320BFA5 : 0x1A0B9B84);
-        cookieChip.setCornerRadius(dp(30));
-        cookieChip.setStroke(dp(1), ui.dark ? 0x664DD6C3 : 0x5580CFC2);
-        cookieStatus.setBackground(cookieChip);
-        cookieStatus.setPadding(dp(8), dp(3), dp(8), dp(3));
-        cookieStatus.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-        platformAccess.addView(cookieStatus);
+        platformText.addView(ui.text(this, webSessionReady ? "Signed in sessions available"
+            : legacyCookiesReady ? "Imported cookies available" : "Anonymous public mode", 11, ui.muted, false));
+        platformRow.addView(platformText, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button importCookies = ui.smallButton(this,
+            new java.io.File(getFilesDir(), "platform-cookies.txt").isFile()
+                ? "Replace cookies" : "Import cookies.txt");
+        importCookies.setTextSize(11);
+        importCookies.setMinHeight(dp(38)); importCookies.setMinimumHeight(dp(38));
+        importCookies.setOnClickListener(v -> pickPlatformCookies());
+        platformRow.addView(importCookies);
+        platformAccess.addView(platformRow);
         page.addView(platformAccess);
 
         bg.execute(() -> {

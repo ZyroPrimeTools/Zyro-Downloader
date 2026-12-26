@@ -893,6 +893,48 @@ public class DownloadService extends Service {
         }
         boolean customWanted = !new Prefs(this).customFolderUri().isEmpty();
         String folder = LinkLogic.folderForKind(it.kind);
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                throw new java.io.IOException("Storage permission is required on Android 7–9. Grant it, then retry this download.");
+            }
+            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File targetDir = new File(downloads, folder.replaceFirst("^Download/", ""));
+            if (!targetDir.isDirectory() && !targetDir.mkdirs()) {
+                throw new java.io.IOException("Could not create " + targetDir.getAbsolutePath());
+            }
+            Set<String> taken = new HashSet<>();
+            File[] existing = targetDir.listFiles();
+            if (existing != null) for (File file : existing) taken.add(file.getName().toLowerCase(Locale.US));
+            String finalName = LinkLogic.uniqueName(it.filename, taken);
+            File target = new File(targetDir, finalName);
+            try (InputStream in = new FileInputStream(partial);
+                 FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[65536]; int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                out.getFD().sync();
+            }
+            if (!target.isFile() || target.length() <= 0) {
+                target.delete();
+                throw new java.io.IOException("Saved file verification failed (missing or zero bytes).");
+            }
+            partial.delete();
+            it.filename = finalName;
+            it.uri = Uri.fromFile(target).toString();
+            it.total = target.length(); it.downloaded = target.length();
+            it.status = Db.COMPLETED; it.speed = 0; it.debug = ""; it.error = note;
+            YtDlpMediaEngine.lastFileStatus = "saved";
+            YtDlpMediaEngine.lastOutputFilename = finalName;
+            YtDlpMediaEngine.lastOutputExtension = finalName.contains(".")
+                ? finalName.substring(finalName.lastIndexOf('.')).toLowerCase(Locale.US) : "unknown";
+            YtDlpMediaEngine.lastSaveLocation = target.getAbsolutePath();
+            YtDlpMediaEngine.lastFileExists = true;
+            YtDlpMediaEngine.lastFileSize = target.length();
+            YtDlpMediaEngine.lastBytesWritten = target.length();
+            Db.get(this).update(it);
+            alert(it, "Download complete", finalName);
+            return;
+        }
         Set<String> taken = new HashSet<>();
         try (android.database.Cursor c = getContentResolver().query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,
