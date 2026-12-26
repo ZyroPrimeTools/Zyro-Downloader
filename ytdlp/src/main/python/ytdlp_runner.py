@@ -79,16 +79,25 @@ def runtime_diagnostics_json():
     return json.dumps(runtime_diagnostics(), sort_keys=True)
 
 
+def _apply_youtube_client_fallbacks(url, opts):
+    """Prefer stable web clients and retain Safari/iOS as yt-dlp extractor fallbacks."""
+    host = (urlparse(str(url)).hostname or "").lower()
+    if not any(host == domain or host.endswith("." + domain)
+               for domain in ("youtube.com", "youtu.be", "youtube-nocookie.com")):
+        return
+    extractor_args = dict(opts.get("extractor_args") or {})
+    youtube_args = dict(extractor_args.get("youtube") or {})
+    # Keep Android SDK-less excluded; web_safari and iOS are alternate player APIs.
+    youtube_args["player_client"] = ["default", "-android_sdkless", "web_safari", "ios"]
+    extractor_args["youtube"] = youtube_args
+    opts["extractor_args"] = extractor_args
+
+
 def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
     opts = dict(options or {})
     _apply_provider_impersonation(url, opts)
-    if "youtube.com" in str(url).lower() or "youtu.be/" in str(url).lower():
-        extractor_args = dict(opts.get("extractor_args") or {})
-        youtube_args = dict(extractor_args.get("youtube") or {})
-        youtube_args["player_client"] = ["default", "-android_sdkless"]
-        extractor_args["youtube"] = youtube_args
-        opts["extractor_args"] = extractor_args
+    _apply_youtube_client_fallbacks(url, opts)
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -96,14 +105,14 @@ def extract_metadata_json(url, options):
                 return ""
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
     except Exception:
-        fallback = _open_graph_image_fallback(url, opts)
+        fallback = _open_graph_media_fallback(url, opts)
         if fallback is not None:
             return json.dumps(fallback, sort_keys=True)
         raise
 
 
-def _open_graph_image_fallback(url, opts):
-    """curl_cffi-backed OG image fallback for unsupported/403 Threads and Spotlight pages."""
+def _open_graph_media_fallback(url, opts):
+    """curl_cffi-backed OG video/image fallback for Threads and Snapchat Spotlight."""
     host = (urlparse(str(url)).hostname or "").lower()
     if not any(host == h or host.endswith("." + h)
                for h in ("threads.net", "threads.com", "snapchat.com")):
@@ -136,16 +145,47 @@ def _open_graph_image_fallback(url, opts):
 
         parser = _MetadataParser()
         parser.feed(response.text[:1024 * 1024])
+        allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
+                         "fbcdn.net", "cdninstagram.com")
+        allowed_image = allowed_video
+        video = (parser.values.get("og:video:secure_url")
+                 or parser.values.get("og:video")
+                 or parser.values.get("og:video:url")
+                 or parser.values.get("twitter:player:stream") or "")
+        if video:
+            video_url = urljoin(response.url, video)
+            video_host = (urlparse(video_url).hostname or "").lower()
+            if (video_url.startswith("https://") and any(
+                    video_host == domain or video_host.endswith("." + domain)
+                    for domain in allowed_video)):
+                video_path = urlparse(video_url).path.lower()
+                video_ext = video_path.rsplit(".", 1)[-1] if "." in video_path.rsplit("/", 1)[-1] else "mp4"
+                if video_ext not in ("mp4", "m4v", "mov", "webm"):
+                    video_ext = "mp4"
+                return {
+                    "title": parser.values.get("og:title") or "Social media video",
+                    "thumbnail": "",
+                    "formats": [{
+                        "format_id": "og-video",
+                        "url": video_url,
+                        "ext": video_ext,
+                        "vcodec": "unknown",
+                        "acodec": "unknown",
+                        "http_headers": {
+                            "User-Agent": headers["User-Agent"],
+                            "Referer": response.url,
+                        },
+                    }],
+                    "_zyro_fallback": "curl_cffi_open_graph_video",
+                }
         image = parser.values.get("og:image") or parser.values.get("twitter:image") or ""
         if not image:
             return None
         image_url = urljoin(response.url, image)
         media_host = (urlparse(image_url).hostname or "").lower()
-        allowed = ("cdninstagram.com", "fbcdn.net", "sc-cdn.net",
-                   "snapkit.com", "snapchat.com")
         if not image_url.startswith("https://") or not any(
                 media_host == domain or media_host.endswith("." + domain)
-                for domain in allowed):
+                for domain in allowed_image):
             return None
         path = urlparse(image_url).path.lower()
         ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else "jpg"
@@ -377,6 +417,7 @@ def _apply_provider_impersonation(url, opts):
 def _run(url, output_template, cli_flags, progress_callback):
     opts = _cli_to_opts(cli_flags or [])
     _apply_provider_impersonation(url, opts)
+    _apply_youtube_client_fallbacks(url, opts)
 
     if output_template:
         opts['outtmpl'] = output_template
