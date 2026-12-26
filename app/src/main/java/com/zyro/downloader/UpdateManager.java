@@ -772,6 +772,10 @@ public final class UpdateManager {
             int major = p.length > 0 ? Integer.parseInt(p[0]) : 0;
             int minor = p.length > 1 ? Integer.parseInt(p[1]) : 0;
             int patch = p.length > 2 ? Integer.parseInt(p[2]) : 0;
+            // The 1.7.x direct-distribution line uses real Android versionCodes:
+            // 1.7.1=34, 1.7.2=35, 1.7.3=36. Compare these consistently
+            // against the installed package's versionName rather than mixing scales.
+            if (major == 1 && minor == 7 && patch >= 1 && patch <= 3) return 33 + patch;
             return major * 10000 + minor * 100 + patch;
         } catch (Exception e) {
             return -1;

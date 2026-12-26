@@ -94,8 +94,8 @@ jobs:
           APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
           VERSION_CODE="$(awk '/^[[:space:]]*versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)"
 
-          if [ "$VERSION_CODE" != "35" ]; then
-            echo "This workflow only publishes versionCode 35; found $VERSION_CODE"
+          if [ "$VERSION_CODE" != "36" ]; then
+            echo "This workflow only publishes versionCode 36; found $VERSION_CODE"
             exit 1
           fi
 
@@ -105,8 +105,8 @@ jobs:
           fi
 
           test -n "$APP_VERSION"
-          if [ "$APP_VERSION" != "1.7.2" ]; then
-            echo "This workflow only publishes the approved v1.7.2 release; found $APP_VERSION"
+          if [ "$APP_VERSION" != "1.7.3" ]; then
+            echo "This workflow only publishes the approved v1.7.3 release; found $APP_VERSION"
             exit 1
           fi
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
@@ -165,6 +165,28 @@ jobs:
           else
             echo "Using the v1.7.1-compatible sideload-only signing identity."
           fi
+      - name: Verify real yt-dlp impersonation object and option types
+        run: |
+          python -m pip install --upgrade "yt-dlp[default,curl-cffi]==2026.12.12"
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "ytdlp/src/main/python")
+          import ytdlp_runner
+          from yt_dlp.networking.impersonate import ImpersonateTarget
+
+          for url in ("https://youtu.be/example", "https://www.tiktok.com/@user/video/1", "https://www.facebook.com/watch/"):
+              opts = ytdlp_runner.normalize_ytdlp_options({
+                  "quiet": True, "no_warnings": True, "http_headers": {},
+                  "extractor_args": {}, "impersonate": "chrome-152",
+              })
+              ytdlp_runner._apply_provider_impersonation(url, opts)
+              ytdlp_runner._apply_youtube_client_fallbacks(url, opts)
+              assert isinstance(opts["impersonate"], ImpersonateTarget)
+              with ytdlp_runner._youtube_dl(opts):
+                  pass
+              print("YoutubeDL constructor PASS:", url)
+          PY
+
       - name: Build release APK
         run: ./build-apk.sh
 

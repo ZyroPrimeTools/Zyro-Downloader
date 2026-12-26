@@ -21,6 +21,7 @@ rm -rf build/test-classes && mkdir -p build/test-classes
   app/src/main/java/com/zyro/downloader/PlayableMediaPolicy.java \
   app/src/main/java/com/zyro/downloader/MediaSizeEstimator.java \
   app/src/main/java/com/zyro/downloader/DownloadRetryPolicy.java \
+  app/src/main/java/com/zyro/downloader/DownloadLimitPolicy.java \
   app/src/main/java/com/zyro/downloader/UpdateChecksum.java \
   tests/LinkLogicTest.java \
   tests/DownloadRetryPolicyTest.java \

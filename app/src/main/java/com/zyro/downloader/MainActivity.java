@@ -1135,6 +1135,7 @@ public class MainActivity extends Activity {
                     String quality = option.height > 0 ? option.height + "p"
                         : (option.label == null || option.label.isEmpty() ? "Video" : option.label);
                     String note = i == 0 ? "Best quality" : i == 1 ? "Recommended" : "More compatible";
+                    if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
                     addFormatChoice(options, quality, note, option.size, i == selectedVideo[0], () -> {
                         selectedVideo[0] = index;
                         render[0].run();
@@ -1147,6 +1148,7 @@ public class MainActivity extends Activity {
                     String quality = option.bitrate > 0
                         ? Math.round(option.bitrate) + " kbps" : "Best available";
                     String note = i == 0 ? "Best audio" : "Standard";
+                    if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
                     addFormatChoice(options, quality, note, option.size, i == selectedAudio[0], () -> {
                         selectedAudio[0] = index;
                         render[0].run();
@@ -1188,16 +1190,20 @@ public class MainActivity extends Activity {
                 YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
                 String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
                 String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
-                download.setText("Download Video · " + quality + " · " + size);
+                String duration = chosen.durationSeconds > 0
+                    ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
+                download.setText("Download Video · " + quality + duration + " · " + size);
             } else if (tab == TAB_AUDIO && !info.audios.isEmpty()) {
                 YtDlpMediaEngine.AudioOption chosen = info.audios.get(selectedAudio[0]);
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
-                download.setText("Download Audio · " + audioNames[selectedAudioFormat[0]] + " · " + size);
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
+                String duration = chosen.durationSeconds > 0
+                    ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
+                download.setText("Download Audio · " + audioNames[selectedAudioFormat[0]] + duration + " · " + size);
             } else if (tab == TAB_IMAGE && !info.images.isEmpty()) {
                 YtDlpMediaEngine.ImageOption chosen = info.images.get(selectedImage[0]);
                 String quality = chosen.width > 0 && chosen.height > 0
                     ? chosen.width + " × " + chosen.height : "Best image";
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
                 download.setText("Download Image · " + quality + " · " + size);
             } else {
                 download.setText("Download");
@@ -2253,40 +2259,24 @@ public class MainActivity extends Activity {
                 if (i < end - 1) limitRow.addView(gap(8));
             }
             if (rowIndex == 1) {
-                boolean unlimitedSel = selectedLimit == Prefs.LIMIT_UNLIMITED;
-                Button unlimited = unlimitedSel
-                    ? ui.primaryButton(this, "Unlimited")
-                    : ui.ghostButton(this, "Unlimited");
-                unlimited.setTextSize(12);
-                unlimited.setMinWidth(0); unlimited.setMinimumWidth(0);
-                unlimited.setMinHeight(dp(36)); unlimited.setMinimumHeight(dp(36));
-                unlimited.setPadding(dp(6), dp(2), dp(6), dp(2));
-                unlimited.setOnClickListener(v -> {
-                    prefs.setUnlimited(true);
-                    show(SETTINGS);
-                    toast("Unlimited simultaneous downloads enabled.");
-                });
-                limitRow.addView(unlimited, new LinearLayout.LayoutParams(0, dp(36), 1f));
-                limitRow.addView(gap(8));
                 Button custom = ui.ghostButton(this, "Custom");
                 custom.setTextSize(12);
                 custom.setMinWidth(0); custom.setMinimumWidth(0);
-                custom.setMinHeight(dp(36)); custom.setMinimumHeight(dp(36));
+                custom.setMinHeight(dp(48)); custom.setMinimumHeight(dp(48));
                 custom.setPadding(dp(6), dp(2), dp(6), dp(2));
                 custom.setOnClickListener(v -> chooseCustomConcurrency());
-                limitRow.addView(custom, new LinearLayout.LayoutParams(0, dp(36), 1f));
+                limitRow.addView(gap(8));
+                limitRow.addView(custom, new LinearLayout.LayoutParams(0, dp(48), 1f));
             }
             downloads.addView(limitRow);
             if (rowIndex == 0) downloads.addView(ui.spacer(this, 7));
         }
         downloads.addView(ui.spacer(this, 6));
         downloads.addView(ui.text(this,
-            prefs.isUnlimited()
-                ? "Limit: Unlimited — all queued downloads can run at once."
-                : "Limit: " + prefs.concurrentLimitLabel() + " simultaneous download(s).",
+            "Limit: " + prefs.concurrentLimitLabel() + " simultaneous download(s).",
             12, ui.muted, false));
         downloads.addView(ui.spacer(this, 10));
-        downloads.addView(ui.text(this, "Up to 3 automatic retries", 12, ui.muted, false));
+        downloads.addView(ui.text(this, "Manual retry only — failed downloads do not restart automatically", 12, ui.muted, false));
         downloads.addView(ui.spacer(this, 12));
         downloads.addView(switchRow("Wi-Fi only", "Wait for Wi-Fi before downloading",
             prefs.wifiOnly(), v -> prefs.setWifiOnly(v)));
@@ -2345,6 +2335,13 @@ public class MainActivity extends Activity {
         page.addView(engine);
 
         LinearLayout platformAccess = ui.card(this);
+        GradientDrawable platformSurface = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            ui.dark ? new int[]{0xFF102A2D, 0xFF18283A, 0xFF1E2340}
+                : new int[]{0xFFEAFBF7, 0xFFF0F7FC, 0xFFF1F0FF});
+        platformSurface.setCornerRadius(dp(22));
+        platformSurface.setStroke(dp(1), ui.dark ? 0xFF286B69 : 0xFF9CCFC7);
+        platformAccess.setBackground(platformSurface);
+        platformAccess.setElevation(dp(4));
         platformAccess.addView(ui.text(this, "Platform access (optional)", 17, ui.text, true));
         platformAccess.addView(ui.spacer(this, 6));
         platformAccess.addView(ui.text(this,
@@ -2354,8 +2351,9 @@ public class MainActivity extends Activity {
         LinearLayout cookieActions = ui.row(this);
         Button importCookies = ui.primaryButton(this,
             YtDlpMediaEngine.hasPlatformCookies(this) ? "Replace cookies.txt" : "Import cookies.txt");
+        importCookies.setMinHeight(dp(48)); importCookies.setMinimumHeight(dp(48));
         importCookies.setOnClickListener(v -> pickPlatformCookies());
-        cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
         if (YtDlpMediaEngine.hasPlatformCookies(this)) {
             cookieActions.addView(gap(8));
             Button clearCookies = ui.ghostButton(this, "Remove");
@@ -2364,15 +2362,23 @@ public class MainActivity extends Activity {
                 .setMessage("Saved cookies will be deleted from this device. You can import a new file later.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Remove", (d, w) -> clearPlatformCookies()).show());
-            cookieActions.addView(clearCookies, new LinearLayout.LayoutParams(0, dp(40), 1f));
+            clearCookies.setMinHeight(dp(48)); clearCookies.setMinimumHeight(dp(48));
+            cookieActions.addView(clearCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
         }
         platformAccess.addView(cookieActions);
         platformAccess.addView(ui.spacer(this, 5));
-        platformAccess.addView(ui.text(this,
+        TextView cookieStatus = ui.text(this,
             YtDlpMediaEngine.hasPlatformCookies(this)
-                ? "Status: cookies imported on this device."
-                : "Status: no platform cookies imported. Public links are still supported.",
-            11, ui.muted, false));
+                ? "  SESSION READY  •  Clear  "
+                : "  NO COOKIES IMPORTED  ",
+            11, ui.dark ? 0xFF8DE5D4 : 0xFF087F70, true);
+        GradientDrawable cookieChip = new GradientDrawable();
+        cookieChip.setColor(ui.dark ? 0x3320BFA5 : 0x1A0B9B84);
+        cookieChip.setCornerRadius(dp(30));
+        cookieChip.setStroke(dp(1), ui.dark ? 0x664DD6C3 : 0x5580CFC2);
+        cookieStatus.setBackground(cookieChip);
+        cookieStatus.setPadding(dp(10), dp(7), dp(10), dp(7));
+        platformAccess.addView(cookieStatus);
         page.addView(platformAccess);
 
         bg.execute(() -> {
@@ -2399,13 +2405,31 @@ public class MainActivity extends Activity {
         page.addView(storage);
 
         LinearLayout diagnostics = ui.card(this);
+        GradientDrawable diagnosticsSurface = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            ui.dark ? new int[]{0xFF142535, 0xFF1C2440, 0xFF25203D}
+                : new int[]{0xFFEAF5FF, 0xFFF0F1FF, 0xFFF9F0FF});
+        diagnosticsSurface.setCornerRadius(dp(22));
+        diagnosticsSurface.setStroke(dp(1), ui.dark ? 0xFF405A86 : 0xFFA8B7E0);
+        diagnostics.setBackground(diagnosticsSurface);
+        diagnostics.setElevation(dp(4));
         diagnostics.addView(ui.text(this, "Debug Report", 17, ui.text, true));
         diagnostics.addView(ui.spacer(this, 6));
         diagnostics.addView(ui.text(this,
             "Create a local, sanitized JSON report for troubleshooting. It excludes cookies, tokens, authorization headers and URL query parameters. No report is uploaded.",
             12, ui.muted, false));
         diagnostics.addView(ui.spacer(this, 10));
+        TextView diagnosticsStatus = ui.text(this, "  DIAGNOSTICS READY  ", 11,
+            ui.dark ? 0xFF9CCBFF : 0xFF345C9B, true);
+        GradientDrawable diagnosticsChip = new GradientDrawable();
+        diagnosticsChip.setColor(ui.dark ? 0x333F83D6 : 0x1A477AC4);
+        diagnosticsChip.setCornerRadius(dp(30));
+        diagnosticsChip.setStroke(dp(1), ui.dark ? 0x665A9BEA : 0x557DA5E2);
+        diagnosticsStatus.setBackground(diagnosticsChip);
+        diagnosticsStatus.setPadding(dp(10), dp(7), dp(10), dp(7));
+        diagnostics.addView(diagnosticsStatus);
+        diagnostics.addView(ui.spacer(this, 8));
         Button createReport = ui.primaryButton(this, "Create Debug Report");
+        createReport.setMinHeight(dp(48)); createReport.setMinimumHeight(dp(48));
         createReport.setOnClickListener(v -> showLocalDebugReport());
         diagnostics.addView(createReport, ui.matchWrap());
         page.addView(diagnostics);
@@ -2424,7 +2448,7 @@ public class MainActivity extends Activity {
         about.addView(ui.spacer(this, 6));
         about.addView(ui.text(this,
             "Zyro Downloader\nVersion " + versionName() + "\nEverything. One Tap.\n\n"
-                + "Dev : Zahid Ali Achakzai\n\n"
+                + "Z - A - K\n\n"
                 + "Free to use. No login. No subscription.",
             14, ui.muted, false));
         about.addView(ui.spacer(this, 12));
@@ -2587,38 +2611,29 @@ public class MainActivity extends Activity {
     private void chooseCustomConcurrency() {
         EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setHint("1–100, or type: unlimited");
-        input.setText(prefs.isUnlimited() ? "unlimited" : String.valueOf(prefs.concurrentLimit()));
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setHint("Enter a number from 1 to 100");
+        input.setText(String.valueOf(prefs.concurrentLimit()));
         input.setSelectAllOnFocus(true);
         int pad = dp(18);
         input.setPadding(pad, dp(10), pad, dp(10));
         new AlertDialog.Builder(this)
             .setTitle("Custom simultaneous downloads")
-            .setMessage("Choose a value from 1 to 100, or type \"unlimited\" to remove the limit completely. Higher values use more memory and network resources.")
+            .setMessage("Choose a positive whole number from 1 to 100. Higher values use more memory and network resources.")
             .setView(input)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save", (dialog, which) -> {
                 String raw = input.getText() == null ? "" : input.getText().toString().trim();
-                String lowered = raw.toLowerCase(java.util.Locale.US);
-                if (lowered.equals("unlimited") || lowered.equals("no limit")
-                        || lowered.equals("none") || lowered.equals("0")
-                        || lowered.equals("-1") || lowered.equals("∞")) {
-                    prefs.setUnlimited(true);
-                    show(SETTINGS);
-                    toast("Unlimited simultaneous downloads enabled.");
-                    return;
-                }
                 try {
                     int value = Integer.parseInt(raw);
                     if (value < 1 || value > Prefs.MAX_CUSTOM_LIMIT) {
-                        toast("Enter a value from 1 to 100, or type: unlimited.");
+                        toast("Enter a whole number from 1 to 100.");
                         return;
                     }
                     prefs.setConcurrentLimit(value);
                     show(SETTINGS);
                 } catch (NumberFormatException e) {
-                    toast("Enter a value from 1 to 100, or type: unlimited.");
+                    toast("Enter a whole number from 1 to 100.");
                 }
             }).show();
     }

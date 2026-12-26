@@ -3,6 +3,8 @@ Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 """
 import importlib.metadata
 import json
+import re
+import html as html_lib
 import platform
 import shutil
 from html.parser import HTMLParser
@@ -10,6 +12,87 @@ from urllib.parse import urljoin, urlparse
 import yt_dlp
 
 DEFAULT_IMPERSONATE_TARGET = "chrome-152"
+DESKTOP_CHROME_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+)
+
+
+def to_impersonate_target(value):
+    """Normalize to the object required by yt-dlp 2026.12.x."""
+    try:
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+    except Exception:
+        return None
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    if isinstance(value, ImpersonateTarget):
+        return value
+    candidates = [value.strip().lower()] if isinstance(value, str) and value.strip() else []
+    candidates.extend((DEFAULT_IMPERSONATE_TARGET, "chrome"))
+    for candidate in candidates:
+        try:
+            target = ImpersonateTarget.from_str(candidate)
+            if isinstance(target, ImpersonateTarget):
+                return target
+        except Exception:
+            pass
+    return None
+
+
+def normalize_ytdlp_options(options):
+    """Validate bridge option containers and normalize impersonation."""
+    opts = dict(options or {})
+    for key in ("http_headers", "extractor_args", "js_runtimes"):
+        value = opts.get(key)
+        if value is not None and not isinstance(value, dict):
+            raise TypeError(key + " must be a dict")
+    if isinstance(opts.get("http_headers"), dict):
+        opts["http_headers"] = {str(k): str(v) for k, v in opts["http_headers"].items()
+                                if k is not None and v is not None}
+    if isinstance(opts.get("extractor_args"), dict):
+        normalized = {}
+        for namespace, values in opts["extractor_args"].items():
+            if not isinstance(values, dict):
+                raise TypeError("extractor_args namespace must be a dict")
+            normalized[str(namespace)] = {
+                str(key): (list(value) if isinstance(value, (list, tuple, set)) else [str(value)])
+                for key, value in values.items()
+            }
+        opts["extractor_args"] = normalized
+    if "js_runtimes" not in opts:
+        runtime_path = shutil.which("qjs")
+        runtime_name = "quickjs"
+        if not runtime_path:
+            runtime_path = shutil.which("deno")
+            runtime_name = "deno"
+        if not runtime_path:
+            runtime_path = shutil.which("node")
+            runtime_name = "node"
+        if runtime_path:
+            opts["js_runtimes"] = {runtime_name: {"path": runtime_path}}
+    if isinstance(opts.get("js_runtimes"), dict):
+        normalized_js = {}
+        for name, config in opts["js_runtimes"].items():
+            if isinstance(config, str):
+                normalized_js[str(name)] = {"path": config}
+            elif isinstance(config, dict):
+                normalized_js[str(name)] = dict(config)
+            else:
+                raise TypeError("js_runtimes entry must be a dict or executable path")
+        opts["js_runtimes"] = normalized_js
+    if opts.get("impersonate") not in (None, False, ""):
+        opts["impersonate"] = to_impersonate_target(opts["impersonate"])
+    opts.setdefault("retries", 0)
+    opts.setdefault("fragment_retries", 0)
+    opts.setdefault("extractor_retries", 0)
+    return opts
+
+
+def _youtube_dl(options):
+    """Single construction boundary: YoutubeDL never receives a raw target string."""
+    return yt_dlp.YoutubeDL(normalize_ytdlp_options(options))
+
 
 
 def runtime_diagnostics():
@@ -27,12 +110,19 @@ def runtime_diagnostics():
         "curl_cffi_handler_registered": False,
         "active_request_handler": "urllib",
     }
+    # yt-dlp EJS expects an executable runtime (qjs/deno/node), not merely
+    # the unrelated Python quickjs module.
+    runtime_paths = {
+        "quickjs": shutil.which("qjs"),
+        "deno": shutil.which("deno"),
+        "node": shutil.which("node"),
+    }
+    result["js_runtime"] = next((name for name, path in runtime_paths.items() if path), "unavailable")
+    result["js_runtime_path"] = next((path for path in runtime_paths.values() if path), "")
     try:
-        import quickjs  # noqa: F401
-        result["js_runtime"] = "quickjs"
+        result["yt_dlp_ejs_version"] = importlib.metadata.version("yt-dlp-ejs")
     except Exception:
-        available = [name for name in ("deno", "node", "qjs", "quickjs") if shutil.which(name)]
-        result["js_runtime"] = available[0] if available else "unavailable"
+        result["yt_dlp_ejs_version"] = "unavailable"
 
     try:
         from yt_dlp.version import __version__ as ytdlp_version
@@ -97,18 +187,18 @@ def _apply_youtube_client_fallbacks(url, opts):
     extractor_args = dict(opts.get("extractor_args") or {})
     youtube_args = dict(extractor_args.get("youtube") or {})
     # Keep Android SDK-less excluded; web_safari and iOS are alternate player APIs.
-    youtube_args["player_client"] = ["default", "-android_sdkless", "web_safari", "ios"]
+    youtube_args["player_client"] = ["default", "-android_sdkless", "android_vr", "web_safari", "ios"]
     extractor_args["youtube"] = youtube_args
     opts["extractor_args"] = extractor_args
 
 
 def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
-    opts = dict(options or {})
+    opts = normalize_ytdlp_options(options)
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with _youtube_dl(opts) as ydl:
             info = ydl.extract_info(url, download=False)
             if info is None:
                 return ""
@@ -120,14 +210,249 @@ def extract_metadata_json(url, options):
             )
             if not has_playable:
                 fallback = _open_graph_media_fallback(url, opts)
+                if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
+                    tikwm = _tikwm_fallback(url)
+                    if tikwm is not None:
+                        fallback = tikwm
                 if fallback is not None:
                     return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
     except Exception:
         fallback = _open_graph_media_fallback(url, opts)
+        if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
+            tikwm = _tikwm_fallback(url)
+            if tikwm is not None:
+                fallback = tikwm
         if fallback is not None:
             return json.dumps(fallback, sort_keys=True)
         raise
+
+
+
+
+def _tikwm_response_to_info(payload, page_url):
+    """Convert TikWM JSON to yt-dlp-compatible video/image formats without trusting arbitrary hosts."""
+    if not isinstance(payload, dict) or payload.get("code") != 0:
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    allowed = ("tikwm.com", "tiktokcdn.com", "tiktokcdn-us.com",
+               "byteoversea.com", "ibytedtos.com", "muscdn.com")
+    def safe_url(value):
+        if not isinstance(value, str) or not value:
+            return ""
+        absolute = urljoin("https://www.tikwm.com/", value)
+        parsed = urlparse(absolute)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not any(
+            host == domain or host.endswith("." + domain) for domain in allowed
+        ):
+            return ""
+        return absolute
+
+    formats = []
+    video = safe_url(data.get("hdplay") or data.get("play") or "")
+    if video:
+        formats.append({
+            "format_id": "tikwm-hd",
+            "url": video,
+            "ext": "mp4",
+            "vcodec": "unknown",
+            "acodec": "none",
+            "filesize": int(data.get("hd_size") or data.get("size") or 0) or None,
+            "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
+        })
+    audio = safe_url(data.get("music") or "")
+    if audio:
+        formats.append({
+            "format_id": "tikwm-audio",
+            "url": audio,
+            "ext": "mp3",
+            "vcodec": "none",
+            "acodec": "mp3",
+            "filesize": int(data.get("music_size") or 0) or None,
+            "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
+        })
+    for index, image in enumerate(data.get("images") or []):
+        if isinstance(image, dict):
+            image = image.get("url") or image.get("url_list") or image.get("image")
+            if isinstance(image, list):
+                image = image[0] if image else ""
+        image_url = safe_url(image)
+        if image_url:
+            formats.append({
+                "format_id": "tikwm-slide-" + str(index + 1),
+                "url": image_url,
+                "ext": "jpeg",
+                "vcodec": "none",
+                "acodec": "none",
+            })
+    if not formats:
+        return None
+    return {
+        "id": str(data.get("id") or ""),
+        "title": str(data.get("title") or "TikTok media"),
+        "duration": data.get("duration") or 0,
+        "thumbnail": safe_url(data.get("cover") or ""),
+        "formats": formats,
+        "_zyro_fallback": "tikwm_api",
+    }
+
+
+def _tikwm_fallback(url):
+    """Single-request public TikWM fallback; never forwards imported user cookies."""
+    try:
+        from curl_cffi import requests as curl_requests
+        response = curl_requests.get(
+            "https://www.tikwm.com/api/",
+            params={"url": str(url), "hd": "1"},
+            headers={"User-Agent": DESKTOP_CHROME_UA, "Referer": "https://www.tiktok.com/"},
+            impersonate=DEFAULT_IMPERSONATE_TARGET,
+            timeout=18,
+        )
+        if response.status_code != 200:
+            return None
+        return _tikwm_response_to_info(response.json(), str(url))
+    except Exception:
+        return None
+
+
+
+def refresh_tikwm_media_url(page_url, format_id):
+    """Re-query TikWM on manual retry and return the selected fresh media URL."""
+    info = _tikwm_fallback(page_url)
+    if not info:
+        return ""
+    for item in info.get("formats") or []:
+        if item.get("format_id") == format_id:
+            return item.get("url") or ""
+    return ""
+
+
+def _load_netscape_cookies(cookiefile, target_url=None):
+    """Read only Netscape cookie name/value pairs for curl_cffi fallback requests."""
+    if not cookiefile:
+        return None
+    cookies = {}
+    target_host = (urlparse(str(target_url)).hostname or "").lower() if target_url else ""
+    try:
+        with open(cookiefile, "r", encoding="utf-8", errors="replace") as source:
+            for line in source:
+                line = line.strip()
+                if not line or (line.startswith("#") and not line.startswith("#HttpOnly_")):
+                    continue
+                if line.startswith("#HttpOnly_"):
+                    line = line[len("#HttpOnly_"):]
+                fields = line.split("\t")
+                if len(fields) >= 7 and fields[5] and fields[6]:
+                    cookie_domain = fields[0].lstrip(".").lower()
+                    if target_host and not (target_host == cookie_domain or target_host.endswith("." + cookie_domain)):
+                        continue
+                    if target_host or not target_url:
+                        cookies[fields[5]] = fields[6]
+    except Exception:
+        return None
+    return cookies or None
+
+
+
+
+def _extract_instagram_embedded_images(page_html):
+    """Collect every public display_url from Instagram post/carousel hydration JSON."""
+    found = []
+    for raw in re.findall(r'"display_url"\s*:\s*"((?:\\.|[^"\\])*)"', page_html or ""):
+        try:
+            value = json.loads('"' + raw + '"')
+        except Exception:
+            value = html_lib.unescape(raw).replace("\\/", "/")
+        absolute = urljoin("https://www.instagram.com/", value)
+        parsed = urlparse(absolute)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" and (
+            host == "cdninstagram.com" or host.endswith(".cdninstagram.com")
+            or host == "fbcdn.net" or host.endswith(".fbcdn.net")
+        ) and absolute not in found:
+            found.append(absolute)
+    return found
+
+
+def _extract_tiktok_embedded_media(page_html, page_url, allowed_hosts):
+    """Extract public TikTok carousel/video URLs from hydration JSON, with CDN allowlisting."""
+    match = re.search(
+        r'(?is)<script[^>]+id=["\\\']__UNIVERSAL_DATA_FOR_REHYDRATION__["\\\'][^>]*>(.*?)</script>',
+        page_html or "",
+    )
+    if not match:
+        return []
+    try:
+        root = json.loads(html_lib.unescape(match.group(1)))
+    except Exception:
+        return []
+
+    def media_url(value):
+        if isinstance(value, str):
+            candidates = [value]
+        elif isinstance(value, dict):
+            candidates = value.get("urlList") or value.get("url_list") or value.get("UrlList") or []
+            if isinstance(candidates, str):
+                candidates = [candidates]
+        else:
+            candidates = []
+        for candidate in candidates:
+            absolute = urljoin(page_url, str(candidate))
+            parsed = urlparse(absolute)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme == "https" and any(
+                host == domain or host.endswith("." + domain) for domain in allowed_hosts
+            ):
+                return absolute
+        return ""
+
+    images = []
+    videos = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            image_post = node.get("imagePost")
+            if isinstance(image_post, dict):
+                for item in image_post.get("images") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    image = item.get("imageURL") or item.get("image_url") or item.get("display_url")
+                    candidate = media_url(image)
+                    if candidate and candidate not in images:
+                        images.append(candidate)
+            for key in ("download_no_watermark_addr", "downloadAddr", "play_addr", "playAddr"):
+                candidate = media_url(node.get(key))
+                if candidate and candidate not in videos:
+                    videos.append(candidate)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(root)
+    formats = []
+    if videos:
+        formats.append({
+            "format_id": "tiktok-embedded-video",
+            "url": videos[0],
+            "ext": "mp4",
+            "vcodec": "unknown",
+            "acodec": "unknown",
+            "http_headers": {"Referer": page_url, "User-Agent": DESKTOP_CHROME_UA},
+        })
+    for index, image in enumerate(images):
+        formats.append({
+            "format_id": "tiktok-slide-" + str(index + 1),
+            "url": image,
+            "ext": "jpeg",
+            "vcodec": "none",
+            "acodec": "none",
+        })
+    return formats
 
 
 def _open_graph_media_fallback(url, opts):
@@ -135,18 +460,16 @@ def _open_graph_media_fallback(url, opts):
     host = (urlparse(str(url)).hostname or "").lower()
     if not any(host == h or host.endswith("." + h)
                for h in ("threads.net", "threads.com", "snapchat.com",
-                         "facebook.com", "fb.watch")):
+                         "facebook.com", "fb.watch", "tiktok.com", "instagram.com")):
         return None
     try:
         from curl_cffi import requests as curl_requests
         headers = dict(opts.get("http_headers") or {})
-        headers.setdefault("User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36")
+        headers.setdefault("User-Agent", DESKTOP_CHROME_UA)
         headers.setdefault("Accept", "text/html,application/xhtml+xml")
         response = curl_requests.get(
-            str(url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
-            timeout=20, allow_redirects=True)
+            str(url), headers=headers, cookies=_load_netscape_cookies(opts.get("cookiefile"), str(url)),
+            impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=20, allow_redirects=True)
         if response.status_code < 200 or response.status_code >= 300:
             return None
 
@@ -164,14 +487,53 @@ def _open_graph_media_fallback(url, opts):
                     self.values.setdefault(key, values.get("content", ""))
 
         parser = _MetadataParser()
-        parser.feed(response.text[:1024 * 1024])
+        page_html = response.text[:2 * 1024 * 1024]
+        parser.feed(page_html)
+        # Instagram carousel slide URLs are repeated in public post hydration JSON.
+        if "instagram.com" in host:
+            slide_urls = _extract_instagram_embedded_images(page_html)
+            if slide_urls:
+                return {
+                    "title": parser.values.get("og:title") or "Instagram media",
+                    "thumbnail": slide_urls[0],
+                    "formats": [{
+                        "format_id": "instagram-slide-" + str(index + 1),
+                        "url": image_url,
+                        "ext": "jpeg",
+                        "vcodec": "none",
+                        "acodec": "none",
+                    } for index, image_url in enumerate(slide_urls)],
+                    "_zyro_fallback": "curl_cffi_open_graph_image",
+                }
+        # TikTok image carousels and video URLs may be present in public hydration JSON.
+        if "tiktok.com" in host:
+            embedded = _extract_tiktok_embedded_media(page_html, response.url, allowed_hosts=(
+                "tiktokcdn.com", "tiktokcdn-us.com", "byteoversea.com",
+                "ibytedtos.com", "muscdn.com"))
+            if embedded:
+                return {
+                    "title": parser.values.get("og:title") or "TikTok media",
+                    "thumbnail": "",
+                    "formats": embedded,
+                    "_zyro_fallback": (
+                        "curl_cffi_open_graph_video"
+                        if any(item.get("vcodec") != "none" for item in embedded)
+                        else "curl_cffi_open_graph_image"
+                    ),
+                }
         allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
-                         "fbcdn.net", "cdninstagram.com", "fbsbx.com")
+                         "fbcdn.net", "cdninstagram.com", "fbsbx.com",
+                         "tiktokcdn.com", "tiktokcdn-us.com", "byteoversea.com",
+                         "ibytedtos.com", "muscdn.com")
         allowed_image = allowed_video
         video = (parser.values.get("og:video:secure_url")
                  or parser.values.get("og:video")
                  or parser.values.get("og:video:url")
                  or parser.values.get("twitter:player:stream") or "")
+        if not video and "snapchat.com" in host:
+            snap_match = re.search(r'"videoUrl"\s*:\s*"([^"]+)"', page_html)
+            if snap_match:
+                video = html_lib.unescape(snap_match.group(1)).replace("\\/", "/")
         if video:
             video_url = urljoin(response.url, video)
             video_host = (urlparse(video_url).hostname or "").lower()
@@ -227,21 +589,18 @@ def _open_graph_media_fallback(url, opts):
         print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
         return None
 
-def download_direct_media(media_url, output_path, page_url):
+def download_direct_media(media_url, output_path, page_url, cookiefile=None):
     """Download a page-derived OG media URL using the same Chrome curl_cffi transport."""
     from curl_cffi import requests as curl_requests
     headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
-        ),
+        "User-Agent": DESKTOP_CHROME_UA,
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": str(page_url),
     }
     response = curl_requests.get(
-        str(media_url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
-        timeout=45, allow_redirects=True, stream=True)
+        str(media_url), headers=headers, cookies=_load_netscape_cookies(cookiefile, str(media_url)),
+        impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=45, allow_redirects=True, stream=True)
     if response.status_code < 200 or response.status_code >= 300:
         raise RuntimeError("Direct media HTTP error " + str(response.status_code))
     content_type = (response.headers.get("content-type") or "").lower()
@@ -341,6 +700,13 @@ def _cli_to_opts(cli_flags):
                     if not name or not eq or not raw_value:
                         raise ValueError('Invalid extractor argument: ' + argument)
                     namespace_opts[name] = [raw_value]
+            elif key in ("retries", "fragment_retries", "extractor_retries"):
+                try:
+                    opts[key] = int(val)
+                except (TypeError, ValueError):
+                    raise ValueError("Retry options must be non-negative integers")
+                if opts[key] < 0:
+                    raise ValueError("Retry options must be non-negative integers")
             else:
                 opts[key] = val
             i += 2
@@ -387,8 +753,12 @@ def execute_debug(url, output_template, cli_flags,
     Like execute but forwards ALL yt-dlp log lines to log_callback.
     Use for debugging integration issues.
     """
-    opts = _cli_to_opts(cli_flags or [])
+    opts = normalize_ytdlp_options(_cli_to_opts(cli_flags or []))
     _apply_provider_impersonation(url, opts)
+    _apply_youtube_client_fallbacks(url, opts)
+    opts["retries"] = 0
+    opts["fragment_retries"] = 0
+    opts["extractor_retries"] = 0
     if output_template:
         opts['outtmpl'] = output_template
     if log_callback is not None:
@@ -411,7 +781,7 @@ def execute_debug(url, output_template, cli_flags,
                 except Exception:
                     pass
         opts['progress_hooks'] = [_hook]
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with _youtube_dl(opts) as ydl:
         return ydl.download([url])
 
 
@@ -437,24 +807,31 @@ def _apply_provider_impersonation(url, opts):
         from curl_cffi import requests as curl_requests  # noqa: F401
         from yt_dlp.networking._curlcffi import CurlCFFIRH
         from yt_dlp.networking.impersonate import ImpersonateTarget
-        target = ImpersonateTarget.from_str(DEFAULT_IMPERSONATE_TARGET)
-        if not any(
+        target = to_impersonate_target(DEFAULT_IMPERSONATE_TARGET)
+        if target is None or not any(
             target in supported_target
             for supported_target in CurlCFFIRH._SUPPORTED_IMPERSONATE_TARGET_MAP
         ):
             raise RuntimeError("Required curl_cffi target unavailable: " + DEFAULT_IMPERSONATE_TARGET)
-        opts["impersonate"] = [target]
+        opts["impersonate"] = target
         headers = dict(opts.get("http_headers") or {})
-        headers["User-Agent"] = (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
-        )
+        headers["User-Agent"] = DESKTOP_CHROME_UA
         headers.setdefault("Accept-Language", "en-US,en;q=0.9")
         if "instagram.com" in host:
             headers["Referer"] = "https://www.instagram.com/"
             headers["Origin"] = "https://www.instagram.com"
         elif any(domain in host for domain in ("youtube.com", "youtu.be", "googlevideo.com")):
             headers.setdefault("Referer", "https://www.youtube.com/")
+        elif "tiktok.com" in host:
+            headers.setdefault("Referer", "https://www.tiktok.com/")
+        elif "facebook.com" in host or "fb.watch" in host:
+            headers.setdefault("Referer", "https://www.facebook.com/")
+        elif "threads" in host:
+            headers.setdefault("Referer", "https://www.threads.com/")
+        elif "snapchat.com" in host:
+            headers.setdefault("Referer", "https://www.snapchat.com/")
+        elif "x.com" in host or "twitter.com" in host:
+            headers.setdefault("Referer", "https://x.com/")
         opts["http_headers"] = headers
         print(
             "ZYRO_IMPERSONATION active_request_handler=curl_cffi "
@@ -470,6 +847,9 @@ def _run(url, output_template, cli_flags, progress_callback):
     opts = _cli_to_opts(cli_flags or [])
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    opts["retries"] = 0
+    opts["fragment_retries"] = 0
+    opts["extractor_retries"] = 0
 
     if output_template:
         opts['outtmpl'] = output_template
@@ -488,5 +868,5 @@ def _run(url, output_template, cli_flags, progress_callback):
                     pass
         opts['progress_hooks'] = [_hook]
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with _youtube_dl(opts) as ydl:
         return ydl.download([url])

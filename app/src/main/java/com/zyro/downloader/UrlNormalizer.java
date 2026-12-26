@@ -78,8 +78,7 @@ public final class UrlNormalizer {
             URL parsed = new URL(url);
             String host = parsed.getHost().toLowerCase(Locale.US);
             String path = parsed.getPath().toLowerCase(Locale.US);
-            if ((host.equals("vm.tiktok.com") || host.equals("vt.tiktok.com"))
-                    && path.matches("/[a-z0-9]+/?")) return true;
+            if (host.endsWith(".tiktok.com") && path.matches("/[a-z0-9]+/?")) return true;
             return path.matches("/@[^/]+/video/\\d+/?")
                 || path.matches("/share/video/\\d+/?")
                 || path.matches("/t/[a-z0-9]+/?")
@@ -105,7 +104,7 @@ public final class UrlNormalizer {
             || isHostOrSubdomain(h, "tiktok.com") || h.equals("youtu.be")
             || h.equals("t.co") || h.equals("pin.it") || h.equals("dai.ly")
             || h.equals("1drv.ms") || isHostOrSubdomain(h, "threads.net")
-            || isHostOrSubdomain(h, "threads.com");
+            || isHostOrSubdomain(h, "threads.com") || isHostOrSubdomain(h, "snapchat.com");
     }
 
     private static boolean isHostOrSubdomain(String host, String domain) {

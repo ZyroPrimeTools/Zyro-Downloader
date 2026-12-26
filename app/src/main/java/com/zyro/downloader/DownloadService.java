@@ -373,73 +373,20 @@ public class DownloadService extends Service {
             CURRENT.remove();
             Db.Item cur = null;
             try { cur = db.getItem(id); } catch (Exception ignored) { }
-            int maxRetry = new Prefs(this).autoRetry();
-            boolean willRetry = cur != null && Db.FAILED.equals(cur.status) && control.retryable
-                && !control.pause && !control.cancel && attempt < maxRetry;
-            if (willRetry) {
-                cur.status = Db.QUEUED;
-                cur.error = "Retrying (" + (attempt + 1) + "/" + maxRetry + ")...";
-                cur.speed = 0;
-                db.update(cur);
-                notifyProgress(cur, "Retrying download", true);
-                final boolean waitForNetwork = control.waitForNetwork;
-                control.waitForNetwork = false;
-                if (slotTaken) running.decrementAndGet();
-                final long backoffMs = DownloadRetryPolicy.backoffMillis(attempt, control.retryDelayMs);
-                control.retryDelayMs = 0;
-                control.retryFuture = pool.submit(() -> {
-                    try { Thread.sleep(backoffMs); }
-                    catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-                    if (waitForNetwork && !control.pause && !control.cancel) {
-                        Db.Item waiting = db.getItem(id);
-                        if (waiting != null) {
-                            waiting.status = Db.QUEUED;
-                            waiting.error = "Waiting for internet. This download will retry when a validated connection returns.";
-                            db.update(waiting);
-                            notifyProgress(waiting, "Waiting for internet", true);
-                        }
-                        boolean connected = false;
-                        try {
-                            connected = NetworkDiagnostics.awaitValidated(this,
-                                () -> control.pause || control.cancel, 10L * 60L * 1000L);
-                        } catch (InterruptedException e) {
-                            Thread.currentThread().interrupt();
-                        }
-                        if (!connected && !control.pause && !control.cancel) {
-                            Db.Item failed = db.getItem(id);
-                            if (failed != null) {
-                                fail(failed, "Internet is still unavailable. Reconnect, then tap Retry.", false);
-                                alert(failed, "Download failed", failed.filename);
-                            }
-                            CONTROLS.remove(id);
-                            if (CONTROLS.isEmpty()) { stopForeground(true); stopSelf(); }
-                            return;
-                        }
-                    }
-                    if (control.pause || control.cancel) {
-                        finishStopped(id, control);
-                        CONTROLS.remove(id);
-                        if (CONTROLS.isEmpty()) { stopForeground(true); stopSelf(); }
-                    } else {
-                        runDownloadAttempt(id, control, attempt + 1, false);
-                    }
-                });
-            } else {
-                if (cur != null && Db.FAILED.equals(cur.status)) {
-                    alert(cur, "Download failed", cur.filename);
-                } else if (cur != null && Db.PAUSED.equals(cur.status)) {
-                    alert(cur, "Download paused", cur.filename);
-                }
-                CONTROLS.remove(id);
-                if (slotTaken) running.decrementAndGet();
-                if (CONTROLS.isEmpty()) {
-                    stopForeground(true);
-                    stopSelf();
-                }
+            if (cur != null && Db.FAILED.equals(cur.status)) {
+                alert(cur, "Download failed", cur.filename);
+            } else if (cur != null && Db.PAUSED.equals(cur.status)) {
+                alert(cur, "Download paused", cur.filename);
+            }
+            // A failed job is terminal until the user explicitly taps Retry.
+            CONTROLS.remove(id);
+            if (slotTaken) running.decrementAndGet();
+            if (CONTROLS.isEmpty()) {
+                stopForeground(true);
+                stopSelf();
             }
         }
     }
-
 
     /** Online platform download: audio-only uses the selected audio source format directly. */
     private void downloadPlatform(Db.Item it, Control control) throws Exception {
@@ -868,7 +815,7 @@ public class DownloadService extends Service {
         it.error = message;
         it.speed = 0;
         Db.get(this).update(it);
-        // The failure alert is sent once, after automatic retries are done.
+        // Failure is terminal here; the user explicitly starts any subsequent retry.
     }
 
     /** Copies the finished file into the custom folder, or Download/Zyro/... via MediaStore. */

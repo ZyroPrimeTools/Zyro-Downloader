@@ -5,6 +5,7 @@ import com.zyro.downloader.LinkLogic;
 import com.zyro.downloader.UrlNormalizer;
 import com.zyro.downloader.ProviderResolver;
 import com.zyro.downloader.DownloadErrorMapper;
+import com.zyro.downloader.DownloadLimitPolicy;
 import com.zyro.downloader.YtDlpOptionPolicy;
 
 import java.util.Arrays;
@@ -90,8 +91,24 @@ public class LinkLogicTest {
             UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/share/video/12345/"), true);
         check("TikTok short vm route is recognized as media route",
             UrlNormalizer.isTikTokMediaUrl("https://vm.tiktok.com/ZM123/"), true);
+        check("TikTok short vt route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://vt.tiktok.com/ZM123/"), true);
+        check("TikTok mobile m short route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://m.tiktok.com/ZM123/"), true);
+        check("TikTok t subdomain short route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://t.tiktok.com/ZM123/"), true);
+        check("TikTok /t/ short route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/t/ZM123/"), true);
         check("TikTok home redirect is not a media URL",
             UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/?_r=1"), false);
+        check("Snapchat platform recognized",
+            LinkLogic.platformName("https://www.snapchat.com/spotlight/abc"), "Snapchat");
+        check("Snapchat short links require redirect resolution",
+            UrlNormalizer.needsRedirectResolution("https://shortt.snapchat.com/abc"), true);
+        check("Snapchat redirect stays on Snapchat",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://shortt.snapchat.com/abc",
+                "https://www.snapchat.com/spotlight/abc"), true);
 
         DownloadErrorMapper.Mapped facebookBlocked = DownloadErrorMapper.map(
             "ERROR: [facebook] 123: No video found. This post may require logging in.");
@@ -159,6 +176,20 @@ public class LinkLogicTest {
         check("format size mb", LinkLogic.formatSize(5_242_880), "5.0 MB");
         check("format size unknown", LinkLogic.formatSize(-1), "Unknown size");
         check("format duration", LinkLogic.formatDuration(125_000), "2:05");
+        check("download limit validates positive lower bound", DownloadLimitPolicy.validate(1), 1);
+        check("download limit validates upper bound", DownloadLimitPolicy.validate(100), 100);
+        check("legacy unlimited preference migrates to finite maximum",
+            DownloadLimitPolicy.migrate(-1, -1), 100);
+        check("invalid persisted zero limit migrates to safe default",
+            DownloadLimitPolicy.migrate(0, -1), 2);
+        boolean invalidLimitRejected = false;
+        try { DownloadLimitPolicy.validate(0); }
+        catch (IllegalArgumentException expected) { invalidLimitRejected = true; }
+        check("zero download limit rejected", invalidLimitRejected, true);
+        invalidLimitRejected = false;
+        try { DownloadLimitPolicy.validate(101); }
+        catch (IllegalArgumentException expected) { invalidLimitRejected = true; }
+        check("over-limit download concurrency rejected", invalidLimitRejected, true);
         check("folder video", LinkLogic.folderForKind(LinkLogic.VIDEO), "Download/Zyro/Videos");
         check("folder audio", LinkLogic.folderForKind(LinkLogic.AUDIO), "Download/Zyro/Audio");
 

@@ -11,7 +11,7 @@ public final class Prefs {
     /** Sentinel for "no limit": every queued download may run at once. */
     public static final int LIMIT_UNLIMITED = -1;
     /** Highest numeric custom value accepted by the dialog. */
-    public static final int MAX_CUSTOM_LIMIT = 100;
+    public static final int MAX_CUSTOM_LIMIT = DownloadLimitPolicy.MAX_LIMIT;
 
     private final SharedPreferences sp;
 
@@ -36,25 +36,18 @@ public final class Prefs {
      * old cap are now honoured up to {@link #MAX_CUSTOM_LIMIT}.
      */
     public int concurrentLimit() {
-        int v = sp.getInt("concurrent", 2);
-        if (v == LIMIT_UNLIMITED || v == Integer.MAX_VALUE) return LIMIT_UNLIMITED;
-        if (v < 1) return 1;
-        return Math.min(MAX_CUSTOM_LIMIT, v);
+        int value = sp.getInt("concurrent", DownloadLimitPolicy.DEFAULT_LIMIT);
+        return DownloadLimitPolicy.migrate(value, LIMIT_UNLIMITED);
     }
-    public boolean isUnlimited() { return concurrentLimit() == LIMIT_UNLIMITED; }
-    public void setConcurrentLimit(int v) {
-        int stored;
-        if (v == LIMIT_UNLIMITED || v == Integer.MAX_VALUE) stored = LIMIT_UNLIMITED;
-        else stored = Math.max(1, Math.min(MAX_CUSTOM_LIMIT, v));
-        sp.edit().putInt("concurrent", stored).apply();
+    /** Unlimited is retired; old saved values migrate to the finite maximum. */
+    public boolean isUnlimited() { return false; }
+    public void setConcurrentLimit(int value) {
+        sp.edit().putInt("concurrent", DownloadLimitPolicy.validate(value)).apply();
     }
     public void setUnlimited(boolean unlimited) {
-        sp.edit().putInt("concurrent", unlimited ? LIMIT_UNLIMITED : 2).apply();
+        if (unlimited) setConcurrentLimit(DownloadLimitPolicy.MAX_LIMIT);
     }
-    /** Short label for settings UI: "Unlimited" or the number. */
-    public String concurrentLimitLabel() {
-        return isUnlimited() ? "Unlimited" : String.valueOf(concurrentLimit());
-    }
+    public String concurrentLimitLabel() { return String.valueOf(concurrentLimit()); }
 
     public boolean wifiOnly() { return sp.getBoolean("wifi_only", false); }
     public void setWifiOnly(boolean v) { sp.edit().putBoolean("wifi_only", v).apply(); }
@@ -68,9 +61,9 @@ public final class Prefs {
     public boolean pausedAlerts() { return sp.getBoolean("paused_alerts", false); }
     public void setPausedAlerts(boolean v) { sp.edit().putBoolean("paused_alerts", v).apply(); }
 
-    /** Exactly three automatic recovery attempts for retryable transient failures. */
-    public int autoRetry() { return 3; }
-    public void setAutoRetry(int v) { /* Retry policy is fixed at three attempts. */ }
+    /** Automatic retries are disabled; users explicitly invoke Retry. */
+    public int autoRetry() { return 0; }
+    public void setAutoRetry(int v) { /* Manual retry only. */ }
 
     /** Keep downloading when the app screen is closed. */
     public boolean backgroundDownloads() { return sp.getBoolean("background", true); }

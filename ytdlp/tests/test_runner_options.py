@@ -5,12 +5,256 @@ from pathlib import Path
 
 # The runner module only needs yt_dlp when its public execute functions are called.
 # Stub it so option parsing can be tested on the CI host without Android/Chaquopy.
-sys.modules.setdefault("yt_dlp", types.SimpleNamespace(YoutubeDL=object))
+
+yt_dlp_stub = types.ModuleType("yt_dlp")
+yt_dlp_stub.__path__ = []
+class FakeYoutubeDL:
+    def __init__(self, options):
+        self.options = options
+yt_dlp_stub.YoutubeDL = FakeYoutubeDL
+networking_stub = types.ModuleType("yt_dlp.networking")
+networking_stub.__path__ = []
+impersonate_stub = types.ModuleType("yt_dlp.networking.impersonate")
+class FakeImpersonateTarget:
+    def __init__(self, value):
+        self.value = value
+    @classmethod
+    def from_str(cls, value):
+        if value == "invalid":
+            raise ValueError("invalid target")
+        return cls(value)
+impersonate_stub.ImpersonateTarget = FakeImpersonateTarget
+sys.modules["yt_dlp"] = yt_dlp_stub
+sys.modules["yt_dlp.networking"] = networking_stub
+sys.modules["yt_dlp.networking.impersonate"] = impersonate_stub
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "main" / "python"))
 import ytdlp_runner
 
 
 class RunnerOptionsTest(unittest.TestCase):
+
+    def test_impersonate_string_is_converted_to_object_before_youtubedl(self):
+        options = ytdlp_runner.normalize_ytdlp_options({"impersonate": "CHROME-152"})
+        self.assertIsInstance(options["impersonate"], FakeImpersonateTarget)
+        self.assertEqual(options["impersonate"].value, "chrome-152")
+        ydl = ytdlp_runner._youtube_dl({"impersonate": "chrome-152"})
+        self.assertIsInstance(ydl.options["impersonate"], FakeImpersonateTarget)
+
+    def test_impersonate_invalid_value_falls_back_to_supported_default_object(self):
+        target = ytdlp_runner.to_impersonate_target("invalid")
+        self.assertIsInstance(target, FakeImpersonateTarget)
+        self.assertEqual(target.value, "chrome-152")
+
+    def test_bridge_option_types_are_validated_and_normalized(self):
+        options = ytdlp_runner.normalize_ytdlp_options({
+            "http_headers": {"User-Agent": 123},
+            "extractor_args": {"youtube": {"player_client": "default"}},
+            "js_runtimes": {"quickjs": "/data/local/tmp/qjs"},
+        })
+        self.assertEqual(options["http_headers"]["User-Agent"], "123")
+        self.assertEqual(options["extractor_args"]["youtube"]["player_client"], ["default"])
+        self.assertEqual(options["js_runtimes"]["quickjs"], {"path": "/data/local/tmp/qjs"})
+
+    def test_invalid_bridge_container_type_is_rejected(self):
+        with self.assertRaisesRegex(TypeError, "http_headers must be a dict"):
+            ytdlp_runner.normalize_ytdlp_options({"http_headers": "User-Agent:bad"})
+
+
+    def test_retry_options_are_integer_and_default_to_single_attempt(self):
+        options = ytdlp_runner.normalize_ytdlp_options({})
+        self.assertEqual(options["retries"], 0)
+        self.assertEqual(options["fragment_retries"], 0)
+        self.assertEqual(options["extractor_retries"], 0)
+        parsed = ytdlp_runner._cli_to_opts([
+            "--retries", "0", "--fragment-retries", "0", "--extractor-retries", "0"
+        ])
+        self.assertEqual(parsed["retries"], 0)
+        self.assertIsInstance(parsed["retries"], int)
+
+    def test_negative_retry_count_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "non-negative integers"):
+            ytdlp_runner._cli_to_opts(["--retries", "-1"])
+
+
+    def test_youtube_clients_exclude_android_sdkless(self):
+        options = {}
+        ytdlp_runner._apply_youtube_client_fallbacks("https://youtu.be/example", options)
+        clients = options["extractor_args"]["youtube"]["player_client"]
+        self.assertIn("default", clients)
+        self.assertIn("-android_sdkless", clients)
+        self.assertIn("android_vr", clients)
+        self.assertIn("web_safari", clients)
+        self.assertIn("ios", clients)
+
+    def test_netscape_cookie_fallback_parser_reads_values_without_logging(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as cookies:
+            cookies.write("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\tsessionid\tprivate-value\n")
+            path = cookies.name
+        try:
+            parsed = ytdlp_runner._load_netscape_cookies(path)
+            self.assertEqual(parsed, {"sessionid": "private-value"})
+        finally:
+            import os
+            os.unlink(path)
+
+
+
+    def test_curl_fallback_cookie_parser_scopes_cookies_to_request_domain(self):
+        import tempfile
+        import os
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as cookies:
+            cookies.write("# Netscape HTTP Cookie File\n.tiktok.com\tTRUE\t/\tTRUE\t0\ttt_session\tprivate-tt\n.tikwm.com\tTRUE\t/\tTRUE\t0\tthird_party\tpublic-value\n")
+            path = cookies.name
+        try:
+            parsed = ytdlp_runner._load_netscape_cookies(path, "https://cdn.tikwm.com/video.mp4")
+            self.assertEqual(parsed, {"third_party": "public-value"})
+        finally:
+            os.unlink(path)
+
+    def test_tiktok_hydration_fallback_extracts_video_and_all_slides(self):
+        page = (
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+            '{"scope":{"video":{"download_no_watermark_addr":{"url_list":["https://v16.tiktokcdn.com/video.mp4"]}},'
+            '"imagePost":{"images":[{"imageURL":{"urlList":["https://p16.tiktokcdn.com/slide1.jpeg"]}},'
+            '{"imageURL":{"urlList":["https://p16.tiktokcdn.com/slide2.jpeg"]}}]}}}'
+            '</script>'
+        )
+        formats = ytdlp_runner._extract_tiktok_embedded_media(
+            page, "https://www.tiktok.com/@user/video/1", ("tiktokcdn.com",)
+        )
+        self.assertEqual(len(formats), 3)
+        self.assertEqual(formats[0]["format_id"], "tiktok-embedded-video")
+        self.assertEqual(formats[1]["format_id"], "tiktok-slide-1")
+        self.assertEqual(formats[2]["format_id"], "tiktok-slide-2")
+
+    def test_tiktok_hydration_fallback_rejects_untrusted_media_hosts(self):
+        page = (
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">'
+            '{"imagePost":{"images":[{"imageURL":{"urlList":["https://evil.example/image.jpg"]}}]}}'
+            '</script>'
+        )
+        formats = ytdlp_runner._extract_tiktok_embedded_media(
+            page, "https://www.tiktok.com/@user/photo/1", ("tiktokcdn.com",)
+        )
+        self.assertEqual(formats, [])
+
+
+    def test_tikwm_fallback_parses_hd_video_and_all_images(self):
+        info = ytdlp_runner._tikwm_response_to_info({
+            "code": 0,
+            "data": {
+                "id": "123",
+                "title": "sample",
+                "hdplay": "https://v16.tiktokcdn.com/video.mp4",
+                "hd_size": 123456,
+                "music": "https://p16.tiktokcdn.com/audio.mp3",
+                "music_size": 23456,
+                "images": [
+                    "https://p16.tiktokcdn.com/slide1.jpeg",
+                    "https://p16.tiktokcdn.com/slide2.jpeg",
+                ],
+            },
+        }, "https://www.tiktok.com/@user/video/123")
+        self.assertEqual(info["_zyro_fallback"], "tikwm_api")
+        self.assertEqual(len(info["formats"]), 4)
+        self.assertEqual(info["formats"][0]["filesize"], 123456)
+        self.assertEqual(info["formats"][1]["format_id"], "tikwm-audio")
+        self.assertEqual(info["formats"][3]["format_id"], "tikwm-slide-2")
+
+    def test_tikwm_fallback_rejects_nonzero_code_and_untrusted_hosts(self):
+        self.assertIsNone(ytdlp_runner._tikwm_response_to_info({"code": -1}, "https://www.tiktok.com/"))
+        info = ytdlp_runner._tikwm_response_to_info({
+            "code": 0, "data": {"play": "https://evil.example/video.mp4"}
+        }, "https://www.tiktok.com/")
+        self.assertIsNone(info)
+
+
+    def test_tikwm_manual_retry_refreshes_selected_format_url(self):
+        original = ytdlp_runner._tikwm_fallback
+        try:
+            ytdlp_runner._tikwm_fallback = lambda url: {
+                "formats": [
+                    {"format_id": "tikwm-hd", "url": "https://cdn.tiktokcdn.com/fresh.mp4"},
+                    {"format_id": "tikwm-audio", "url": "https://cdn.tiktokcdn.com/fresh.mp3"},
+                ]
+            }
+            self.assertEqual(
+                ytdlp_runner.refresh_tikwm_media_url("https://www.tiktok.com/@user/video/1", "tikwm-audio"),
+                "https://cdn.tiktokcdn.com/fresh.mp3",
+            )
+            self.assertEqual(
+                ytdlp_runner.refresh_tikwm_media_url("https://www.tiktok.com/@user/video/1", "missing"),
+                "",
+            )
+        finally:
+            ytdlp_runner._tikwm_fallback = original
+
+
+    def test_instagram_carousel_embedded_display_urls_are_all_extracted(self):
+        page = (
+            '{"carousel_media":[{"display_url":"https:\\/\\/scontent.cdninstagram.com\\/one.jpg"},'
+            '{"display_url":"https:\\/\\/scontent.cdninstagram.com\\/two.jpg"}]}'
+        )
+        images = ytdlp_runner._extract_instagram_embedded_images(page)
+        self.assertEqual(len(images), 2)
+        self.assertTrue(images[0].endswith("/one.jpg"))
+        self.assertTrue(images[1].endswith("/two.jpg"))
+
+    def test_instagram_embedded_image_host_is_allowlisted(self):
+        images = ytdlp_runner._extract_instagram_embedded_images(
+            '{"display_url":"https://evil.example/fake.jpg"}'
+        )
+        self.assertEqual(images, [])
+
+
+    def test_android_download_service_has_no_background_retry_loop(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertNotIn("Retrying (", source)
+        self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", source)
+
+
+    def test_about_branding_uses_only_zak_developer_label(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("Z - A - K", source)
+        self.assertNotIn("Zahid Ali Achakzai", source)
+        self.assertNotIn("Zayed Ali Achakzai", source)
+
+    def test_battery_optimization_state_and_request_intent_are_present(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("onResume()", source)
+        self.assertIn("isIgnoringBatteryOptimizations", source)
+        self.assertIn("ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", source)
+        self.assertIn("ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS", source)
+
+
+    def test_settings_debug_report_has_local_copy_save_and_traceback_frames(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        activity = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        report = (root / "app/src/main/java/com/zyro/downloader/DebugReport.java").read_text(encoding="utf-8")
+        self.assertIn("Create Debug Report", activity)
+        self.assertIn("Copy JSON", activity)
+        self.assertIn("Save JSON", activity)
+        self.assertIn("traceback_frames", report)
+        self.assertIn("exception_type", report)
+        self.assertIn("exception_module", report)
+
+    def test_download_limit_ui_has_numeric_input_and_no_unlimited_choice(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        activity = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("TYPE_CLASS_NUMBER", activity)
+        self.assertIn("Choose a positive whole number from 1 to 100", activity)
+        self.assertNotIn("Unlimited", activity)
+        self.assertNotIn("unlimited", activity)
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
