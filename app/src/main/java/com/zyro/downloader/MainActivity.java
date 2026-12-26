@@ -2583,7 +2583,7 @@ public class MainActivity extends Activity {
                     prefs.setConcurrentLimit(value);
                     show(SETTINGS);
                 } catch (NumberFormatException e) {
-                    toast("Enter a value from 1 to 100, or type: unlimited.");
+                    toast("Enter a whole number from 1 to 100.");
                 }
             }).show();
     }
