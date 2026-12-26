@@ -8,6 +8,7 @@ import re
 import html as html_lib
 import platform
 import shutil
+import subprocess
 import traceback
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -315,6 +316,16 @@ def runtime_diagnostics():
     }
     curl_ok = bool(result.get("curl_cffi_available") and result.get("curl_cffi_native_loaded")
                    and result.get("curl_cffi_handler_registered"))
+    qjs_smoke_test = False
+    if binary_paths["qjs"] and os.path.isfile(binary_paths["qjs"]) and os.access(binary_paths["qjs"], os.X_OK):
+        try:
+            smoke = subprocess.run([binary_paths["qjs"], "-e", "1+1"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   timeout=5, check=False)
+            qjs_smoke_test = smoke.returncode == 0
+        except Exception as smoke_error:
+            result["qjs_smoke_error"] = smoke_error.__class__.__name__
+    result["qjs_smoke_test"] = qjs_smoke_test
     result["qjs_path"] = binary_paths["qjs"]
     result["ffmpeg_path"] = binary_paths["ffmpeg"]
     result["ffprobe_path"] = binary_paths["ffprobe"]
@@ -324,7 +335,7 @@ def runtime_diagnostics():
         "yt_dlp": {"status": "PASS" if result["yt_dlp_version"] and not result["yt_dlp_version"].startswith("unavailable") else "FAIL",
                    "version": result["yt_dlp_version"]},
         "curl_cffi": {"status": "PASS" if curl_ok else "FAIL", "version": result["curl_cffi_version"]},
-        "qjs": {"status": "PASS" if binary_paths["qjs"] and os.path.isfile(binary_paths["qjs"]) and os.access(binary_paths["qjs"], os.X_OK) else "FAIL",
+        "qjs": {"status": "PASS" if qjs_smoke_test else "FAIL",
                 "path": binary_paths["qjs"]},
         "ffmpeg": {"status": "PASS" if binary_paths["ffmpeg"] else "NOT_ON_PATH", "path": binary_paths["ffmpeg"]},
         "ffprobe": {"status": "PASS" if binary_paths["ffprobe"] else "NOT_ON_PATH", "path": binary_paths["ffprobe"]},

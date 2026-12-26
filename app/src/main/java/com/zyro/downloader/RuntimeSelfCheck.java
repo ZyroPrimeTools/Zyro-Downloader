@@ -84,7 +84,7 @@ public final class RuntimeSelfCheck {
         }
 
         String qjsPath = runtime.optString("qjs_path", "");
-        boolean qjsReady = !qjsPath.isEmpty() && new File(qjsPath).isFile() && new File(qjsPath).canExecute();
+        boolean qjsReady = runtime.optBoolean("qjs_smoke_test") && !qjsPath.isEmpty() && new File(qjsPath).isFile() && new File(qjsPath).canExecute();
         if (!checks.has("qjs")) put(checks, "qjs", qjsReady ? "PASS" : "FAIL",
             qjsReady ? qjsPath : "qjs executable not found");
 
@@ -139,6 +139,7 @@ public final class RuntimeSelfCheck {
             versions.put("yt_dlp_ejs", runtime.optString("yt_dlp_ejs_version", "unknown"));
             versions.put("js_runtime", runtime.optString("js_runtime", "unavailable"));
             versions.put("qjs_path", qjsPath.isEmpty() ? "not found" : qjsPath);
+            versions.put("qjs_smoke_test", runtime.optBoolean("qjs_smoke_test"));
             report.put("versions", versions);
         } catch (Exception ignored) { }
         return report;

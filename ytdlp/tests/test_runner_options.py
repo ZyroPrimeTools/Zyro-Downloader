@@ -320,6 +320,7 @@ class RunnerOptionsTest(unittest.TestCase):
             report = ytdlp_runner.runtime_diagnostics()
             self.assertEqual(report["qjs_path"], qjs_path)
             self.assertEqual(report["runtime_components"]["qjs"]["status"], "PASS")
+            self.assertTrue(report["qjs_smoke_test"])
         finally:
             if previous is None:
                 os.environ.pop("ZYRO_QJS_PATH", None)
