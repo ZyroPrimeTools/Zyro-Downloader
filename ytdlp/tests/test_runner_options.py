@@ -379,7 +379,7 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("AndroidKeyStore", manager)
         self.assertIn("AES/GCM/NoPadding", manager)
         self.assertIn("STORE + \".tmp\"", manager)
-        self.assertIn("CookieManager.getCookie", manager)
+        self.assertIn("manager.getCookie", manager)
         self.assertIn("materializeCookieFile", manager)
         self.assertIn("PlatformSessionManager.materializeCookieFile", engine)
         self.assertIn("PlatformSessionManager.clear(context)", engine)
