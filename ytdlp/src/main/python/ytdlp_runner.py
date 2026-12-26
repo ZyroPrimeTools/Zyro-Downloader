@@ -420,6 +420,7 @@ def _tikwm_response_to_info(payload, page_url):
             "acodec": "none",
             "filesize": int(data.get("hd_size") or data.get("size") or 0) or None,
             "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
+            "no_watermark": True,
         })
     audio = safe_url(data.get("music") or "")
     if audio:
@@ -682,6 +683,9 @@ def _microlink_fallback(url):
             "provider": "microlink", "http_status": int(response.status_code),
             "outcome": "response" if response.status_code == 200 else "http_error",
         })
+        if response.status_code == 429:
+            _LAST_FALLBACK_ATTEMPTS[-1]["outcome"] = "rate_limited_skipped"
+            return None
         if response.status_code != 200:
             return None
         return _microlink_response_to_info(response.json(), str(url))
@@ -1036,18 +1040,19 @@ def _format_quality_label(item):
 
 def _provider_fallback_info(original_url, cookiefile=None):
     from provider_adapters import extract_provider_media
-    fallback = extract_provider_media(original_url, cookiefile)
+    host = (urlparse(str(original_url)).hostname or "").lower()
+    fallback = None
+    if "tiktok.com" in host:
+        # Prefer the provider's explicitly no-watermark play/hdplay URL before generic page metadata.
+        fallback = _tikwm_fallback(original_url)
+    if fallback is None:
+        fallback = extract_provider_media(original_url, cookiefile)
     if fallback is None:
         fallback = _open_graph_media_fallback(original_url, {
             "http_headers": {"User-Agent": DESKTOP_CHROME_UA},
             "impersonate": DEFAULT_IMPERSONATE_TARGET,
             "cookiefile": cookiefile,
         })
-    host = (urlparse(str(original_url)).hostname or "").lower()
-    if "tiktok.com" in host:
-        tikwm = _tikwm_fallback(original_url)
-        if tikwm is not None:
-            fallback = tikwm
     if fallback is None:
         fallback = _microlink_fallback(original_url)
     return fallback
@@ -1139,6 +1144,13 @@ def resolve_fresh_download(platform, original_url, selected_format_descriptor_js
         wanted_container = str(descriptor.get("container") or "").lower()
         wanted_watermark = descriptor.get("no_watermark")
         wanted_hd = descriptor.get("hd")
+        # On TikTok/Snapchat, explicitly clean formats outrank stale format IDs.
+        host = (urlparse(str(original_url)).hostname or "").lower()
+        if any(host == domain or host.endswith("." + domain)
+               for domain in ("tiktok.com", "snapchat.com")):
+            clean_candidates = [item for item in formats if item.get("no_watermark") is True]
+            if clean_candidates:
+                formats = clean_candidates
 
         def provider_of(item):
             return str(item.get("provider") or fallback.get("_zyro_provider")
