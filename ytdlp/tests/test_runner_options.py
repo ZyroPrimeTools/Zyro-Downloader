@@ -233,6 +233,28 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", source)
         self.assertIn("ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS", source)
 
+
+    def test_settings_debug_report_has_local_copy_save_and_traceback_frames(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        activity = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        report = (root / "app/src/main/java/com/zyro/downloader/DebugReport.java").read_text(encoding="utf-8")
+        self.assertIn("Create Debug Report", activity)
+        self.assertIn("Copy JSON", activity)
+        self.assertIn("Save JSON", activity)
+        self.assertIn("traceback_frames", report)
+        self.assertIn("exception_type", report)
+        self.assertIn("exception_module", report)
+
+    def test_download_limit_ui_has_numeric_input_and_no_unlimited_choice(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        activity = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("TYPE_CLASS_NUMBER", activity)
+        self.assertIn("Choose a positive whole number from 1 to 100", activity)
+        self.assertNotIn("Unlimited", activity)
+        self.assertNotIn("unlimited", activity)
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
