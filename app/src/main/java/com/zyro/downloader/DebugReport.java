@@ -51,6 +51,8 @@ public final class DebugReport {
                 JSONObject pythonDiagnostics = new JSONObject(YtDlpMediaEngine.lastPythonDiagnosticsJson);
                 report.put("extraction_stage", pythonDiagnostics.optString("extraction_stage", "unknown"));
                 report.put("final_failure_reason", safe(pythonDiagnostics.optString("final_failure_reason", "")));
+                JSONArray attempts = pythonDiagnostics.optJSONArray("fallback_attempts");
+                if (attempts != null) report.put("fallback_attempts", attempts);
                 JSONArray pythonFrames = pythonDiagnostics.optJSONArray("python_traceback_frames");
                 report.put("python_traceback_frames", pythonFrames == null ? new JSONArray() : pythonFrames);
             } catch (Exception ignored) {

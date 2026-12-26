@@ -15,6 +15,7 @@ import yt_dlp
 DEFAULT_IMPERSONATE_TARGET = "chrome-152"
 _CURL_PREFERENCE_INSTALLED = False
 _LAST_ERROR_DIAGNOSTICS = {}
+_LAST_FALLBACK_ATTEMPTS = []
 DESKTOP_CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
@@ -160,6 +161,7 @@ def _capture_python_exception(exc, stage, url=""):
         "extraction_stage": str(stage),
         "final_failure_reason": _sanitize_exception_message(exc),
         "python_traceback_frames": frames[-40:],
+        "fallback_attempts": list(_LAST_FALLBACK_ATTEMPTS),
         "outcome": "failed",
     }
     return _LAST_ERROR_DIAGNOSTICS
@@ -292,6 +294,8 @@ def _apply_youtube_client_fallbacks(url, opts):
 
 def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
+    global _LAST_FALLBACK_ATTEMPTS
+    _LAST_FALLBACK_ATTEMPTS = []
     opts = normalize_ytdlp_options(options)
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
@@ -312,6 +316,8 @@ def extract_metadata_json(url, options):
                     tikwm = _tikwm_fallback(url)
                     if tikwm is not None:
                         fallback = tikwm
+                if fallback is None:
+                    fallback = _microlink_fallback(url)
                 if fallback is not None:
                     return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
@@ -322,9 +328,13 @@ def extract_metadata_json(url, options):
             tikwm = _tikwm_fallback(url)
             if tikwm is not None:
                 fallback = tikwm
+        if fallback is None:
+            fallback = _microlink_fallback(url)
         if fallback is not None:
+            _LAST_ERROR_DIAGNOSTICS["fallback_attempts"] = list(_LAST_FALLBACK_ATTEMPTS)
             _LAST_ERROR_DIAGNOSTICS["outcome"] = "fallback_metadata_success"
             return json.dumps(fallback, sort_keys=True)
+        _LAST_ERROR_DIAGNOSTICS["fallback_attempts"] = list(_LAST_FALLBACK_ATTEMPTS)
         raise
 
 
@@ -553,6 +563,87 @@ def _extract_tiktok_embedded_media(page_html, page_url, allowed_hosts):
             "acodec": "none",
         })
     return formats
+
+
+def _microlink_response_to_info(payload, page_url):
+    """Convert Microlink's public metadata response into validated downloadable formats."""
+    if not isinstance(payload, dict) or payload.get("status") not in (None, "success"):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+
+    def safe_media_url(value):
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        absolute = urljoin(page_url, html_lib.unescape(value.strip()))
+        parsed = urlparse(absolute)
+        return absolute if parsed.scheme == "https" and parsed.hostname else ""
+
+    def positive_size(value):
+        try:
+            number = int(float(value))
+            return number if number > 0 else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    formats = []
+    video = data.get("video") if isinstance(data.get("video"), dict) else {}
+    video_url = safe_media_url(video.get("url"))
+    if video_url:
+        leaf = urlparse(video_url).path.rsplit("/", 1)[-1]
+        ext = leaf.rsplit(".", 1)[-1].lower() if "." in leaf else "mp4"
+        formats.append({
+            "format_id": "microlink-video", "url": video_url, "ext": ext,
+            "vcodec": "unknown", "acodec": "unknown",
+            "filesize": positive_size(video.get("size")),
+            "width": positive_size(video.get("width")),
+            "height": positive_size(video.get("height")),
+            "http_headers": {"Referer": page_url, "User-Agent": DESKTOP_CHROME_UA},
+        })
+    image = data.get("image") if isinstance(data.get("image"), dict) else {}
+    image_url = safe_media_url(image.get("url"))
+    if image_url:
+        leaf = urlparse(image_url).path.rsplit("/", 1)[-1]
+        ext = leaf.rsplit(".", 1)[-1].lower() if "." in leaf else "jpg"
+        formats.append({
+            "format_id": "microlink-image", "url": image_url, "ext": ext,
+            "vcodec": "none", "acodec": "none",
+        })
+    if not formats:
+        return None
+    return {
+        "id": "microlink", "title": str(data.get("title") or "Media"),
+        "duration": video.get("duration") or 0,
+        "thumbnail": image_url, "formats": formats,
+        "_zyro_fallback": "microlink_api",
+    }
+
+
+def _microlink_fallback(url):
+    """One bounded public Microlink lookup; no credentials or imported cookies are sent."""
+    try:
+        from curl_cffi import requests as curl_requests
+        response = curl_requests.get(
+            "https://api.microlink.io/",
+            params={"url": str(url), "video": "true"},
+            headers={"User-Agent": DESKTOP_CHROME_UA, "Accept": "application/json"},
+            impersonate=DEFAULT_IMPERSONATE_TARGET,
+            timeout=18, allow_redirects=True,
+        )
+        _LAST_FALLBACK_ATTEMPTS.append({
+            "provider": "microlink", "http_status": int(response.status_code),
+            "outcome": "response" if response.status_code == 200 else "http_error",
+        })
+        if response.status_code != 200:
+            return None
+        return _microlink_response_to_info(response.json(), str(url))
+    except Exception as exc:
+        _LAST_FALLBACK_ATTEMPTS.append({
+            "provider": "microlink", "http_status": "unknown",
+            "outcome": type(exc).__name__,
+        })
+        return None
 
 
 def _open_graph_media_fallback(url, opts):

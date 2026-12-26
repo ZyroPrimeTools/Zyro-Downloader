@@ -162,6 +162,30 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertEqual(info["formats"][1]["format_id"], "tikwm-audio")
         self.assertEqual(info["formats"][3]["format_id"], "tikwm-slide-2")
 
+    def test_microlink_response_extracts_video_and_image_metadata(self):
+        info = ytdlp_runner._microlink_response_to_info({
+            "status": "success",
+            "data": {
+                "title": "Example",
+                "video": {"url": "https://cdn.example/video.mp4", "size": 12345,
+                          "duration": 12, "width": 640, "height": 360},
+                "image": {"url": "https://cdn.example/cover.jpg"},
+            },
+        }, "https://example.com/post")
+        self.assertEqual(info["_zyro_fallback"], "microlink_api")
+        self.assertEqual(len(info["formats"]), 2)
+        self.assertEqual(info["formats"][0]["filesize"], 12345)
+        self.assertEqual(info["formats"][0]["width"], 640)
+        self.assertEqual(info["formats"][1]["vcodec"], "none")
+
+    def test_microlink_response_rejects_non_https_and_missing_media(self):
+        self.assertIsNone(ytdlp_runner._microlink_response_to_info({
+            "status": "success", "data": {"video": {"url": "http://cdn.example/v.mp4"}}
+        }, "https://example.com"))
+        self.assertIsNone(ytdlp_runner._microlink_response_to_info({
+            "status": "success", "data": {"title": "No media"}
+        }, "https://example.com"))
+
     def test_tikwm_fallback_rejects_nonzero_code_and_untrusted_hosts(self):
         self.assertIsNone(ytdlp_runner._tikwm_response_to_info({"code": -1}, "https://www.tiktok.com/"))
         info = ytdlp_runner._tikwm_response_to_info({
