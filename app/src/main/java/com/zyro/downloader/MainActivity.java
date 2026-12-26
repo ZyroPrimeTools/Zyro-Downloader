@@ -1190,11 +1190,15 @@ public class MainActivity extends Activity {
                 YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
                 String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
                 String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
-                download.setText("Download Video · " + quality + " · " + size);
+                String duration = chosen.durationSeconds > 0
+                    ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
+                download.setText("Download Video · " + quality + duration + " · " + size);
             } else if (tab == TAB_AUDIO && !info.audios.isEmpty()) {
                 YtDlpMediaEngine.AudioOption chosen = info.audios.get(selectedAudio[0]);
                 String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
-                download.setText("Download Audio · " + audioNames[selectedAudioFormat[0]] + " · " + size);
+                String duration = chosen.durationSeconds > 0
+                    ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
+                download.setText("Download Audio · " + audioNames[selectedAudioFormat[0]] + duration + " · " + size);
             } else if (tab == TAB_IMAGE && !info.images.isEmpty()) {
                 YtDlpMediaEngine.ImageOption chosen = info.images.get(selectedImage[0]);
                 String quality = chosen.width > 0 && chosen.height > 0
