@@ -105,6 +105,7 @@ public final class YtDlpMediaEngine {
         public String label = "";
         public String extractorProfile = "";
         public double bitrate;
+        public long durationSeconds;
         public long size = -1;
         /** True when the selected source format is muxed video+audio; FFmpeg must strip video for audio-only output. */
         public boolean sourceHasVideo;
@@ -623,6 +624,7 @@ public final class YtDlpMediaEngine {
             option.formatId = row.id;
             option.ext = row.ext;
             option.bitrate = row.abr > 0 ? row.abr : row.tbr;
+            option.durationSeconds = row.durationSeconds;
             option.size = row.size;
             option.sourceHasVideo = row.video;
             option.extractorProfile = row.extractorProfile;
