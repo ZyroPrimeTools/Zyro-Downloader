@@ -1148,6 +1148,7 @@ public class MainActivity extends Activity {
                     String quality = option.bitrate > 0
                         ? Math.round(option.bitrate) + " kbps" : "Best available";
                     String note = i == 0 ? "Best audio" : "Standard";
+                    if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
                     addFormatChoice(options, quality, note, option.size, i == selectedAudio[0], () -> {
                         selectedAudio[0] = index;
                         render[0].run();
@@ -1192,7 +1193,7 @@ public class MainActivity extends Activity {
                 download.setText("Download Video · " + quality + " · " + size);
             } else if (tab == TAB_AUDIO && !info.audios.isEmpty()) {
                 YtDlpMediaEngine.AudioOption chosen = info.audios.get(selectedAudio[0]);
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
                 download.setText("Download Audio · " + audioNames[selectedAudioFormat[0]] + " · " + size);
             } else if (tab == TAB_IMAGE && !info.images.isEmpty()) {
                 YtDlpMediaEngine.ImageOption chosen = info.images.get(selectedImage[0]);
