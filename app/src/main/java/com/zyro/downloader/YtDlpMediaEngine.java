@@ -311,7 +311,7 @@ public final class YtDlpMediaEngine {
             }
             return info;
         } catch (Exception e) {
-            lastErrorClass = e.getClass().getSimpleName();
+            lastErrorClass = e.getClass().getName();
             lastTraceback = android.util.Log.getStackTraceString(e);
             lastHttpStatus = httpStatusFrom(e.getMessage());
             lastOutcome = "metadata_failed";
