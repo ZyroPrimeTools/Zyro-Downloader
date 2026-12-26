@@ -48,6 +48,31 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertTrue(any(x.get("no_watermark") for x in info["formats"] if x["format_id"] == "snapchat-spotlight"))
         self.assertTrue(any(x["format_id"].startswith("snapchat-audio-") and x["ext"] == "m4a" for x in info["formats"]))
 
+    def test_x_fxtwitter_public_fallback_after_syndication_403(self):
+        from unittest.mock import patch
+        class Response:
+            def __init__(self, status, payload=None):
+                self.status_code = status
+                self._payload = payload or {}
+                self.url = "https://api.fxtwitter.com/SpaceX/status/2077785645645209727"
+            def json(self):
+                return self._payload
+        class Session:
+            cookies = type("Jar", (), {"set": lambda *args, **kwargs: None})()
+            def get(self, url, **kwargs):
+                if "syndication.twimg.com" in url:
+                    return Response(403)
+                return Response(200, {"tweet": {"text": "public post", "media": {
+                    "videos": [{"url": "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/720x1280/test.mp4"}],
+                    "photos": [{"url": "https://pbs.twimg.com/media/photo.jpg"}]
+                }}})
+        with patch.object(p, "_session", return_value=Session()):
+            info = p.extract_provider_media("https://x.com/SpaceX/status/2077785645645209727")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["extractor"], "x_fxtwitter")
+        self.assertTrue(any(f.get("no_watermark") for f in info["formats"] if f["vcodec"] != "none"))
+        self.assertTrue(any(f["vcodec"] == "none" for f in info["formats"]))
+
     def test_x_syndication_video_and_photo(self):
         info=p.parse_x_syndication({"text":"post","video":{"variants":[{"src":"https://video.twimg.com/v.mp4"}]},"photos":[{"url":"https://pbs.twimg.com/photo.jpg"}]})
         self.assertEqual(len(info["formats"]),2)

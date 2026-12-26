@@ -29,6 +29,10 @@ from yt_dlp import YoutubeDL
 from yt_dlp.networking.impersonate import ImpersonateTarget
 from yt_dlp.utils import download_range_func
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ytdlp/src/main/python"))
+import provider_adapters
+
 # Desktop Chrome UA: TikTok's web extractor expects desktop browser headers.
 # Do not use Android/WebView UA strings for TikTok; they can produce status code 0.
 BROWSER_UA = (
@@ -705,15 +709,24 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             raise RuntimeError("The legacy extractor profile is only supported for Twitter/X")
         legacy = extract(True)
         if isinstance(legacy, dict) and playable_formats(legacy):
-            return legacy, True
+            return legacy, True, False
         raise RuntimeError("The forced Twitter/X legacy profile returned no playable media")
 
-    # Use the syndication API for X directly to avoid the twitter:amplify
-    # HTTP 500 path. Other providers use their normal extractor API.
-    primary = extract(False)
-    if isinstance(primary, dict) and playable_formats(primary):
-        return primary, provider == "Twitter/X"
-    return primary, False
+    # Primary yt-dlp extraction first; anonymous adapter fallbacks are used only
+    # when public extraction is blocked and never require a manual cookie file.
+    try:
+        primary = extract(False)
+        if isinstance(primary, dict) and playable_formats(primary):
+            return primary, provider == "Twitter/X", False
+    except Exception:
+        primary = None
+    if provider in ("TikTok", "Twitter/X"):
+        fallback = provider_adapters.extract_provider_media(url, cookiefile)
+        if isinstance(fallback, dict) and playable_formats(fallback):
+            return fallback, False, True
+    if primary is not None:
+        return primary, False, False
+    raise RuntimeError("Primary extractor and anonymous provider fallback returned no playable media")
 
 
 def run_case(provider, route, url, cookiefile=None):
@@ -750,7 +763,7 @@ def run_case(provider, route, url, cookiefile=None):
     try:
         headers = headers_for(resolved_url)
         force_legacy = route == "x-legacy-profile"
-        info, used_legacy = extract_metadata(
+        info, used_legacy, used_adapter = extract_metadata(
             provider, resolved_url, headers, force_legacy=force_legacy,
             cookiefile=cookiefile, diagnostic_lines=diagnostic_lines,
             response_capture=response_capture,
@@ -787,7 +800,7 @@ def run_case(provider, route, url, cookiefile=None):
         record["video_format_count"] = len(video_formats)
         record["audio_format_count"] = len(audio_formats)
         record["image_available"] = bool(thumbnails)
-        record["extractor_profile"] = "twitter_syndication" if used_legacy else "default"
+        record["extractor_profile"] = "provider_adapter" if used_adapter else "twitter_syndication" if used_legacy else "default"
 
         download_logger = DiagnosticLogger()
         download_opts = {
@@ -820,7 +833,10 @@ def run_case(provider, route, url, cookiefile=None):
             with YoutubeDL(download_opts) as ydl:
                 if provider == "TikTok":
                     install_tiktok_response_capture(ydl, response_capture)
-                ydl.download([resolved_url])
+                if used_adapter:
+                    ydl.process_ie_result(info, download=True)
+                else:
+                    ydl.download([resolved_url])
             media_files = [
                 p for p in case_dir.iterdir()
                 if p.is_file() and p.stat().st_size > 1024

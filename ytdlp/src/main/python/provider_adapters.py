@@ -464,12 +464,54 @@ def _x_syndication(session,url):
             headers={"User-Agent":UA,"Referer":REFERERS["x"],"Accept":"application/json"},
             timeout=20)
         _record_provider_response(response, "x")
-        if response.status_code==403:
-            raise RuntimeError("AUTH_REQUIRED_OR_SESSION_REJECTED")
         if response.status_code!=200: return None
         return parse_x_syndication(response.json())
-    except Exception as exc:
-        if "AUTH_REQUIRED_OR_SESSION_REJECTED" in str(exc): raise
+    except Exception:
+        return None
+
+
+def _x_fxtwitter(session, url):
+    """Anonymous public X fallback when the official syndication endpoint is gated."""
+    parsed = urlparse(str(url))
+    parts = [part for part in parsed.path.split("/") if part]
+    tweet_id = _tweet_id(url)
+    if not tweet_id or len(parts) < 3:
+        return None
+    endpoint = "https://api.fxtwitter.com/" + parts[0] + "/status/" + tweet_id
+    try:
+        response = session.get(endpoint, headers={
+            "User-Agent": UA, "Referer": REFERERS["x"], "Accept": "application/json"
+        }, timeout=20)
+        _record_provider_response(response, "x_fxtwitter")
+        if response.status_code != 200:
+            return None
+        payload = response.json()
+        tweet = payload.get("tweet") if isinstance(payload, dict) else None
+        if not isinstance(tweet, dict):
+            tweet = payload if isinstance(payload, dict) else {}
+        media = tweet.get("media") or {}
+        formats = []
+        for index, video in enumerate(media.get("videos") or []):
+            if not isinstance(video, dict):
+                continue
+            candidates = [video.get("url")]
+            candidates.extend(v.get("url") for v in video.get("variants") or [] if isinstance(v, dict))
+            for raw in candidates:
+                u = _safe_url(raw or "")
+                if u:
+                    fmt = _format(u, "x-fxtwitter-video-" + str(index + 1), "mp4", False, False, REFERERS["x"])
+                    fmt["no_watermark"] = True
+                    formats.append(fmt)
+        for index, photo in enumerate(media.get("photos") or []):
+            if not isinstance(photo, dict):
+                continue
+            u = _safe_url(photo.get("url") or photo.get("src") or "")
+            if u:
+                formats.append(_format(u, "x-fxtwitter-photo-" + str(index + 1), "jpg", True, False, REFERERS["x"]))
+        unique = {item["url"]: item for item in formats}
+        return _info(tweet.get("text") or tweet.get("full_text") or "X post",
+                     list(unique.values()), "x_fxtwitter") if unique else None
+    except Exception:
         return None
 
 def _load_cookiefile(session, cookiefile, request_url):
@@ -646,6 +688,8 @@ def extract_provider_media(url,cookiefile=None):
         elif provider=="x":
             if not cookiefile:
                 parsed=_x_syndication(s,str(url))
+                if parsed:return parsed
+                parsed=_x_fxtwitter(s,str(url))
                 if parsed:return parsed
         elif provider=="threads":
             r=_request_page(s,str(url),REFERERS["threads"])
