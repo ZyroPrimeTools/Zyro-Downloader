@@ -857,11 +857,16 @@ public final class YtDlpMediaEngine {
                 String id = spec.optString("formatId", "");
                 String output = normalizeAudioFormat(spec.optString("output", "mp3"));
                 String extractorProfile = spec.optString("extractorProfile", "");
-                String directUrl = spec.optString("directUrl", "");
+                JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
+                String sourceKind = descriptor == null ? "yt_dlp" : descriptor.optString("source", "yt_dlp");
                 File source;
-                if (!directUrl.isEmpty()) {
-                    source = new File(root, "audio-source.mp3");
-                    downloadDirectMedia(context, directUrl, url, source, id, listener);
+                if ("fallback_adapter".equals(sourceKind)) {
+                    JSONObject resolved = resolveFreshDirectMedia(url, descriptor);
+                    String freshUrl = resolved.optString("fresh_url", "");
+                    if (freshUrl.isEmpty()) throw new IOException(resolved.optString("message", "FORMAT_NO_LONGER_AVAILABLE"));
+                    String freshExt = safeExtension(resolved.optString("container", spec.optString("sourceExt", "m4a")));
+                    source = new File(root, "audio-source." + freshExt);
+                    downloadDirectMedia(context, freshUrl, url, source, id, listener, resolved.optJSONObject("headers"));
                 } else {
                     source = fetchFormat(context, url, id, extractorProfile, root, temp, "audio", listener);
                 }
@@ -881,10 +886,15 @@ public final class YtDlpMediaEngine {
             String videoId = spec.optString("formatId", "");
             String audioId = spec.optString("audioId", "");
             String sourceExt = safeExtension(spec.optString("ext", "mp4"));
-            String directUrl = spec.optString("directUrl", "");
-            if (!directUrl.isEmpty()) {
-                File target = new File(root, safeBase + "." + sourceExt);
-                downloadDirectMedia(context, directUrl, url, target, videoId, listener);
+            JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
+            String sourceKind = descriptor == null ? "yt_dlp" : descriptor.optString("source", "yt_dlp");
+            if ("fallback_adapter".equals(sourceKind)) {
+                JSONObject resolved = resolveFreshDirectMedia(url, descriptor);
+                String freshUrl = resolved.optString("fresh_url", "");
+                if (freshUrl.isEmpty()) throw new IOException(resolved.optString("message", "FORMAT_NO_LONGER_AVAILABLE"));
+                String freshExt = safeExtension(resolved.optString("container", sourceExt));
+                File target = new File(root, safeBase + "." + freshExt);
+                downloadDirectMedia(context, freshUrl, url, target, videoId, listener, resolved.optJSONObject("headers"));
                 lastOutcome = "download_success";
                 return requireOutput(target);
             }
@@ -935,6 +945,24 @@ public final class YtDlpMediaEngine {
         }
     }
 
+    private static JSONObject resolveFreshDirectMedia(String originalUrl, JSONObject descriptor) throws Exception {
+        if (descriptor == null) throw new IOException("FORMAT_NO_LONGER_AVAILABLE: selected format descriptor missing.");
+        String platform = LinkLogic.platformName(originalUrl);
+        String json = Python.getInstance().getModule("ytdlp_runner")
+            .callAttr("resolve_fresh_download", platform, originalUrl, descriptor.toString())
+            .toJava(String.class);
+        JSONObject result = new JSONObject(json == null ? "{}" : json);
+        if (!result.optBoolean("ok", false)
+                || !"fallback_adapter".equals(result.optString("source", ""))) {
+            throw new IOException(result.optString("error", "FORMAT_NO_LONGER_AVAILABLE")
+                + ": " + result.optString("message", "The selected format is no longer available."));
+        }
+        if (!"curl_cffi".equals(result.optString("actual_request_handler", ""))) {
+            throw new IOException("Required CurlCFFIRH request handler was not selected.");
+        }
+        return result;
+    }
+
     private static void downloadDirectMedia(Context context, String directUrl, String pageUrl, File target,
                                              String selectedFormatId, ProgressListener listener) throws Exception {
         // Use the exact fallback URL selected from metadata; do not re-extract the page.
@@ -952,6 +980,22 @@ public final class YtDlpMediaEngine {
         long bytes = result == null ? 0 : result.toJava(Long.class);
         if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
             throw new IOException("The direct media endpoint returned no media bytes.");
+        }
+        if (listener != null) listener.onProgress(100, "Downloaded " + LinkLogic.formatSize(bytes));
+    }
+
+    private static void downloadDirectMedia(Context context, String directUrl, String pageUrl, File target,
+                                             String selectedFormatId, ProgressListener listener,
+                                             JSONObject requestHeaders) throws Exception {
+        String headersJson = requestHeaders == null ? "{}" : requestHeaders.toString();
+        if (listener != null) listener.onProgress(0, "Connecting to refreshed provider media…");
+        PyObject result = Python.getInstance().getModule("ytdlp_runner")
+            .callAttr("download_direct_media", directUrl, target.getAbsolutePath(), pageUrl,
+                platformCookiesFile(context) == null ? "" : platformCookiesFile(context).getAbsolutePath(),
+                headersJson);
+        long bytes = result == null ? 0 : result.toJava(Long.class);
+        if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
+            throw new IOException("The refreshed direct media endpoint returned no media bytes.");
         }
         if (listener != null) listener.onProgress(100, "Downloaded " + LinkLogic.formatSize(bytes));
     }
