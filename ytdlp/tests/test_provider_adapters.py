@@ -39,6 +39,58 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertIsNotNone(info)
         self.assertEqual(info["formats"][0]["url"], "https://cf-st.sc-cdn.net/spotlight.mp4")
         self.assertEqual(info["id"], "snap-123")
+        self.assertTrue(info["formats"][0]["no_watermark"])
+
+    def test_snapchat_next_flight_extracts_audio_and_raw_video_urls(self):
+        body = r'<script>self.__next_f.push([1, "{\\"props\\":{\\"pageProps\\":{\\"rawSnapId\\":\\"snap-audio\\",\\"videoUrl\\":\\"https://cf-st.sc-cdn.net/raw.mp4\\",\\"audioUrl\\":\\"https://cf-st.sc-cdn.net/audio.m4a\\"}}}"])</script>'
+        info = p.parse_snapchat(body, "https://www.snapchat.com/spotlight/snap-audio")
+        self.assertIsNotNone(info)
+        self.assertTrue(any(x.get("no_watermark") for x in info["formats"] if x["format_id"] == "snapchat-spotlight"))
+        self.assertTrue(any(x["format_id"].startswith("snapchat-audio-") and x["ext"] == "m4a" for x in info["formats"]))
+
+    def test_provider_hint_forces_known_provider_branch_and_reports_host(self):
+        from unittest.mock import patch
+        class Response:
+            status_code = 403
+            text = ""
+            url = "https://api.fxtwitter.com/2/status/123"
+            def json(self): return {}
+        class Session:
+            cookies = type("Jar", (), {"set": lambda *args, **kwargs: None})()
+            def get(self, url, **kwargs): return Response()
+        with patch.object(p, "_session", return_value=Session()):
+            result = p.extract_provider_media("https://short.example/SpaceX/status/123", provider_hint="x")
+        self.assertIsNone(result)
+        diag = p.last_provider_diagnostics()
+        self.assertEqual(diag["provider"], "x_fxtwitter")
+        self.assertEqual(diag["host"], "short.example")
+        self.assertEqual(diag["http_status"], 403)
+
+    def test_x_fxtwitter_public_fallback_after_syndication_403(self):
+        from unittest.mock import patch
+        class Response:
+            def __init__(self, status, payload=None):
+                self.status_code = status
+                self._payload = payload or {}
+                self.url = "https://api.fxtwitter.com/SpaceX/status/2077785645645209727"
+            def json(self):
+                return self._payload
+        class Session:
+            cookies = type("Jar", (), {"set": lambda *args, **kwargs: None})()
+            def get(self, url, **kwargs):
+                if "syndication.twimg.com" in url:
+                    return Response(403)
+                return Response(200, {"status": {"text": "public post", "media": {
+                    "videos": [{"url": "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/720x1280/test.mp4",
+                                "formats": [{"url": "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/720x1280/format.mp4"}]}],
+                    "photos": [{"url": "https://pbs.twimg.com/media/photo.jpg"}]
+                }}})
+        with patch.object(p, "_session", return_value=Session()):
+            info = p.extract_provider_media("https://x.com/SpaceX/status/2077785645645209727")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["_zyro_fallback"], "x_fxtwitter")
+        self.assertTrue(any(f.get("no_watermark") for f in info["formats"] if f["vcodec"] != "none"))
+        self.assertTrue(any(f["vcodec"] == "none" for f in info["formats"]))
 
     def test_x_syndication_video_and_photo(self):
         info=p.parse_x_syndication({"text":"post","video":{"variants":[{"src":"https://video.twimg.com/v.mp4"}]},"photos":[{"url":"https://pbs.twimg.com/photo.jpg"}]})
@@ -62,5 +114,27 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
     def test_rejects_untrusted_non_https_links(self):
         self.assertIsNone(p.parse_fdown('<a href="http://video.xx.fbcdn.net/v.mp4">HD</a>'))
         self.assertIsNone(p.parse_fdown('<a href="https://evil.example/v.mp4">HD</a>'))
+
+
+    def test_threads_og_video_meta_attribute_order_is_independent(self):
+        info = p.parse_threads(
+            '<meta content="https://cdn.threads.net/video.mp4" property="og:video:secure_url">',
+            "https://www.threads.net/@u/post/1")
+        self.assertTrue(any(item["format_id"] == "threads-og-video" for item in info["formats"]))
+
+    def test_instagram_video_versions_and_og_video_are_extracted(self):
+        body = (
+            '<script id="__NEXT_DATA__" type="application/json">'
+            '{"props":{"video_versions":[{"url":"https://scontent.cdninstagram.com/reel.mp4"}]}}'
+            '</script><meta content="https://scontent.cdninstagram.com/og.mp4" property="og:video">'
+        )
+        info = p.parse_instagram(body, "https://www.instagram.com/reel/example/")
+        self.assertGreaterEqual(len([x for x in info["formats"] if x["vcodec"] != "none"]), 2)
+
+    def test_fallback_format_parser_recovers_real_container_and_clean_format_id(self):
+        item = p._format("https://cdn.example.org/video.webm?sig=secret", "bad id!", "irzxsoy")
+        self.assertEqual(item["ext"], "webm")
+        self.assertEqual(item["container"], "webm")
+        self.assertEqual(item["format_id"], "bad-id")
 
 if __name__=="__main__": unittest.main()

@@ -3,10 +3,12 @@ Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 """
 import importlib.metadata
 import json
+import os
 import re
 import html as html_lib
 import platform
 import shutil
+import subprocess
 import traceback
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
@@ -64,12 +66,14 @@ def normalize_ytdlp_options(options):
                 for key, value in values.items()
             }
         opts["extractor_args"] = normalized
-    if "js_runtimes" not in opts:
-        runtime_path = shutil.which("qjs")
-        runtime_name = "quickjs"
-        if not runtime_path:
-            runtime_path = shutil.which("deno")
-            runtime_name = "deno"
+    # Prefer the exact Android-private qjs path; PATH lookup alone is not reliable
+    # across Chaquopy subprocess environments.
+    qjs_path = os.environ.get("ZYRO_QJS_PATH") or shutil.which("qjs")
+    if qjs_path and os.path.isfile(qjs_path) and os.access(qjs_path, os.X_OK):
+        opts["js_runtimes"] = {"quickjs": {"path": qjs_path}}
+    elif "js_runtimes" not in opts:
+        runtime_path = shutil.which("deno")
+        runtime_name = "deno"
         if not runtime_path:
             runtime_path = shutil.which("node")
             runtime_name = "node"
@@ -87,9 +91,11 @@ def normalize_ytdlp_options(options):
         opts["js_runtimes"] = normalized_js
     if opts.get("impersonate") not in (None, False, ""):
         opts["impersonate"] = to_impersonate_target(opts["impersonate"])
-    opts.setdefault("retries", 0)
-    opts.setdefault("fragment_retries", 0)
-    opts.setdefault("extractor_retries", 0)
+    # Zyro exposes manual Retry in the queue; never let yt-dlp spin in an
+    # invisible automatic retry loop after a provider failure.
+    opts["retries"] = 0
+    opts["fragment_retries"] = 0
+    opts["extractor_retries"] = 0
     return opts
 
 
@@ -140,9 +146,20 @@ def _youtube_dl(options):
 
 
 def _sanitize_exception_message(value):
+    """Redact credentials, complete cookie headers, and URL-bearing error text."""
     message = str(value or "")
-    message = re.sub(r"(?i)(cookie|authorization|token|session|csrf|signature|sig|key)(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]", message)
-    message = re.sub(r"https?://[^\s]+", "[URL_REDACTED]", message)
+    message = re.sub(
+        r"(?im)^\s*(?:cookie2?|set-cookie|authorization|proxy-authorization|x-[a-z0-9-]*(?:token|key|auth)[a-z0-9-]*)\s*:\s*[^\r\n]*",
+        "[REDACTED_HEADER]", message,
+    )
+    message = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", message)
+    message = re.sub(
+        r"(?i)(cookie2?|set-cookie|authorization|proxy-authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|csrf|signature|sig|api[_-]?key|session(?:id)?|password)(\s*[:=]\s*)[^\s,;]+",
+        r"\1\2[REDACTED]", message,
+    )
+    # Failure URLs may carry signed query strings and fragments. The report has
+    # a separate sanitized host/path field, so redact complete URLs here.
+    message = re.sub(r"https?://[^\s\"'<>]+", "[URL_REDACTED]", message, flags=re.I)
     return message[:500]
 
 
@@ -225,8 +242,9 @@ def runtime_diagnostics():
     }
     # yt-dlp EJS expects an executable runtime (qjs/deno/node), not merely
     # the unrelated Python quickjs module.
+    configured_qjs = os.environ.get("ZYRO_QJS_PATH") or shutil.which("qjs")
     runtime_paths = {
-        "quickjs": shutil.which("qjs"),
+        "quickjs": configured_qjs if configured_qjs and os.path.isfile(configured_qjs) else "",
         "deno": shutil.which("deno"),
         "node": shutil.which("node"),
     }
@@ -293,7 +311,68 @@ def runtime_diagnostics():
                 )
     except Exception as exc:
         result["impersonate_error"] = type(exc).__name__ + ": " + str(exc)[:240]
+    binary_paths = {
+        "qjs": runtime_paths.get("quickjs") or "",
+        "ffmpeg": shutil.which("ffmpeg") or "",
+        "ffprobe": shutil.which("ffprobe") or "",
+        "aria2c": shutil.which("aria2c") or "",
+    }
+    curl_ok = bool(result.get("curl_cffi_available") and result.get("curl_cffi_native_loaded")
+                   and result.get("curl_cffi_handler_registered"))
+    qjs_smoke_test = False
+    result["qjs_smoke_command"] = "qjs --version"
+    if not binary_paths["qjs"]:
+        result["qjs_smoke_error"] = "qjs executable not found"
+    elif not os.access(binary_paths["qjs"], os.X_OK):
+        result["qjs_smoke_error"] = "qjs file exists but is not executable"
+    else:
+        try:
+            smoke = subprocess.run([binary_paths["qjs"], "--version"],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   text=True, timeout=5, check=False)
+            qjs_smoke_test = smoke.returncode == 0
+            result["qjs_smoke_exit_code"] = smoke.returncode
+            result["qjs_version"] = (smoke.stdout or smoke.stderr or "").strip()[:160]
+            if not qjs_smoke_test:
+                result["qjs_smoke_error"] = (
+                    "qjs --version exited " + str(smoke.returncode) + ": "
+                    + (smoke.stderr or smoke.stdout or "no output").strip()[:240]
+                )
+        except Exception as smoke_error:
+            result["qjs_smoke_error"] = (
+                smoke_error.__class__.__name__ + ": " + str(smoke_error)[:200]
+            )
+    result["qjs_smoke_test"] = qjs_smoke_test
+    result["qjs_path"] = binary_paths["qjs"]
+    result["ffmpeg_path"] = binary_paths["ffmpeg"]
+    result["ffprobe_path"] = binary_paths["ffprobe"]
+    result["aria2c_path"] = binary_paths["aria2c"]
+    result["runtime_components"] = {
+        "python": {"status": "PASS", "version": result["python_version"]},
+        "yt_dlp": {"status": "PASS" if result["yt_dlp_version"] and not result["yt_dlp_version"].startswith("unavailable") else "FAIL",
+                   "version": result["yt_dlp_version"]},
+        "curl_cffi": {"status": "PASS" if curl_ok else "FAIL", "version": result["curl_cffi_version"]},
+        "qjs": {"status": "PASS" if qjs_smoke_test else "FAIL",
+                "path": binary_paths["qjs"]},
+        "ffmpeg": {"status": "PASS" if binary_paths["ffmpeg"] else "NOT_ON_PATH", "path": binary_paths["ffmpeg"]},
+        "ffprobe": {"status": "PASS" if binary_paths["ffprobe"] else "NOT_ON_PATH", "path": binary_paths["ffprobe"]},
+        "aria2c": {"status": "PASS" if binary_paths["aria2c"] else "NOT_USED", "path": binary_paths["aria2c"]},
+    }
     return result
+
+
+def configure_runtime_paths(qjs_path=""):
+    """Register the bundled Android qjs executable for yt-dlp EJS subprocess discovery."""
+    path = str(qjs_path or "")
+    if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        os.environ["ZYRO_QJS_PATH"] = path
+        parent = os.path.dirname(path)
+        current = os.environ.get("PATH", "")
+        if parent and parent not in current.split(os.pathsep):
+            os.environ["PATH"] = parent + os.pathsep + current
+        return {"status": "PASS", "qjs_path": path}
+    os.environ.pop("ZYRO_QJS_PATH", None)
+    return {"status": "FAIL", "qjs_path": ""}
 
 
 def runtime_diagnostics_json():
@@ -321,19 +400,33 @@ def _apply_youtube_client_fallbacks(url, opts):
     extractor_args = dict(opts.get("extractor_args") or {})
     youtube_args = dict(extractor_args.get("youtube") or {})
     # Keep Android SDK-less excluded; web_safari and iOS are alternate player APIs.
-    youtube_args["player_client"] = ["default", "-android_sdkless", "android_vr", "web_safari", "ios"]
+    youtube_args["player_client"] = ["default", "-android_sdkless", "android_vr", "ios", "web_safari"]
     extractor_args["youtube"] = youtube_args
     opts["extractor_args"] = extractor_args
 
 
+def _reset_attempt_state():
+    """Clear mutable diagnostics before starting a new extraction/download attempt."""
+    global _LAST_ERROR_DIAGNOSTICS, _LAST_FALLBACK_ATTEMPTS
+    _LAST_ERROR_DIAGNOSTICS = {}
+    _LAST_FALLBACK_ATTEMPTS = []
+
+
 def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
-    global _LAST_FALLBACK_ATTEMPTS
-    _LAST_FALLBACK_ATTEMPTS = []
+    _reset_attempt_state()
     opts = normalize_ytdlp_options(options)
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
     _apply_x_api_preference(url, opts)
+    # Snapchat Spotlight frequently rejects the generic yt-dlp page request with
+    # HTTP 403. Run its dedicated Chrome-152/Next.js resolver first so a valid
+    # public video/image URL is not lost to the generic extractor failure.
+    host = (urlparse(str(url)).hostname or "").lower()
+    if host == "snapchat.com" or host.endswith(".snapchat.com"):
+        snapchat_info = _provider_fallback_info(url, opts.get("cookiefile"))
+        if snapchat_info is not None:
+            return json.dumps(_normalize_format_metadata(snapchat_info), sort_keys=True)
     try:
         with _youtube_dl(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -357,8 +450,10 @@ def extract_metadata_json(url, options):
                 if fallback is None:
                     fallback = _microlink_fallback(url)
                 if fallback is not None:
-                    return json.dumps(fallback, sort_keys=True)
-            return json.dumps(ydl.sanitize_info(info), sort_keys=True)
+                    if info.get("duration") and not fallback.get("duration"):
+                        fallback["duration"] = info.get("duration")
+                    return json.dumps(_normalize_format_metadata(fallback), sort_keys=True)
+            return json.dumps(_normalize_format_metadata(ydl.sanitize_info(info)), sort_keys=True)
     except Exception as exc:
         _capture_python_exception(exc, "metadata_extraction", url)
         from provider_adapters import extract_provider_media
@@ -372,6 +467,11 @@ def extract_metadata_json(url, options):
         if fallback is None:
             fallback = _microlink_fallback(url)
         if fallback is not None:
+            if not fallback.get("duration"):
+                try:
+                    fallback["duration"] = locals().get("info", {}).get("duration")
+                except Exception:
+                    pass
             _LAST_ERROR_DIAGNOSTICS["fallback_attempts"] = list(_LAST_FALLBACK_ATTEMPTS)
             _LAST_ERROR_DIAGNOSTICS["outcome"] = "fallback_metadata_success"
             return json.dumps(fallback, sort_keys=True)
@@ -413,6 +513,7 @@ def _tikwm_response_to_info(payload, page_url):
             "acodec": "none",
             "filesize": int(data.get("hd_size") or data.get("size") or 0) or None,
             "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
+            "no_watermark": True,
         })
     audio = safe_url(data.get("music") or "")
     if audio:
@@ -675,6 +776,9 @@ def _microlink_fallback(url):
             "provider": "microlink", "http_status": int(response.status_code),
             "outcome": "response" if response.status_code == 200 else "http_error",
         })
+        if response.status_code == 429:
+            _LAST_FALLBACK_ATTEMPTS[-1]["outcome"] = "rate_limited_skipped"
+            return None
         if response.status_code != 200:
             return None
         return _microlink_response_to_info(response.json(), str(url))
@@ -753,7 +857,7 @@ def _open_graph_media_fallback(url, opts):
                     ),
                 }
         allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
-                         "fbcdn.net", "cdninstagram.com", "fbsbx.com",
+                         "fbcdn.net", "cdninstagram.com", "fbsbx.com", "threads.net", "threads.com",
                          "tiktokcdn.com", "tiktokcdn-us.com", "byteoversea.com",
                          "ibytedtos.com", "muscdn.com")
         allowed_image = allowed_video
@@ -820,7 +924,7 @@ def _open_graph_media_fallback(url, opts):
         print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
         return None
 
-def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=None):
+def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=None, headers_json=None):
     """Download a refreshed provider URL through yt-dlp's CurlCFFIRH RequestDirector."""
     from yt_dlp.networking import Request
     headers = {
@@ -829,6 +933,12 @@ def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=Non
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": str(page_url),
     }
+    if headers_json:
+        try:
+            supplied = json.loads(headers_json) if isinstance(headers_json, str) else dict(headers_json)
+            headers.update({str(k): str(v) for k, v in supplied.items() if k and v is not None})
+        except Exception:
+            raise ValueError("Invalid direct media request headers")
     options = normalize_ytdlp_options({
         "quiet": True, "no_warnings": True, "http_headers": headers,
         "impersonate": DEFAULT_IMPERSONATE_TARGET,
@@ -864,10 +974,10 @@ def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=Non
     return total
 
 
-def download_direct_media(media_url, output_path, page_url, cookiefile=None):
+def download_direct_media(media_url, output_path, page_url, cookiefile=None, headers_json=None):
     """Capture sanitized direct-media failures for Java Debug Report."""
     try:
-        return _download_direct_media_impl(media_url, output_path, page_url, cookiefile)
+        return _download_direct_media_impl(media_url, output_path, page_url, cookiefile, headers_json)
     except Exception as exc:
         _capture_python_exception(exc, "direct_media_download", page_url)
         raise
@@ -984,6 +1094,291 @@ def _cli_to_opts(cli_flags):
 # ---------------------------------------------------------------------------
 # Public API (called from Java via Chaquopy)
 # ---------------------------------------------------------------------------
+
+def _format_media_type(item):
+    ext = str(item.get("ext") or "").lower()
+    if ext in ("jpg", "jpeg", "png", "webp", "gif", "avif", "heic"):
+        return "image"
+    video = item.get("vcodec") not in (None, "", "none")
+    audio = item.get("acodec") not in (None, "", "none")
+    if video:
+        return "video"
+    if audio:
+        return "audio"
+    return "image" if item.get("url") else ""
+
+
+def _estimated_size_bytes(item, duration_seconds=0):
+    """Return exact, approximate, bitrate-derived, or resolution-estimated bytes."""
+    for value in (item.get("filesize"), item.get("filesize_approx")):
+        try:
+            size = int(value or 0)
+            if size > 0:
+                return size
+        except (TypeError, ValueError):
+            pass
+    try:
+        duration = float(item.get("duration") or duration_seconds or 0)
+        bitrate = float(item.get("tbr") or item.get("abr") or 0)
+        if duration <= 0:
+            return 0
+        if bitrate <= 0:
+            height = int(item.get("height") or 0)
+            bitrate = (5000 if height >= 1080 else 2800 if height >= 720
+                       else 1400 if height >= 480 else 800)
+        return int(duration * bitrate * 1000 / 8)
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _normalize_format_metadata(info):
+    """Canonicalize format metadata before it crosses the Java/JSON bridge."""
+    if not isinstance(info, dict):
+        return info
+    valid_exts = {"mp4", "m4v", "mov", "webm", "mkv", "m4a", "mp3", "aac",
+                  "ogg", "opus", "wav", "jpg", "jpeg", "png", "webp", "gif",
+                  "avif", "heic"}
+    for collection_name in ("formats", "requested_formats"):
+        collection = info.get(collection_name)
+        if isinstance(collection, dict):
+            collection = [collection]
+            info[collection_name] = collection
+        if not isinstance(collection, list):
+            continue
+        for item in collection:
+            if not isinstance(item, dict):
+                continue
+            ext = str(item.get("ext") or "").lower().lstrip(".")
+            container = str(item.get("container") or "").lower().lstrip(".")
+            if ext not in valid_exts:
+                ext = container if container in valid_exts else ""
+            if not ext:
+                path_parts = urlparse(str(item.get("url") or "")).path.rsplit(".", 1)
+                candidate = path_parts[-1].lower() if len(path_parts) == 2 else ""
+                ext = candidate if candidate in valid_exts else ""
+            if not ext:
+                media_type = str(item.get("media_type") or "").lower()
+                ext = "jpg" if media_type == "image" else "m4a" if media_type == "audio" else "mp4"
+            item["ext"] = ext
+            item["container"] = ext
+            if item.get("format_id") is not None:
+                item["format_id"] = str(item["format_id"]).strip()
+            for key in ("width", "height"):
+                try:
+                    item[key] = int(float(item.get(key) or 0))
+                except (TypeError, ValueError, OverflowError):
+                    item.pop(key, None)
+            for key in ("filesize", "filesize_approx"):
+                try:
+                    size = int(item.get(key) or 0)
+                    if size > 0:
+                        item[key] = size
+                    else:
+                        item.pop(key, None)
+                except (TypeError, ValueError, OverflowError):
+                    item.pop(key, None)
+            item.setdefault("vcodec", "none" if ext in {"jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "mp3", "m4a", "aac", "ogg", "opus", "wav"} else "unknown")
+            item.setdefault("acodec", "none" if ext in {"jpg", "jpeg", "png", "webp", "gif", "avif", "heic"} else "unknown")
+    return info
+
+
+def _format_quality_label(item):
+    height = item.get("height")
+    if height:
+        return str(int(height)) + "p"
+    return str(item.get("format_note") or item.get("quality_label") or "")
+
+
+def _provider_fallback_info(original_url, cookiefile=None):
+    from provider_adapters import extract_provider_media
+    host = (urlparse(str(original_url)).hostname or "").lower()
+    fallback = None
+    if "tiktok.com" in host:
+        # Prefer the provider's explicitly no-watermark play/hdplay URL before generic page metadata.
+        fallback = _tikwm_fallback(original_url)
+    if fallback is None:
+        provider_hint = "tiktok" if "tiktok.com" in host else "x" if ("x.com" in host or "twitter.com" in host) else None
+        fallback = extract_provider_media(original_url, cookiefile, provider_hint=provider_hint)
+    if fallback is None:
+        fallback = _open_graph_media_fallback(original_url, {
+            "http_headers": {"User-Agent": DESKTOP_CHROME_UA},
+            "impersonate": DEFAULT_IMPERSONATE_TARGET,
+            "cookiefile": cookiefile,
+        })
+    if fallback is None:
+        fallback = _microlink_fallback(original_url)
+    return fallback
+
+
+def _fresh_resolution_failure(message, original_url, provider_status=None):
+    try:
+        raise RuntimeError(str(message or "Fresh media URL resolution failed."))
+    except RuntimeError as exc:
+        data = _capture_python_exception(exc, "fresh_url_resolution", original_url)
+    if provider_status not in (None, "", "unknown"):
+        data["provider_http_status"] = provider_status
+        data["http_status"] = provider_status
+    return json.dumps({
+        "ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+        "message": data.get("final_failure_reason") or "Fresh media URL resolution failed.",
+        "provider_http_status": data.get("provider_http_status", "unknown"),
+        "python_traceback_frames": data.get("python_traceback_frames", []),
+    }, sort_keys=True)
+
+
+def resolve_fresh_download(platform, original_url, selected_format_descriptor_json):
+    """Refresh the selected provider stream; audio may be extracted from a muxed video."""
+    _reset_attempt_state()
+    try:
+        descriptor = (json.loads(selected_format_descriptor_json)
+                      if isinstance(selected_format_descriptor_json, str)
+                      else dict(selected_format_descriptor_json or {}))
+        source = str(descriptor.get("source") or "yt_dlp")
+        media_type = str(descriptor.get("media_type") or "")
+        if media_type not in ("video", "audio", "image"):
+            raise ValueError("selected format media_type is invalid")
+        if source == "yt_dlp":
+            selector = str(descriptor.get("extra_selector") or descriptor.get("format_id") or "best")
+            return json.dumps({
+                "ok": True, "source": "yt_dlp", "directive": "yt_dlp",
+                "format_selector": selector,
+                "merge_output_format": "m4a" if media_type == "audio" else "mp4",
+                "ffmpeg_required": "+" in selector or media_type == "audio",
+                "actual_request_handler": "yt_dlp_request_director",
+                "matched_format_id": str(descriptor.get("format_id") or ""),
+                "media_type": media_type,
+                "container": str(descriptor.get("container") or ("m4a" if media_type == "audio" else "mp4")),
+            }, sort_keys=True)
+        if source != "fallback_adapter":
+            raise ValueError("selected format source is invalid")
+
+        fallback = _provider_fallback_info(original_url)
+        provider_status = "unknown"
+        provider_error = ""
+        try:
+            from provider_adapters import last_provider_diagnostics
+            provider_diag = last_provider_diagnostics()
+            provider_status = provider_diag.get("http_status", "unknown")
+            provider_error = provider_diag.get("error", "")
+            if provider_diag:
+                _LAST_FALLBACK_ATTEMPTS.append({
+                    "provider": provider_diag.get("provider", str(platform)),
+                    "http_status": provider_status,
+                    "outcome": provider_diag.get("outcome", "no_media"),
+                })
+        except Exception:
+            pass
+        if not isinstance(fallback, dict):
+            detail = provider_error or "Provider fallback chain returned no usable media formats."
+            return _fresh_resolution_failure(detail, original_url, provider_status)
+
+        all_formats = [item for item in (fallback.get("formats") or [])
+                       if isinstance(item, dict) and item.get("url")]
+        formats = [item for item in all_formats if _format_media_type(item) == media_type]
+        extract_audio_from_video = False
+        if media_type == "audio" and not formats:
+            # Snapchat/X and some Instagram/Facebook responses expose a muxed stream only.
+            formats = [item for item in all_formats if _format_media_type(item) == "video"]
+            extract_audio_from_video = bool(formats)
+        if not formats:
+            return _fresh_resolution_failure(
+                "Provider returned no " + media_type + " stream for the selected item.",
+                original_url, provider_status)
+
+        wanted_provider = str(descriptor.get("provider") or "")
+        wanted_id = str(descriptor.get("format_id") or "")
+        wanted_height = int(descriptor.get("height") or 0)
+        wanted_width = int(descriptor.get("width") or 0)
+        wanted_image_index = descriptor.get("image_index", descriptor.get("slide_index"))
+        wanted_quality = str(descriptor.get("quality_label") or "")
+        wanted_container = str(descriptor.get("container") or "").lower()
+        wanted_watermark = descriptor.get("no_watermark")
+        wanted_hd = descriptor.get("hd")
+        # On TikTok/Snapchat, explicitly clean formats outrank stale format IDs.
+        host = (urlparse(str(original_url)).hostname or "").lower()
+        if any(host == domain or host.endswith("." + domain)
+               for domain in ("tiktok.com", "snapchat.com")):
+            clean_candidates = [item for item in formats if item.get("no_watermark") is True]
+            if clean_candidates:
+                formats = clean_candidates
+
+        def provider_of(item):
+            return str(item.get("provider") or fallback.get("_zyro_provider")
+                       or fallback.get("id") or fallback.get("_zyro_fallback") or "")
+
+        def same_flags(item):
+            for key, wanted in (("no_watermark", wanted_watermark), ("hd", wanted_hd)):
+                if wanted is not None and item.get(key) is not None and bool(item.get(key)) != bool(wanted):
+                    return False
+            return True
+
+        exact = [item for item in formats
+                 if wanted_id and str(item.get("format_id") or "") == wanted_id
+                 and (not wanted_provider or provider_of(item) == wanted_provider)]
+        if exact:
+            chosen = exact[0]
+        elif media_type == "image" and wanted_image_index is not None:
+            indexed = [item for item in formats
+                       if int(item.get("image_index", item.get("slide_index", -1))) == int(wanted_image_index)]
+            if indexed:
+                chosen = sorted(indexed, key=lambda item: (
+                    abs(int(item.get("width") or 0) - wanted_width)
+                    + abs(int(item.get("height") or 0) - wanted_height),
+                    str(item.get("format_id") or "")))[0]
+            else:
+                return _fresh_resolution_failure(
+                    "The selected carousel image is no longer available.", original_url, provider_status)
+        else:
+            strict = [item for item in formats
+                      if (not wanted_height or int(item.get("height") or 0) == wanted_height)
+                      and (not wanted_quality or _format_quality_label(item) == wanted_quality)
+                      and (not wanted_container or str(item.get("ext") or "").lower() == wanted_container)
+                      and same_flags(item)]
+            candidates = strict or [item for item in formats if same_flags(item)]
+            if not candidates:
+                return _fresh_resolution_failure(
+                    "No safe format match remains for the selected media type.", original_url, provider_status)
+            def distance(item):
+                height = int(item.get("height") or 0)
+                height_delta = abs(height - wanted_height) if wanted_height and height else (0 if not wanted_height else 10**9)
+                quality_penalty = 0 if not wanted_quality or _format_quality_label(item) == wanted_quality else 1
+                container_penalty = 0 if not wanted_container or str(item.get("ext") or "").lower() == wanted_container else 1
+                return (quality_penalty, height_delta, container_penalty, str(item.get("format_id") or ""))
+            chosen = sorted(candidates, key=distance)[0]
+
+        fresh_url = str(chosen.get("url") or "")
+        parsed = urlparse(fresh_url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            return _fresh_resolution_failure(
+                "The provider returned an invalid media URL.", original_url, provider_status)
+        headers = dict(chosen.get("http_headers") or {})
+        headers["User-Agent"] = DESKTOP_CHROME_UA
+        headers.setdefault("Referer", str(original_url))
+        ext = str(chosen.get("ext") or "").lower()
+        allowed_ext = {"mp4", "m4v", "mov", "webm", "mkv", "m4a", "mp3", "aac", "ogg",
+                       "opus", "wav", "jpg", "jpeg", "png", "webp", "gif", "avif", "heic"}
+        if ext not in allowed_ext:
+            ext = "mp4" if media_type in ("video", "audio") else "jpg"
+        duration = float(chosen.get("duration") or fallback.get("duration") or 0)
+        bitrate = float(chosen.get("tbr") or chosen.get("abr") or 0)
+        estimated = _estimated_size_bytes(chosen, duration)
+        return json.dumps({
+            "ok": True, "source": "fallback_adapter", "fresh_url": fresh_url,
+            "headers": headers, "matched_format_id": str(chosen.get("format_id") or ""),
+            "media_type": media_type, "container": ext,
+            "actual_request_handler": "curl_cffi", "estimated_bytes": estimated,
+            "provider": provider_of(chosen),
+            "provider_http_status": provider_status,
+            "extract_audio_from_video": extract_audio_from_video,
+        }, sort_keys=True)
+    except Exception as exc:
+        data = _capture_python_exception(exc, "fresh_url_resolution", original_url)
+        return json.dumps({
+            "ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+            "message": data.get("final_failure_reason") or _sanitize_exception_message(exc),
+            "provider_http_status": data.get("provider_http_status", "unknown"),
+            "python_traceback_frames": data.get("python_traceback_frames", []),
+        }, sort_keys=True)
 
 def execute(url, output_template, cli_flags, progress_callback=None):
     """

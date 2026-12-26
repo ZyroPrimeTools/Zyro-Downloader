@@ -3,6 +3,8 @@ package com.zyro.downloader.v2.download
 import com.zyro.downloader.v2.model.*
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -29,7 +31,7 @@ import kotlin.random.Random
 class QueueEngine(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val maxParallel: Int = 3,
-    private val maxRetries: Int = 3,
+    private val maxRetries: Int = 0,
     private val backoffBaseMs: Long = 1_000,
     private val resolver: suspend (task: DownloadTask) -> MediaFormat,
     private val downloader: suspend (task: DownloadTask, format: MediaFormat, onProgress: (downloaded: Long, total: Long, speedBps: Long) -> Unit) -> Unit,
@@ -43,9 +45,46 @@ class QueueEngine(
     val eventLog: Flow<String> = events.receiveAsFlow()
 
     private val semaphore = Semaphore(maxParallel)
+    private val activeJobs = mutableMapOf<String, Job>()
 
     fun enqueue(task: DownloadTask) {
         _tasks.value = _tasks.value + task
+    }
+
+    /** Manual controls; resume/retry sets QUEUED and caller invokes runAll(). */
+    fun pause(taskId: String): Boolean {
+        val task = _tasks.value.firstOrNull { it.taskId == taskId } ?: return false
+        activeJobs[taskId]?.cancel(CancellationException("Paused by user"))
+        update(task) { it.status = TaskStatus.PAUSED; it.speedBps = 0 }
+        return true
+    }
+    fun resume(taskId: String): Boolean {
+        val task = _tasks.value.firstOrNull { it.taskId == taskId } ?: return false
+        if (task.status != TaskStatus.PAUSED) return false
+        update(task) { it.status = TaskStatus.QUEUED; it.errorCode = null; it.errorMessage = null }
+        return true
+    }
+    fun cancel(taskId: String): Boolean {
+        val task = _tasks.value.firstOrNull { it.taskId == taskId } ?: return false
+        activeJobs[taskId]?.cancel(CancellationException("Cancelled by user"))
+        update(task) { it.status = TaskStatus.CANCELLED; it.speedBps = 0 }
+        return true
+    }
+    fun retry(taskId: String): Boolean {
+        val task = _tasks.value.firstOrNull { it.taskId == taskId } ?: return false
+        if (task.status !in setOf(TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.PAUSED)) return false
+        update(task) {
+            it.status = TaskStatus.QUEUED; it.retryCount = 0
+            it.errorCode = null; it.errorMessage = null
+            it.bytesDownloaded = 0; it.speedBps = 0
+        }
+        return true
+    }
+    fun remove(taskId: String): Boolean {
+        activeJobs[taskId]?.cancel(CancellationException("Removed by user"))
+        val before = _tasks.value.size
+        _tasks.value = _tasks.value.filterNot { it.taskId == taskId }
+        return _tasks.value.size != before
     }
 
     /** Pre-flight storage check for a whole batch (§5 System Safety). */
@@ -59,9 +98,11 @@ class QueueEngine(
     suspend fun runAll() = coroutineScope {
         val pending = _tasks.value.filter { it.status == TaskStatus.QUEUED }
         pending.forEach { task ->
-            launch(io) {
-                semaphore.withPermit { process(task) }
+            val job = launch(io) {
+                try { semaphore.withPermit { process(task) } }
+                finally { activeJobs.remove(task.taskId) }
             }
+            activeJobs[task.taskId] = job
         }
     }
 
@@ -81,54 +122,35 @@ class QueueEngine(
 
     private suspend fun process(task: DownloadTask) {
         update(task) { it.status = TaskStatus.RESOLVING }
-        var lastError: ExtractError? = null
-        var attempt = 0
-        while (attempt <= maxRetries) {
-            attempt++
-            try {
-                // JIT: resolve the fresh CDN URL right now, not when queued.
-                val format = resolver(task)
-                if (format.isDrmProtected) {
-                    update(task) { it.fail(ExtractError.DrmProtected().code, ExtractError.DrmProtected().userMessage) }
-                    events.trySend("[$task.taskId] DRM-protected — skipped, queue continues.")
-                    return
-                }
-                update(task) { it.status = TaskStatus.DOWNLOADING; it.totalBytes = format.estimatedBytes ?: -1 }
-                downloader(task, format) { downloaded, total, speed ->
-                    update(task) {
-                        it.bytesDownloaded = downloaded
-                        if (total > 0) it.totalBytes = total
-                        it.speedBps = speed
-                    }
-                }
-                if (format.requiresMux) {
-                    update(task) { it.status = TaskStatus.MUXING }
-                    muxer(task, format)
-                }
-                update(task) { it.status = TaskStatus.COMPLETED; it.speedBps = 0; it.updatedAt = System.currentTimeMillis() }
-                events.trySend("[$task.taskId] Completed.")
+        try {
+            // Manual Retry re-enters here and resolves a fresh URL.
+            val format = resolver(task)
+            if (format.isDrmProtected) {
+                update(task) { it.fail(ExtractError.DrmProtected().code, ExtractError.DrmProtected().userMessage) }
+                events.trySend("[$task.taskId] DRM-protected — skipped, queue continues.")
                 return
-            } catch (e: ExpiredUrlException) {
-                // 403/410 mid-download: re-resolve once with a fresh URL (§4 auto-refresh).
-                lastError = ExtractError.Forbidden()
-                if (attempt > maxRetries) break
-                events.trySend("[$task.taskId] URL expired — refreshing stream URL…")
-            } catch (e: RateLimitException) {
-                lastError = ExtractError.RateLimited()
-                if (attempt > maxRetries) break
-                delay(backoffWithJitter(attempt))
-            } catch (e: Exception) {
-                lastError = ExtractError.Network(e.message ?: e.javaClass.simpleName)
-                if (attempt > maxRetries) break
-                delay(backoffWithJitter(attempt))
             }
+            update(task) { it.status = TaskStatus.DOWNLOADING; it.totalBytes = format.estimatedBytes ?: -1 }
+            downloader(task, format) { downloaded, total, speed ->
+                update(task) {
+                    it.bytesDownloaded = downloaded
+                    if (total > 0) it.totalBytes = total
+                    it.speedBps = speed
+                }
+            }
+            if (format.requiresMux) {
+                update(task) { it.status = TaskStatus.MUXING }
+                muxer(task, format)
+            }
+            update(task) { it.status = TaskStatus.COMPLETED; it.speedBps = 0 }
+            events.trySend("[$task.taskId] Completed.")
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            val err = ExtractError.Network(e.message ?: e.javaClass.simpleName)
+            update(task) { it.fail(err.code, err.userMessage) }
+            events.trySend("[$task.taskId] FAILED (" + err.code + "): " + err.userMessage + " — manual Retry available.")
         }
-        val err = lastError ?: ExtractError.Network("Unknown error")
-        update(task) {
-            it.retryCount = attempt - 1
-            it.fail(err.code, err.userMessage)
-        }
-        events.trySend("[$task.taskId] FAILED (${err.code}): ${err.userMessage} — queue continues.")
     }
 
     private fun backoffWithJitter(attempt: Int): Long {

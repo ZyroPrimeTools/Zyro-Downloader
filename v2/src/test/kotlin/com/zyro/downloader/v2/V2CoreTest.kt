@@ -1,6 +1,7 @@
 package com.zyro.downloader.v2
 
 import com.zyro.downloader.v2.model.*
+import com.zyro.downloader.v2.download.QueueEngine
 import com.zyro.downloader.v2.parser.UrlParser
 import com.zyro.downloader.v2.playlist.FormatPreset
 import com.zyro.downloader.v2.playlist.PlaylistEngine
@@ -62,6 +63,30 @@ class V2CoreTest {
         assertEquals("dQw4w9WgXcQ", p.mediaId)
         assertEquals("PL9", p.playlistId)
         assertEquals(7, p.playlistIndex)
+    }
+
+    @Test
+    fun `queue exposes manual pause resume cancel retry remove controls`() {
+        val engine = QueueEngine(
+            maxRetries = 0,
+            resolver = { MediaFormat("f", "https://cdn.example/f.mp4", "mp4") },
+            downloader = { _, _, _ -> },
+        )
+        val task = DownloadTask(
+            taskId = "manual-1", sourceUrl = "https://example.com/post",
+            platform = Platform.TIKTOK, mediaId = "m1", targetFormatSpec = "f", outputPath = "/tmp/f.mp4"
+        )
+        engine.enqueue(task)
+        assertTrue(engine.pause("manual-1"))
+        assertEquals(TaskStatus.PAUSED, task.status)
+        assertTrue(engine.resume("manual-1"))
+        assertEquals(TaskStatus.QUEUED, task.status)
+        assertTrue(engine.cancel("manual-1"))
+        assertEquals(TaskStatus.CANCELLED, task.status)
+        assertTrue(engine.retry("manual-1"))
+        assertEquals(TaskStatus.QUEUED, task.status)
+        assertTrue(engine.remove("manual-1"))
+        assertFalse(engine.remove("manual-1"))
     }
 
     // ---- Phase 4: playlist selection, filtering, naming ----

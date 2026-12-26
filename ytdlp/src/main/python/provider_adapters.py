@@ -31,11 +31,18 @@ class _HTML(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.links, self.images, self.inputs, self.forms, self.text = [], [], [], [], []
+        self.meta, self.video_sources = [], []
         self._form = None
     def handle_starttag(self, tag, attrs):
         a = {str(k).lower(): (v or "") for k, v in attrs}
         tag = tag.lower()
-        if tag == "a" and a.get("href"):
+        if tag == "meta":
+            self.meta.append(a)
+        elif tag in ("video", "source"):
+            for key in ("src", "data-src", "data-video-url"):
+                if a.get(key):
+                    self.video_sources.append(a[key])
+        elif tag == "a" and a.get("href"):
             self.links.append((a["href"], " ".join((a.get("class",""), a.get("title",""), a.get("aria-label",""), a.get("download","")))))
         elif tag == "img" and a.get("src"):
             self.images.append(a["src"])
@@ -60,7 +67,19 @@ def _safe_url(value, base="", extra=()):
     return absolute
 
 def _format(url, ident, ext="mp4", image=False, audio=False, referer=""):
-    item = {"format_id": ident, "url": url, "ext": ext,
+    valid_exts = {"mp4", "m4v", "mov", "webm", "mkv", "m4a", "mp3", "aac",
+                  "ogg", "opus", "wav", "jpg", "jpeg", "png", "webp", "gif", "avif", "heic"}
+    ext = str(ext or "").lower().lstrip(".")
+    if ext not in valid_exts:
+        # Provider payloads sometimes place opaque labels in the container field.
+        # Recover the real container from the validated media URL path instead.
+        leaf = urlparse(str(url or "")).path.rsplit("/", 1)[-1]
+        candidate = leaf.rsplit(".", 1)[-1].lower() if "." in leaf else ""
+        ext = candidate if candidate in valid_exts else ("jpg" if image else "mp3" if audio else "mp4")
+    ident = re.sub(r"[^A-Za-z0-9._+-]", "-", str(ident or "provider-format")).strip("-")[:80]
+    if not ident:
+        ident = "provider-format"
+    item = {"format_id": ident, "url": url, "ext": ext, "container": ext,
             "vcodec": "none" if image or audio else "unknown",
             "acodec": "none" if image else ("mp3" if audio else "unknown"),
             "http_headers": {"User-Agent": UA, "Referer": referer} if referer else {"User-Agent": UA}}
@@ -193,6 +212,8 @@ def parse_snapchat(body, page_url):
     title = "Snapchat Spotlight"
     formats = []
     candidates = []
+    raw_clean_candidates = set()
+    audio_candidates = []
     raw_id = ""
     original = html.unescape(body or "")
     decoded = original
@@ -210,9 +231,21 @@ def parse_snapchat(body, page_url):
                 value = item.get(key)
                 if isinstance(value, str):
                     candidates.append(value)
+                    raw_clean_candidates.add(value)
+            for key in ("audioUrl", "audio_url", "audioSrc", "audio_src"):
+                value = item.get(key)
+                if isinstance(value, str):
+                    audio_candidates.append(value)
+                elif isinstance(value, list):
+                    audio_candidates.extend(v for v in value if isinstance(v, str))
     for source in (original, decoded):
+        audio_candidates.extend(re.findall(
+            r"""(?is)["'](?:audioUrl|audio_url|audioSrc|audio_src)["']\s*:\s*["']([^"']+)""",
+            source,
+        ))
         for raw in re.findall(r"""(?is)["'](?:videoUrl|video_url)["']\s*:\s*["']([^"']+)""", source):
             candidates.append(raw)
+            raw_clean_candidates.add(raw)
         if not raw_id:
             match = re.search(r"""(?is)["']rawSnapId["']\s*:\s*["']([^"']+)""", source)
             if match:
@@ -231,7 +264,25 @@ def parse_snapchat(body, page_url):
         u = _safe_url(raw, page_url)
         if u and u not in seen:
             seen.add(u)
-            formats.insert(0, _format(u, "snapchat-spotlight", "mp4", False, False, REFERERS["snapchat"]))
+            fmt = _format(u, "snapchat-spotlight", "mp4", False, False, REFERERS["snapchat"])
+            # A raw videoUrl in Spotlight page JSON points at the original CDN media asset.
+            if raw in raw_clean_candidates:
+                fmt["no_watermark"] = True
+            formats.insert(0, fmt)
+    audio_seen = set()
+    for raw in audio_candidates:
+        u = _safe_url(raw, page_url)
+        if not u or u in audio_seen:
+            continue
+        audio_seen.add(u)
+        path_ext = urlparse(u).path.rsplit(".", 1)
+        ext = path_ext[-1].lower() if len(path_ext) == 2 else "m4a"
+        if ext not in {"m4a", "mp3", "aac", "ogg", "opus", "wav"}:
+            ext = "m4a"
+        audio = _format(u, "snapchat-audio-" + str(len(audio_seen)), ext,
+                        False, True, REFERERS["snapchat"])
+        audio["no_watermark"] = True
+        formats.append(audio)
     info = _info(title, formats, "snapchat_next_data")
     if info and raw_id:
         info["id"] = raw_id
@@ -290,37 +341,113 @@ def parse_x_syndication(payload):
 
 def parse_threads(body, page_url):
     p = _HTML(); p.feed(body or "")
-    formats=[]
+    formats = []
     for obj in _json_blobs(body or ""):
         for item in _walk(obj):
             for v in item.get("video_versions") or []:
-                u=_safe_url(v.get("url") or "",page_url)
-                if u: formats.append(_format(u,"threads-video","mp4",False,False,REFERERS["threads"]))
-            cand=(item.get("image_versions2") or {}).get("candidates") or []
-            for i,v in enumerate(cand):
-                u=_safe_url(v.get("url") or "",page_url)
-                if u: formats.append(_format(u,"threads-image-"+str(i+1),"jpg",True,False,REFERERS["threads"]))
-    meta = re.findall(r'(?is)<meta[^>]+property=["\']og:(video|image)["\'][^>]+content=["\']([^"\']+)',body or "")
-    for kind,raw in meta:
-        u=_safe_url(raw,page_url)
-        if u: formats.append(_format(u,"threads-og-"+kind,"mp4" if kind=="video" else "jpg",kind=="image",False,REFERERS["threads"]))
-    return _info("Threads post",formats,"threads_embedded_json")
+                u = _safe_url(v.get("url") or "", page_url)
+                if u:
+                    formats.append(_format(u, "threads-video", "mp4", False, False, REFERERS["threads"]))
+            raw_video = item.get("video_url") or item.get("videoUrl")
+            u = _safe_url(raw_video or "", page_url)
+            if u:
+                formats.append(_format(u, "threads-video-embedded", "mp4", False, False, REFERERS["threads"]))
+            candidates = (item.get("image_versions2") or {}).get("candidates") or []
+            image_values = [item.get("display_url"), item.get("image_url")]
+            image_values.extend(v.get("url") for v in candidates if isinstance(v, dict))
+            for i, raw_image in enumerate(image_values):
+                u = _safe_url(raw_image or "", page_url)
+                if u:
+                    formats.append(_format(u, "threads-image-" + str(len(formats) + i + 1),
+                                           "jpg", True, False, REFERERS["threads"]))
+    for meta in p.meta:
+        key = (meta.get("property") or meta.get("name") or "").lower()
+        raw = meta.get("content") or ""
+        if key in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
+            u = _safe_url(raw, page_url)
+            if u:
+                formats.append(_format(u, "threads-og-video", "mp4", False, False, REFERERS["threads"]))
+        elif key in ("og:image", "twitter:image"):
+            u = _safe_url(raw, page_url)
+            if u:
+                formats.append(_format(u, "threads-og-image", "jpg", True, False, REFERERS["threads"]))
+    for raw in p.video_sources:
+        u = _safe_url(raw, page_url)
+        if u:
+            formats.append(_format(u, "threads-video-element", "mp4", False, False, REFERERS["threads"]))
+    unique = {item["url"]: item for item in formats}
+    return _info("Threads post", list(unique.values()), "threads_embedded_json")
+
 
 def parse_instagram(body, page_url):
     p = _HTML(); p.feed(body or "")
-    formats=[]
-    for raw in re.findall(r'(?is)["\']display_url["\']\s*:\s*["\']((?:\\.|[^"\\])*)',body or ""):
-        u=_safe_url(raw.replace("\\/","/"),page_url)
-        if u: formats.append(_format(u,"instagram-photo-"+str(len(formats)+1),"jpg",True,False,REFERERS["instagram"]))
-    for raw in re.findall(r'(?is)<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)',body or ""):
-        u=_safe_url(raw,page_url)
-        if u: formats.append(_format(u,"instagram-og-image","jpg",True,False,REFERERS["instagram"]))
-    for raw in re.findall(r'(?is)["\']video_url["\']\s*:\s*["\']([^"\']+)',body or ""):
-        u=_safe_url(raw,page_url)
-        if u: formats.append(_format(u,"instagram-progressive","mp4",False,False,REFERERS["instagram"]))
-    unique={x["url"]:x for x in formats}
-    ordered=sorted(unique.values(),key=lambda x: 0 if x["format_id"]=="instagram-progressive" else 1)
-    return _info("Instagram media",ordered,"instagram_fresh_page")
+    formats = []
+    blobs = _json_blobs(body or "")
+    try:
+        direct_json = json.loads(body or "")
+        if isinstance(direct_json, (dict, list)):
+            blobs.append(direct_json)
+    except Exception:
+        pass
+    for obj in blobs:
+        for item in _walk(obj):
+            video_urls = []
+            if item.get("video_url"):
+                video_urls.append(item.get("video_url"))
+            if item.get("videoUrl"):
+                video_urls.append(item.get("videoUrl"))
+            for version in item.get("video_versions") or []:
+                if isinstance(version, dict):
+                    video_urls.append(version.get("url") or "")
+            for raw in video_urls:
+                u = _safe_url(raw, page_url)
+                if u:
+                    fmt = _format(u, "instagram-progressive", "mp4", False, False, REFERERS["instagram"])
+                    size = item.get("video_size") or item.get("filesize") or item.get("file_size")
+                    if size:
+                        try: fmt["filesize"] = int(size)
+                        except (TypeError, ValueError): pass
+                    bitrate = item.get("bitrate") or item.get("video_bitrate")
+                    if bitrate:
+                        try: fmt["tbr"] = float(bitrate) / 1000.0
+                        except (TypeError, ValueError): pass
+                    duration = item.get("video_duration") or item.get("duration")
+                    if duration:
+                        try: fmt["duration"] = float(duration)
+                        except (TypeError, ValueError): pass
+                    for dimension in ("width", "height"):
+                        if item.get(dimension):
+                            try: fmt[dimension] = int(item[dimension])
+                            except (TypeError, ValueError): pass
+                    formats.append(fmt)
+            image_urls = []
+            if item.get("display_url"):
+                image_urls.append(item.get("display_url"))
+            candidates = (item.get("image_versions2") or {}).get("candidates") or []
+            image_urls.extend(v.get("url") or "" for v in candidates if isinstance(v, dict))
+            for raw in image_urls:
+                u = _safe_url(raw, page_url)
+                if u:
+                    formats.append(_format(u, "instagram-photo-" + str(len(formats) + 1),
+                                           "jpg", True, False, REFERERS["instagram"]))
+    for meta in p.meta:
+        key = (meta.get("property") or meta.get("name") or "").lower()
+        raw = meta.get("content") or ""
+        if key in ("og:video", "og:video:url", "og:video:secure_url", "twitter:player:stream"):
+            u = _safe_url(raw, page_url)
+            if u:
+                formats.append(_format(u, "instagram-og-video", "mp4", False, False, REFERERS["instagram"]))
+        elif key in ("og:image", "twitter:image"):
+            u = _safe_url(raw, page_url)
+            if u:
+                formats.append(_format(u, "instagram-og-image", "jpg", True, False, REFERERS["instagram"]))
+    for raw in p.video_sources:
+        u = _safe_url(raw, page_url)
+        if u:
+            formats.append(_format(u, "instagram-video-element", "mp4", False, False, REFERERS["instagram"]))
+    unique = {item["url"]: item for item in formats}
+    ordered = sorted(unique.values(), key=lambda item: 0 if item.get("vcodec") != "none" else 1)
+    return _info("Instagram media", ordered, "instagram_fresh_page")
 
 def _tweet_id(url):
     m=re.search(r'/(?:status|statuses)/(\d+)',str(url))
@@ -336,13 +463,99 @@ def _x_syndication(session,url):
             params={"id":tweet_id,"token":token},
             headers={"User-Agent":UA,"Referer":REFERERS["x"],"Accept":"application/json"},
             timeout=20)
-        if response.status_code==403:
-            raise RuntimeError("AUTH_REQUIRED_OR_SESSION_REJECTED")
+        _record_provider_response(response, "x")
         if response.status_code!=200: return None
         return parse_x_syndication(response.json())
-    except Exception as exc:
-        if "AUTH_REQUIRED_OR_SESSION_REJECTED" in str(exc): raise
+    except Exception:
         return None
+
+
+def _x_fxtwitter(session, url):
+    """Anonymous public X fallback when the official syndication endpoint is gated."""
+    parsed = urlparse(str(url))
+    parts = [part for part in parsed.path.split("/") if part]
+    tweet_id = _tweet_id(url)
+    if not tweet_id or len(parts) < 3:
+        return None
+    endpoint = "https://api.fxtwitter.com/2/status/" + tweet_id
+    try:
+        response = session.get(endpoint, headers={
+            "User-Agent": UA, "Referer": REFERERS["x"], "Accept": "application/json"
+        }, timeout=20)
+        _record_provider_response(response, "x_fxtwitter")
+        if response.status_code != 200:
+            _LAST_PROVIDER_DIAGNOSTICS["error"] = "FxTwitter HTTP " + str(response.status_code)
+            return None
+        payload = response.json()
+        tweet = (payload.get("status") or payload.get("tweet")) if isinstance(payload, dict) else None
+        if not isinstance(tweet, dict):
+            tweet = payload if isinstance(payload, dict) else {}
+        media = tweet.get("media") or {}
+        formats = []
+        for index, video in enumerate(media.get("videos") or []):
+            if not isinstance(video, dict):
+                continue
+            candidates = [video.get("url"), video.get("transcode_url")]
+            candidates.extend(v.get("url") for v in video.get("variants") or [] if isinstance(v, dict))
+            candidates.extend(v.get("url") for v in video.get("formats") or [] if isinstance(v, dict))
+            for raw in candidates:
+                u = _safe_url(raw or "")
+                if u:
+                    fmt = _format(u, "x-fxtwitter-video-" + str(index + 1), "mp4", False, False, REFERERS["x"])
+                    fmt["no_watermark"] = True
+                    formats.append(fmt)
+        for index, photo in enumerate(media.get("photos") or []):
+            if not isinstance(photo, dict):
+                continue
+            u = _safe_url(photo.get("url") or photo.get("src") or "")
+            if u:
+                formats.append(_format(u, "x-fxtwitter-photo-" + str(index + 1), "jpg", True, False, REFERERS["x"]))
+        unique = {item["url"]: item for item in formats}
+        if not unique:
+            _LAST_PROVIDER_DIAGNOSTICS["outcome"] = "parse_empty"
+            _LAST_PROVIDER_DIAGNOSTICS["error"] = "FxTwitter response contained no supported media URLs"
+            return None
+        return _info(tweet.get("text") or tweet.get("full_text") or "X post",
+                     list(unique.values()), "x_fxtwitter")
+    except Exception:
+        return None
+
+def _load_cookiefile(session, cookiefile, request_url):
+    """Load only host-matching Netscape cookies into the private CurlCFFI session."""
+    if not cookiefile:
+        return 0
+    host = (urlparse(str(request_url)).hostname or "").lower()
+    if not host:
+        return 0
+    loaded = 0
+    try:
+        with open(cookiefile, "r", encoding="utf-8", errors="replace") as source:
+            for raw in source:
+                line = raw.rstrip("\r\n")
+                if not line:
+                    continue
+                if line.startswith("#HttpOnly_"):
+                    line = line[len("#HttpOnly_"):]
+                elif line.startswith("#"):
+                    continue
+                fields = line.split("\t")
+                if len(fields) < 7:
+                    continue
+                domain, include_subdomains, path, secure, expires, name, value = fields[:7]
+                domain = domain.lstrip(".").lower()
+                if not domain or not name or "\n" in value or "\r" in value:
+                    continue
+                if host != domain and not (include_subdomains.upper() == "TRUE" and host.endswith("." + domain)):
+                    continue
+                try:
+                    session.cookies.set(name, value, domain=domain, path=path or "/")
+                    loaded += 1
+                except Exception:
+                    continue
+    except (OSError, UnicodeError):
+        return loaded
+    return loaded
+
 
 def _session():
     from curl_cffi import requests
@@ -354,23 +567,53 @@ def _token(html_body, name):
     m=re.search(r'(?i)'+re.escape(name)+r'\s*:\s*["\']([\w-]+)',html_body or "")
     return m.group(1) if m else ""
 
-def _request_page(session,url,referer):
-    return session.get(url,headers={"User-Agent":UA,"Referer":referer,"Accept":"text/html,application/xhtml+xml"},timeout=20,allow_redirects=True)
+_LAST_PROVIDER_DIAGNOSTICS = {"provider": "unknown", "http_status": "unknown", "outcome": "not_started", "error": ""}
 
-def extract_provider_media(url,cookiefile=None):
+def _record_provider_response(response, provider):
+    global _LAST_PROVIDER_DIAGNOSTICS
+    previous_host = _LAST_PROVIDER_DIAGNOSTICS.get("host", "")
+    _LAST_PROVIDER_DIAGNOSTICS = {
+        "provider": str(provider or "unknown"),
+        "host": previous_host,
+        "http_status": int(getattr(response, "status_code", 0) or 0) or "unknown",
+        "outcome": "http_" + str(getattr(response, "status_code", "unknown")),
+        "error": "",
+    }
+    return response
+
+def last_provider_diagnostics():
+    return dict(_LAST_PROVIDER_DIAGNOSTICS)
+
+def _request_page(session,url,referer):
+    response = session.get(url,headers={"User-Agent":UA,"Referer":referer,"Accept":"text/html,application/xhtml+xml"},timeout=20,allow_redirects=True)
+    host = (urlparse(str(response.url)).hostname or "").lower()
+    provider = next((name for name, domains in {
+        "facebook": ("facebook.com", "fb.watch"), "snapchat": ("snapchat.com",),
+        "threads": ("threads.net", "threads.com"), "instagram": ("instagram.com",),
+        "x": ("x.com", "twitter.com"), "tiktok": ("tiktok.com",),
+    }.items() if any(host == d or host.endswith("." + d) for d in domains)), "unknown")
+    return _record_provider_response(response, provider)
+
+def extract_provider_media(url,cookiefile=None,provider_hint=None):
     """Single-pass provider fallback; upstream failures are isolated and return None."""
-    host=(urlparse(str(url)).hostname or "").lower()
-    provider=next((k for k,domains in {
+    global _LAST_PROVIDER_DIAGNOSTICS
+    _LAST_PROVIDER_DIAGNOSTICS = {"provider": "unknown", "http_status": "unknown", "outcome": "started", "error": ""}
+    host=(urlparse(str(url)).hostname or "").lower().rstrip(".")
+    provider=provider_hint or next((k for k,domains in {
         "tiktok":("tiktok.com","vm.tiktok.com","vt.tiktok.com"),
         "facebook":("facebook.com","fb.watch"),
         "snapchat":("snapchat.com","shortt.snapchat.com"),
         "threads":("threads.net","threads.com"),
         "instagram":("instagram.com",),
         "x":("x.com","twitter.com"),
-    }.items() if any(host==d or host.endswith("."+d) for d in domains)),None)
-    if provider not in ("tiktok","facebook","snapchat","threads","instagram"): return None
+    }.items() if any(host==d or host.endswith("." + d) for d in domains)),None)
+    if provider not in ("tiktok","facebook","snapchat","threads","instagram","x"):
+        _LAST_PROVIDER_DIAGNOSTICS = {"provider":"unknown","host":host,"http_status":"unknown","outcome":"unsupported_host","error":str(host)[:200]}
+        return None
+    _LAST_PROVIDER_DIAGNOSTICS = {"provider":provider,"host":host,"http_status":"unknown","outcome":"started","error":""}
     try:
         s=_session()
+        _load_cookiefile(s, cookiefile, url)
         headers={"User-Agent":UA,"Referer":REFERERS[provider]}
         if provider=="tiktok":
             # SSSTik first; its token is single-use and scoped to the session.
@@ -425,11 +668,13 @@ def extract_provider_media(url,cookiefile=None):
             try:
                 _request_page(s,"https://fdown.net/","https://fdown.net/")
                 r=s.post("https://fdown.net/download.php",data={"URL":str(url)},headers=dict(headers,**{"Referer":"https://fdown.net/","Origin":"https://fdown.net"}),timeout=25)
+                _record_provider_response(r, "facebook")
                 parsed=parse_fdown(r.text)
                 if parsed:return parsed
             except Exception: pass
             try:
                 r=s.post("https://snapsave.app/action.php?lang=en",data={"url":str(url)},headers=dict(headers,**{"Referer":"https://snapsave.app/","Origin":"https://snapsave.app"}),timeout=25)
+                _record_provider_response(r, "facebook")
                 parsed=parse_snapsave(r.text)
                 if parsed:return parsed
             except Exception: pass
@@ -439,6 +684,7 @@ def extract_provider_media(url,cookiefile=None):
                 action=next((f.get("action") for f in form.forms if f.get("action")),"https://snapwc.com/facebook")
                 endpoint=urljoin("https://snapwc.com/",action)
                 r=s.post(endpoint,data={"url":str(url)},headers=headers,timeout=25)
+                _record_provider_response(r, "facebook")
                 parsed=parse_snapwc(r.json() if "json" in r.headers.get("content-type","") else r.text,endpoint)
                 if parsed:return parsed
             except Exception: pass
@@ -454,6 +700,8 @@ def extract_provider_media(url,cookiefile=None):
             if not cookiefile:
                 parsed=_x_syndication(s,str(url))
                 if parsed:return parsed
+                parsed=_x_fxtwitter(s,str(url))
+                if parsed:return parsed
         elif provider=="threads":
             r=_request_page(s,str(url),REFERERS["threads"])
             parsed=parse_threads(r.text,r.url)
@@ -467,6 +715,12 @@ def extract_provider_media(url,cookiefile=None):
             parsed=parse_instagram(r.text,r.url)
             if parsed:return parsed
     except Exception as exc:
-        # No exception content, request URL, cookies or token is written to logs.
+        # Keep a sanitized local reason; never persist request URLs, cookies or tokens.
+        message = re.sub(r"https?://[^\s]+", "[URL_REDACTED]", str(exc or ""))
+        message = re.sub(r"(?i)(cookie|authorization|token|session|sig|key)(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]", message)
+        _LAST_PROVIDER_DIAGNOSTICS = {
+            "provider": provider, "http_status": _LAST_PROVIDER_DIAGNOSTICS.get("http_status", "unknown"),
+            "outcome": type(exc).__name__, "error": message[:300],
+        }
         print("ZYRO_PROVIDER_FALLBACK unavailable: "+type(exc).__name__)
     return None

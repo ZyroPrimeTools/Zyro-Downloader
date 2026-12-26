@@ -13,6 +13,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Environment;
 import android.os.IBinder;
 import android.provider.MediaStore;
 
@@ -72,11 +73,23 @@ public class DownloadService extends Service {
     static boolean idle() { return CONTROLS.isEmpty(); }
 
     public static void start(Context ctx, long id) {
+        if (id <= 0) throw new IllegalArgumentException("A valid persistent download ID is required.");
+        Db db = Db.get(ctx);
+        Db.Item item = db.getItem(id);
+        if (item == null) throw new IllegalStateException("Persistent download record " + id + " was not found.");
         Intent i = new Intent(ctx, DownloadService.class);
         i.setAction(ACTION_START);
         i.putExtra("id", id);
-        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
-        else ctx.startService(i);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
+        } catch (RuntimeException error) {
+            item.status = Db.FAILED;
+            item.error = "Android could not start the download service: "
+                + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+            db.update(item);
+            throw error;
+        }
     }
 
     public static void pause(Context ctx, long id) {
@@ -135,12 +148,34 @@ public class DownloadService extends Service {
         long id = intent.getLongExtra("id", -1);
         if (ACTION_PAUSE.equals(action)) { pause(this, id); return START_STICKY; }
         if (ACTION_CANCEL.equals(action)) { cancel(this, id); return START_STICKY; }
-        if (id < 0) { stopSelf(); return START_NOT_STICKY; }
+        if (id <= 0) { stopSelf(); return START_NOT_STICKY; }
 
-        Db.Item it = Db.get(this).getItem(id);
-        if (it == null) { stopSelf(); return START_NOT_STICKY; }
-        startForeground(FG_ID, buildNotification(it, "Preparing download"));
+        // Promote immediately, before SQLite reads or queue setup, to satisfy the
+        // Android foreground-service start deadline on API 26+.
+        try {
+            Notification startup = buildStartupNotification();
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(FG_ID, startup, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(FG_ID, startup);
+            }
+        } catch (RuntimeException error) {
+            Db db = Db.get(this);
+            Db.Item failed = db.getItem(id);
+            if (failed != null) {
+                failed.status = Db.FAILED;
+                failed.error = "Android could not promote the download service to foreground: "
+                    + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+                db.update(failed);
+            }
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         foregroundId = id;
+        Db.Item it = Db.get(this).getItem(id);
+        if (it == null) { stopForeground(true); stopSelf(); return START_NOT_STICKY; }
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        manager.notify(FG_ID, buildNotification(it, "Preparing download"));
         if (CONTROLS.containsKey(id)) return START_STICKY;
         Control control = new Control();
         CONTROLS.put(id, control);
@@ -165,6 +200,8 @@ public class DownloadService extends Service {
                 synchronized (slotLock) {
                     Prefs prefs = new Prefs(this);
                     int limit = prefs.concurrentLimit();
+                    // Corrupt/legacy preference values must never create a zero-slot dead queue.
+                    if (limit != Prefs.LIMIT_UNLIMITED && limit < 1) limit = DownloadLimitPolicy.DEFAULT_LIMIT;
                     if (limit == Prefs.LIMIT_UNLIMITED || running.get() < limit) {
                         running.incrementAndGet();
                         slotTaken = true;
@@ -812,6 +849,8 @@ public class DownloadService extends Service {
         Control c = CURRENT.get();
         if (c != null) c.retryable = retryable;
         it.status = Db.FAILED;
+        YtDlpMediaEngine.lastFileStatus = "failed";
+        YtDlpMediaEngine.lastFileExists = false;
         it.error = message;
         it.speed = 0;
         Db.get(this).update(it);
@@ -843,6 +882,8 @@ public class DownloadService extends Service {
             if (shown != null && !shown.isEmpty()) it.filename = shown;
             partial.delete();
             it.uri = custom.toString();
+            recordFinalFile(custom, it.filename, "Custom folder");
+            YtDlpMediaEngine.lastSaveLocation = "Custom folder";
             it.status = Db.COMPLETED;
             it.downloaded = it.total;
             it.speed = 0;
@@ -853,6 +894,48 @@ public class DownloadService extends Service {
         }
         boolean customWanted = !new Prefs(this).customFolderUri().isEmpty();
         String folder = LinkLogic.folderForKind(it.kind);
+        if (android.os.Build.VERSION.SDK_INT < 29) {
+            if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                throw new java.io.IOException("Storage permission is required on Android 7–9. Grant it, then retry this download.");
+            }
+            File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+            File targetDir = new File(downloads, folder.replaceFirst("^Download/", ""));
+            if (!targetDir.isDirectory() && !targetDir.mkdirs()) {
+                throw new java.io.IOException("Could not create " + targetDir.getAbsolutePath());
+            }
+            Set<String> taken = new HashSet<>();
+            File[] existing = targetDir.listFiles();
+            if (existing != null) for (File file : existing) taken.add(file.getName().toLowerCase(Locale.US));
+            String finalName = LinkLogic.uniqueName(it.filename, taken);
+            File target = new File(targetDir, finalName);
+            try (InputStream in = new FileInputStream(partial);
+                 FileOutputStream out = new FileOutputStream(target)) {
+                byte[] buffer = new byte[65536]; int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                out.getFD().sync();
+            }
+            if (!target.isFile() || target.length() <= 0) {
+                target.delete();
+                throw new java.io.IOException("Saved file verification failed (missing or zero bytes).");
+            }
+            partial.delete();
+            it.filename = finalName;
+            it.uri = Uri.fromFile(target).toString();
+            it.total = target.length(); it.downloaded = target.length();
+            it.status = Db.COMPLETED; it.speed = 0; it.debug = ""; it.error = note;
+            YtDlpMediaEngine.lastFileStatus = "saved";
+            YtDlpMediaEngine.lastOutputFilename = finalName;
+            YtDlpMediaEngine.lastOutputExtension = finalName.contains(".")
+                ? finalName.substring(finalName.lastIndexOf('.')).toLowerCase(Locale.US) : "unknown";
+            YtDlpMediaEngine.lastSaveLocation = target.getAbsolutePath();
+            YtDlpMediaEngine.lastFileExists = true;
+            YtDlpMediaEngine.lastFileSize = target.length();
+            YtDlpMediaEngine.lastBytesWritten = target.length();
+            Db.get(this).update(it);
+            alert(it, "Download complete", finalName);
+            return;
+        }
         Set<String> taken = new HashSet<>();
         try (android.database.Cursor c = getContentResolver().query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI,
@@ -891,6 +974,8 @@ public class DownloadService extends Service {
 
         it.filename = finalName;
         it.uri = uri.toString();
+        recordFinalFile(uri, finalName, folder);
+        YtDlpMediaEngine.lastSaveLocation = folder;
         it.status = Db.COMPLETED;
         it.downloaded = it.total;
         it.speed = 0;
@@ -900,6 +985,30 @@ public class DownloadService extends Service {
             : note;
         Db.get(this).update(it);
         alert(it, "Download complete", finalName);
+    }
+
+    private void recordFinalFile(Uri uri, String fallbackName, String fallbackFolder) {
+        YtDlpMediaEngine.lastFileStatus = "saved";
+        YtDlpMediaEngine.lastOutputFilename = fallbackName == null ? "unknown" : fallbackName;
+        YtDlpMediaEngine.lastSaveLocation = fallbackFolder == null ? "unknown" : fallbackFolder;
+        YtDlpMediaEngine.lastFileExists = false;
+        YtDlpMediaEngine.lastFileSize = 0;
+        try (android.database.Cursor cursor = getContentResolver().query(uri,
+                new String[]{MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.RELATIVE_PATH}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) YtDlpMediaEngine.lastOutputFilename = name;
+                YtDlpMediaEngine.lastFileSize = cursor.getLong(1);
+                String path = cursor.getString(2);
+                if (path != null && !path.isEmpty()) YtDlpMediaEngine.lastSaveLocation = path.replaceAll("/$", "");
+                YtDlpMediaEngine.lastFileExists = YtDlpMediaEngine.lastFileSize > 0;
+            }
+        } catch (Exception ignored) { }
+        int dot = YtDlpMediaEngine.lastOutputFilename.lastIndexOf('.');
+        YtDlpMediaEngine.lastOutputExtension = dot >= 0
+            ? YtDlpMediaEngine.lastOutputFilename.substring(dot).toLowerCase(Locale.US) : "unknown";
+        YtDlpMediaEngine.lastBytesWritten = YtDlpMediaEngine.lastFileSize;
     }
 
     private boolean isOnWifi() {
@@ -930,6 +1039,22 @@ public class DownloadService extends Service {
         i.putExtra("id", id);
         return PendingIntent.getService(this, req, i,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification buildStartupNotification() {
+        Intent open = new Intent(this, MainActivity.class);
+        open.putExtra("tab", 1);
+        PendingIntent openPi = PendingIntent.getActivity(this, 7, open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_zyro)
+            .setContentTitle("Zyro Downloader")
+            .setContentText("Starting queued download…")
+            .setContentIntent(openPi)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(0, 0, true)
+            .build();
     }
 
     private Notification buildNotification(Db.Item it, String title) {

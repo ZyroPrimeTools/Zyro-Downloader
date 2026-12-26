@@ -37,6 +37,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -153,6 +154,7 @@ public class MainActivity extends Activity {
         ui = new Ui(prefs.isDark(this));
         db = Db.get(this);
         if (saved == null) db.recoverInterruptedIfIdle(this);
+        RuntimeSelfCheck.runAtStartup(getApplicationContext());
         getWindow().setStatusBarColor(ui.bg);
         getWindow().setNavigationBarColor(ui.bg);
         if (!ui.dark) {
@@ -245,6 +247,13 @@ public class MainActivity extends Activity {
     }
 
     private void continueStartupRequirements() {
+        if (Build.VERSION.SDK_INT >= 23 && Build.VERSION.SDK_INT <= 28
+                && !getSharedPreferences("zyro_startup", MODE_PRIVATE).getBoolean("legacy_storage_denied", false)
+                && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, 6);
+            return;
+        }
         if (Build.VERSION.SDK_INT >= 23 && !isBatteryUnrestricted()) {
             new AlertDialog.Builder(this)
                 .setTitle("Allow background downloads")
@@ -270,7 +279,9 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
             .setTitle("Storage is ready")
-            .setMessage("This Android version uses protected scoped storage. Zyro Downloader can save downloads safely to Download/Zyro without requesting broad storage access.")
+            .setMessage(Build.VERSION.SDK_INT <= 28
+                ? "Android 7–9 uses the legacy Download/Zyro folder. If storage permission was denied, enable Files and media access in Android App settings before saving."
+                : "This Android version uses protected scoped storage. Zyro Downloader saves downloads safely to Download/Zyro through MediaStore.")
             .setCancelable(false)
             .setPositiveButton("Continue", (dialog, which) -> {
                 getSharedPreferences("zyro_startup", MODE_PRIVATE).edit()
@@ -283,6 +294,14 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 5) continueStartupRequirements();
+        else if (requestCode == 6) {
+            boolean granted = grantResults.length > 0
+                && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED;
+            getSharedPreferences("zyro_startup", MODE_PRIVATE).edit()
+                .putBoolean("legacy_storage_denied", !granted).apply();
+            if (!granted) toast("Legacy Downloads access was denied. Saving to Download/Zyro will require this permission.");
+            continueStartupRequirements();
+        }
         else if (requestCode == REQUEST_DEBUG_REPORT_STORAGE) {
             String report = pendingDebugReport;
             pendingDebugReport = null;
@@ -623,6 +642,10 @@ public class MainActivity extends Activity {
         Button studio = chip("✦ Studio", false);
         studio.setOnClickListener(v -> { toolsResult = ""; studioUri = null; show(STUDIO); });
         header.addView(studio);
+        Button account = iconButton(PlatformSessionManager.hasAnySession(this) ? "♙•" : "♙");
+        account.setContentDescription("Platform login");
+        account.setOnClickListener(v -> showPlatformChooser());
+        header.addView(account, new LinearLayout.LayoutParams(dp(40), dp(40)));
         Button settings = iconButton("⚙");
         settings.setContentDescription("Settings");
         settings.setOnClickListener(v -> show(SETTINGS));
@@ -660,8 +683,8 @@ public class MainActivity extends Activity {
         goButton = ui.liquidButton(this, analyzing ? "Checking link…"
             : (urlText == null || urlText.trim().isEmpty() ? "Paste & Download" : "Download"));
         goButton.setTextSize(17);
-        goButton.setMinHeight(dp(56));
-        goButton.setPadding(dp(20), dp(12), dp(20), dp(12));
+        goButton.setMinHeight(dp(44));
+        goButton.setPadding(dp(16), dp(6), dp(16), dp(6));
         goButton.setEnabled(!analyzing);
         ui.pressEffect(goButton);
         goButton.setOnClickListener(v -> {
@@ -686,6 +709,7 @@ public class MainActivity extends Activity {
         hint.setGravity(Gravity.CENTER);
         card.addView(hint, ui.matchWrap());
         page.addView(card);
+        page.addView(ui.spacer(this, 12));
 
         LinearLayout chips = ui.row(this);
         addFilter(chips, "All", null);
@@ -1151,7 +1175,7 @@ public class MainActivity extends Activity {
                         : (option.label == null || option.label.isEmpty() ? "Video" : option.label);
                     String note = i == 0 ? "Best quality" : i == 1 ? "Recommended" : "More compatible";
                     if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
-                    addFormatChoice(options, quality, note, option.size, i == selectedVideo[0], () -> {
+                    addFormatChoice(options, quality, formatNote(note, option.formatId, option.ext, option.videoCodec, option.audioCodec), MediaSizeEstimator.estimateBytes(option.size, -1, option.durationSeconds, option.bitrate), i == selectedVideo[0], () -> {
                         selectedVideo[0] = index;
                         render[0].run();
                     });
@@ -1164,7 +1188,7 @@ public class MainActivity extends Activity {
                         ? Math.round(option.bitrate) + " kbps" : "Best available";
                     String note = i == 0 ? "Best audio" : "Standard";
                     if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
-                    addFormatChoice(options, quality, note, option.size, i == selectedAudio[0], () -> {
+                    addFormatChoice(options, quality, formatNote(note, option.formatId, option.ext, option.extractorProfile, ""), MediaSizeEstimator.estimateBytes(option.size, -1, option.durationSeconds, option.bitrate), i == selectedAudio[0], () -> {
                         selectedAudio[0] = index;
                         render[0].run();
                     });
@@ -1204,7 +1228,8 @@ public class MainActivity extends Activity {
             if (tab == TAB_VIDEO && !info.videos.isEmpty()) {
                 YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
                 String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
+                long estimated = MediaSizeEstimator.estimateBytes(chosen.size, -1, chosen.durationSeconds, chosen.bitrate);
+                String size = estimated > 0 ? "~" + LinkLogic.formatSize(estimated) : "Size unavailable";
                 String duration = chosen.durationSeconds > 0
                     ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
                 download.setText("Download Video · " + quality + duration + " · " + size);
@@ -1244,12 +1269,12 @@ public class MainActivity extends Activity {
         box.addView(options);
 
         download.setTextSize(15);
-        download.setMinHeight(dp(50));
+        download.setMinHeight(dp(44));
         download.setOnClickListener(v -> {
             if (selectedTab[0] == TAB_VIDEO && !info.videos.isEmpty()) {
-                startYtDlpDownload(info, info.videos.get(selectedVideo[0]), null);
+                startYtDlpDownload(info, info.videos.get(selectedVideo[0]), null, null);
             } else if (selectedTab[0] == TAB_AUDIO && !info.audios.isEmpty()) {
-                startYtDlpDownload(info, null, audioFormats[selectedAudioFormat[0]]);
+                startYtDlpDownload(info, null, info.audios.get(selectedAudio[0]), audioFormats[selectedAudioFormat[0]]);
             } else if (selectedTab[0] == TAB_IMAGE && !info.images.isEmpty()) {
                 startImageDownload(info, info.images.get(selectedImage[0]));
             }
@@ -1259,6 +1284,16 @@ public class MainActivity extends Activity {
 
         render[0].run();
         if (sheet != null) sheet.show();
+    }
+
+    private String formatNote(String note, String formatId, String container, String videoCodec, String audioCodec) {
+        StringBuilder value = new StringBuilder(note == null ? "" : note);
+        if (formatId != null && !formatId.isEmpty()) value.append("  ·  ").append(formatId);
+        if (container != null && !container.isEmpty()) value.append("  ·  ").append(container.toUpperCase(java.util.Locale.US));
+        String codecs = ((videoCodec == null ? "" : videoCodec) + " "
+            + (audioCodec == null ? "" : audioCodec)).trim();
+        if (!codecs.isEmpty()) value.append("  ·  ").append(codecs);
+        return value.toString();
     }
 
     private void addFormatChoice(LinearLayout parent, String quality, String note, long size,
@@ -1314,7 +1349,8 @@ public class MainActivity extends Activity {
     }
 
     private void startYtDlpDownload(YtDlpMediaEngine.Info info,
-                                    YtDlpMediaEngine.VideoOption video, String audioFormat) {
+                                    YtDlpMediaEngine.VideoOption video,
+                                    YtDlpMediaEngine.AudioOption audio, String audioFormat) {
         String extra;
         Db.Item it = new Db.Item();
         it.url = info.url;
@@ -1328,7 +1364,8 @@ public class MainActivity extends Activity {
                 : "webm".equals(ext) ? "video/webm" : "video/x-matroska";
         } else {
             if (info.audios.isEmpty()) { toast("No audio-only format is available for this link."); return; }
-            extra = YtDlpMediaEngine.audioExtra(info.audios.get(0), audioFormat);
+            if (audio == null) { toast("The selected audio format is no longer available. Analyze the link again."); return; }
+            extra = YtDlpMediaEngine.audioExtra(audio, audioFormat);
             String format = audioFormat == null ? "mp3" : audioFormat;
             it.filename = LinkLogic.sanitizeFileName((info.title == null || info.title.trim().isEmpty()
                 ? "Zyro-Downloader-audio" : info.title) + "." + format);
@@ -1336,7 +1373,7 @@ public class MainActivity extends Activity {
             it.mime = "mp3".equals(format) ? "audio/mpeg" : "m4a".equals(format) ? "audio/mp4"
                 : "wav".equals(format) ? "audio/wav" : "audio/ogg";
         }
-        long expectedBytes = video != null ? video.size : (info.audios.isEmpty() ? -1 : info.audios.get(0).size);
+        long expectedBytes = video != null ? video.size : (audio == null ? -1 : audio.size);
         java.io.File tempRoot = getExternalFilesDir(null);
         if (expectedBytes > 0 && tempRoot != null) {
             long free = tempRoot.getUsableSpace();
@@ -1353,10 +1390,45 @@ public class MainActivity extends Activity {
         it.extra = extra;
         it.total = -1;
         it.status = Db.QUEUED;
-        db.insert(it);
-        DownloadService.start(this, it.id);
-        toast("Online download added to queue.");
+        enqueuePlatformDownload(it);
         afterQueued();
+    }
+
+    /** Persist and verify a selected platform format before waking the real service worker. */
+    private void enqueuePlatformDownload(Db.Item item) {
+        long id = -1;
+        try {
+            if (item == null || !YtDlpMediaEngine.isRequest(item.extra)) {
+                throw new IllegalArgumentException("Selected platform format descriptor is missing.");
+            }
+            org.json.JSONObject spec = new org.json.JSONObject(item.extra.substring("ytdlp:".length()));
+            if (spec.optJSONObject("selectedFormatDescriptor") == null) {
+                throw new IllegalArgumentException("Selected format descriptor could not be persisted.");
+            }
+            id = db.insert(item);
+            if (id <= 0) throw new IllegalStateException("SQLite did not create a persistent download record.");
+            Db.Item persisted = db.getItem(id);
+            if (persisted == null || !YtDlpMediaEngine.isRequest(persisted.extra)
+                    || !persisted.extra.equals(item.extra)) {
+                throw new IllegalStateException("Persistent queue verification failed for the selected format.");
+            }
+            DownloadService.start(this, id);
+            toast("Download job #" + id + " added. Starting download…");
+        } catch (Exception error) {
+            if (id > 0) {
+                try {
+                    Db.Item failed = db.getItem(id);
+                    if (failed != null) {
+                        failed.status = Db.FAILED;
+                        failed.error = "Could not start download: " + (error.getMessage() == null
+                            ? error.getClass().getSimpleName() : error.getMessage());
+                        db.update(failed);
+                    }
+                } catch (Exception ignored) { }
+            }
+            String detail = error.getMessage();
+            toast("Could not start download: " + (detail == null ? error.getClass().getSimpleName() : detail));
+        }
     }
 
     /** Queue the single highest-resolution image (first in the sorted list). */
@@ -1451,7 +1523,7 @@ public class MainActivity extends Activity {
                     : ui.ghostButton(this, option.label);
                 b.setTextSize(13);
                 b.setMinHeight(dp(42));
-                b.setOnClickListener(v -> startYtDlpDownload(single, option, null));
+                b.setOnClickListener(v -> startYtDlpDownload(single, option, null, null));
                 LinearLayout.LayoutParams lp = ui.matchWrap();
                 lp.setMargins(0, dp(6), 0, 0);
                 box.addView(b, lp);
@@ -1473,7 +1545,7 @@ public class MainActivity extends Activity {
                 b.setMinimumWidth(0);
                 b.setMinHeight(dp(38));
                 b.setPadding(dp(8), dp(2), dp(8), dp(2));
-                b.setOnClickListener(v -> startYtDlpDownload(single, null, format));
+                b.setOnClickListener(v -> startYtDlpDownload(single, null, single.audios.isEmpty() ? null : single.audios.get(0), format));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
                 lp.setMargins(dp(2), dp(8), dp(2), 0);
                 formats.addView(b, lp);
@@ -2008,6 +2080,17 @@ public class MainActivity extends Activity {
         catch (Exception e) { toast("No file picker found."); }
     }
 
+    private void showPlatformChooser() {
+        String[] labels = PlatformSessionManager.providerLabels();
+        String[] ids = PlatformSessionManager.providerIds();
+        new AlertDialog.Builder(this).setTitle("Choose platform")
+            .setItems(labels, (dialog, which) -> PlatformSessionManager.showLoginDialog(
+                this, ids[which], () -> {
+                    toast("Platform session saved securely.");
+                    if (screen == SETTINGS) show(SETTINGS);
+                })).show();
+    }
+
     private void pickPlatformCookies() {
         suppressBackgroundPause = true;
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -2347,47 +2430,46 @@ public class MainActivity extends Activity {
         engine.addView(extractorRow);
         engine.addView(ui.spacer(this, 4));
         engine.addView(ui.text(this, "Bundled with the app. Updates arrive with app updates.", 12, ui.muted, false));
+        engine.addView(ui.spacer(this, 8));
+        TextView runtimeStatus = ui.text(this, RuntimeSelfCheck.summary(), 12, ui.muted, true);
+        engine.addView(runtimeStatus);
+        engine.addView(ui.spacer(this, 6));
+        TextView runtimeDetails = ui.text(this, RuntimeSelfCheck.componentDetails(), 11, ui.muted, false);
+        runtimeDetails.setTextIsSelectable(true);
+        engine.addView(runtimeDetails);
+        engine.addView(ui.spacer(this, 6));
+        Button runRuntimeCheck = ui.ghostButton(this, "Run runtime self-check");
+        runRuntimeCheck.setMinHeight(dp(40)); runRuntimeCheck.setMinimumHeight(dp(40));
+        runRuntimeCheck.setOnClickListener(v -> {
+            runtimeStatus.setText("Checking Python, yt-dlp, transport, media tools and storage…");
+            runtimeDetails.setText("Component details pending");
+            RuntimeSelfCheck.runAsync(getApplicationContext(), result -> {
+                runtimeStatus.setText(RuntimeSelfCheck.summaryText(result));
+                runtimeDetails.setText(RuntimeSelfCheck.componentDetailsText(result));
+            });
+        });
+        engine.addView(runRuntimeCheck, ui.matchWrap());
         page.addView(engine);
 
         LinearLayout platformAccess = ui.card(this);
-        platformAccess.addView(ui.text(this, "Platform access (optional)", 17, ui.text, true));
-        platformAccess.addView(ui.spacer(this, 6));
-        platformAccess.addView(ui.text(this,
-            "Some Facebook and Instagram posts require an account session. Import your own Netscape-format cookies.txt file from a browser where you are signed in. Cookies are stored only in this app's private storage and are used for extraction and downloads. Never share this file.",
-            12, ui.muted, false));
-        platformAccess.addView(ui.spacer(this, 10));
-        LinearLayout cookieActions = ui.row(this);
-        Button importCookies = ui.primaryButton(this,
-            YtDlpMediaEngine.hasPlatformCookies(this) ? "Replace cookies.txt" : "Import cookies.txt");
-        importCookies.setMinHeight(dp(48)); importCookies.setMinimumHeight(dp(48));
+        LinearLayout platformRow = ui.row(this);
+        LinearLayout platformText = new LinearLayout(this);
+        platformText.setOrientation(LinearLayout.VERTICAL);
+        platformText.addView(ui.text(this, "Platform access", 15, ui.text, true));
+        platformText.addView(ui.spacer(this, 2));
+        boolean webSessionReady = PlatformSessionManager.hasAnySession(this);
+        boolean legacyCookiesReady = new java.io.File(getFilesDir(), "platform-cookies.txt").isFile();
+        platformText.addView(ui.text(this, webSessionReady ? "Signed in sessions available"
+            : legacyCookiesReady ? "Imported cookies available" : "Anonymous public mode", 11, ui.muted, false));
+        platformRow.addView(platformText, new LinearLayout.LayoutParams(0, -2, 1f));
+        Button importCookies = ui.smallButton(this,
+            new java.io.File(getFilesDir(), "platform-cookies.txt").isFile()
+                ? "Replace cookies.txt (optional)" : "Import cookies.txt (optional)", false);
+        importCookies.setTextSize(11);
+        importCookies.setMinHeight(dp(38)); importCookies.setMinimumHeight(dp(38));
         importCookies.setOnClickListener(v -> pickPlatformCookies());
-        cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        if (YtDlpMediaEngine.hasPlatformCookies(this)) {
-            cookieActions.addView(gap(8));
-            Button clearCookies = ui.ghostButton(this, "Remove");
-            clearCookies.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("Remove platform cookies?")
-                .setMessage("Saved cookies will be deleted from this device. You can import a new file later.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Remove", (d, w) -> clearPlatformCookies()).show());
-            clearCookies.setMinHeight(dp(48)); clearCookies.setMinimumHeight(dp(48));
-            cookieActions.addView(clearCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
-        }
-        platformAccess.addView(cookieActions);
-        platformAccess.addView(ui.spacer(this, 5));
-        TextView cookieStatus = ui.text(this,
-            YtDlpMediaEngine.hasPlatformCookies(this)
-                ? "  SESSION READY  •  Clear  "
-                : "  NO COOKIES IMPORTED  ",
-            11, ui.dark ? 0xFF8DE5D4 : 0xFF087F70, true);
-        GradientDrawable cookieChip = new GradientDrawable();
-        cookieChip.setColor(ui.dark ? 0x3320BFA5 : 0x1A0B9B84);
-        cookieChip.setCornerRadius(dp(30));
-        cookieChip.setStroke(dp(1), ui.dark ? 0x664DD6C3 : 0x5580CFC2);
-        cookieStatus.setBackground(cookieChip);
-        cookieStatus.setPadding(dp(8), dp(3), dp(8), dp(3));
-        cookieStatus.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
-        platformAccess.addView(cookieStatus);
+        platformRow.addView(importCookies);
+        platformAccess.addView(platformRow);
         page.addView(platformAccess);
 
         bg.execute(() -> {
@@ -2480,27 +2562,109 @@ public class MainActivity extends Activity {
     private String pendingDebugReport;
 
     private void showLocalDebugReport() {
-        String attemptUrl = YtDlpMediaEngine.lastAttemptUrl == null || YtDlpMediaEngine.lastAttemptUrl.isEmpty()
-            ? urlText : YtDlpMediaEngine.lastAttemptUrl;
-        String report = DebugReport.create(this, attemptUrl, YtDlpMediaEngine.lastFormatCount,
-            YtDlpMediaEngine.lastFormatSizes, YtDlpMediaEngine.lastDuration,
-            YtDlpMediaEngine.lastHttpStatus, YtDlpMediaEngine.lastErrorClass,
-            YtDlpMediaEngine.lastOutcome, YtDlpMediaEngine.lastActiveHandler,
-            YtDlpMediaEngine.lastPythonVersion, YtDlpMediaEngine.lastYtDlpVersion,
-            YtDlpMediaEngine.lastCurlCffiVersion, YtDlpMediaEngine.lastJsRuntimeStatus);
-        new AlertDialog.Builder(this)
+        final String report;
+        try {
+            String attemptUrl = YtDlpMediaEngine.lastAttemptUrl == null || YtDlpMediaEngine.lastAttemptUrl.isEmpty()
+                ? urlText : YtDlpMediaEngine.lastAttemptUrl;
+            report = DebugReport.create(this, attemptUrl, YtDlpMediaEngine.lastFormatCount,
+                YtDlpMediaEngine.lastFormatSizes, YtDlpMediaEngine.lastDuration,
+                YtDlpMediaEngine.lastHttpStatus, YtDlpMediaEngine.lastErrorClass,
+                YtDlpMediaEngine.lastOutcome, YtDlpMediaEngine.lastActiveHandler,
+                YtDlpMediaEngine.lastPythonVersion, YtDlpMediaEngine.lastYtDlpVersion,
+                YtDlpMediaEngine.lastCurlCffiVersion, YtDlpMediaEngine.lastJsRuntimeStatus);
+            if (report == null || report.trim().isEmpty()) {
+                throw new IllegalStateException("Debug report generator returned an empty JSON document.");
+            }
+        } catch (Exception error) {
+            String detail = error.getMessage();
+            if (detail == null || detail.trim().isEmpty()) detail = error.toString();
+            new AlertDialog.Builder(this).setTitle("Local Debug Report")
+                .setMessage("Could not generate debug report:\n" + detail)
+                .setPositiveButton("Close", null).show();
+            return;
+        }
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(8), dp(16), dp(12));
+        TextView description = ui.text(this,
+            "Review this sanitized report before sharing. It remains on this device unless you choose to share it.",
+            12, ui.muted, false);
+        content.addView(description);
+        content.addView(ui.spacer(this, 8));
+        ScrollView previewScroll = new ScrollView(this);
+        previewScroll.setFillViewport(false);
+        TextView preview = ui.text(this, report, 11, ui.text, false);
+        preview.setTextIsSelectable(true);
+        preview.setTypeface(android.graphics.Typeface.MONOSPACE);
+        preview.setPadding(dp(10), dp(10), dp(10), dp(10));
+        preview.setBackground(ui.rounded(ui.surface2, 12, this));
+        previewScroll.addView(preview, new ScrollView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(previewScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        Button copy = ui.ghostButton(this, "Copy JSON");
+        Button save = ui.ghostButton(this, "Save JSON");
+        Button share = ui.ghostButton(this, "Share Diagnostics");
+        actions.addView(copy, ui.matchWrap());
+        actions.addView(ui.spacer(this, 5));
+        actions.addView(save, ui.matchWrap());
+        actions.addView(ui.spacer(this, 5));
+        actions.addView(share, ui.matchWrap());
+        content.addView(ui.spacer(this, 10));
+        content.addView(actions);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("Local Debug Report")
-            .setMessage("The report contains device/app versions and a sanitized identifier for the URL currently entered. The report includes the latest in-app extractor/download attempt captured by the runtime; fields not observed remain marked unknown. No data is sent anywhere.")
-            .setNeutralButton("Copy JSON", (d, w) -> {
-                ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (clipboard != null) {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
-                    toast("Sanitized debug report copied.");
-                }
-            })
-            .setPositiveButton("Save JSON", (d, w) -> saveLocalDebugReport(report))
+            .setView(content)
             .setNegativeButton("Close", null)
-            .show();
+            .create();
+        copy.setOnClickListener(v -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard == null) {
+                toast("Clipboard service is unavailable.");
+                return;
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
+            toast("Sanitized JSON copied to clipboard.");
+        });
+        save.setOnClickListener(v -> saveLocalDebugReport(report));
+        share.setOnClickListener(v -> shareDebugReport(report));
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            int width = Math.min(dp(560), getResources().getDisplayMetrics().widthPixels - dp(32));
+            dialog.getWindow().setLayout(Math.max(dp(280), width), dp(620));
+        }
+    }
+
+    private void shareDebugReport(String report) {
+        try {
+            File directory = new File(getCacheDir(), "shared-diagnostics");
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw new java.io.IOException("Could not create diagnostics sharing folder.");
+            }
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(new java.util.Date());
+            File file = new File(directory, "zyro-debug-" + stamp + ".json");
+            try (FileOutputStream output = new FileOutputStream(file)) {
+                output.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                output.flush();
+            }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("application/json");
+            send.putExtra(Intent.EXTRA_SUBJECT, "Zyro Downloader diagnostics");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newUri(getContentResolver(), "Zyro diagnostics JSON", uri));
+            startActivity(Intent.createChooser(send, "Share diagnostics"));
+        } catch (Exception error) {
+            String detail = error.getMessage();
+            toast("Could not share diagnostics: " + (detail == null ? error.getClass().getSimpleName() : detail));
+        }
     }
 
     private void saveLocalDebugReport(String report) {
@@ -2515,8 +2679,20 @@ public class MainActivity extends Activity {
 
     private void writeLocalDebugReport(String report) {
         try {
-            DebugReport.save(this, report);
-            toast("Saved to Download/Zyro/logs.");
+            Uri savedUri = DebugReport.save(this, report);
+            String savedName = "zyro-debug-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(new java.util.Date()) + ".json";
+            if (savedUri != null && "content".equals(savedUri.getScheme())) {
+                try (android.database.Cursor cursor = getContentResolver().query(savedUri,
+                        new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) {
+                        savedName = cursor.getString(0);
+                    }
+                }
+                toast("Saved: Download/Zyro/logs/" + savedName);
+            } else {
+                toast("Saved: " + (savedUri == null ? savedName : savedUri.getPath()));
+            }
         } catch (Exception e) {
             toast("Could not save report: " + e.getClass().getSimpleName());
         }

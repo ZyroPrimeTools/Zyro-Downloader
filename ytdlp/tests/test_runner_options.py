@@ -1,4 +1,5 @@
 import sys
+import json
 import types
 import unittest
 from pathlib import Path
@@ -33,10 +34,55 @@ import ytdlp_runner
 
 class RunnerOptionsTest(unittest.TestCase):
 
+    def test_attempt_diagnostics_reset_clears_previous_provider_and_fallbacks(self):
+        ytdlp_runner._LAST_ERROR_DIAGNOSTICS = {"provider_name": "Snapchat", "bytes_written": 2888013}
+        ytdlp_runner._LAST_FALLBACK_ATTEMPTS = [{"provider": "microlink", "http_status": 429}]
+        ytdlp_runner._reset_attempt_state()
+        self.assertEqual(ytdlp_runner._LAST_ERROR_DIAGNOSTICS, {})
+        self.assertEqual(ytdlp_runner._LAST_FALLBACK_ATTEMPTS, [])
+
+
+    def test_bundled_qjs_path_is_explicitly_wired_to_yt_dlp_ejs(self):
+        from unittest.mock import patch
+        qjs = "/data/user/0/com.zyro.downloader/files/bin/qjs"
+        with patch.dict(ytdlp_runner.os.environ, {"ZYRO_QJS_PATH": qjs}):
+            with patch.object(ytdlp_runner.os.path, "isfile", return_value=True):
+                with patch.object(ytdlp_runner.os, "access", return_value=True):
+                    with patch.object(ytdlp_runner.shutil, "which", return_value=None):
+                        options = ytdlp_runner.normalize_ytdlp_options({})
+        self.assertEqual(options["js_runtimes"], {"quickjs": {"path": qjs}})
+
+    def test_snapchat_resolver_runs_before_generic_ytdlp_extractor(self):
+        from unittest.mock import patch
+        fallback = {
+            "id": "snap-123",
+            "title": "Spotlight",
+            "formats": [{
+                "format_id": "snapchat-spotlight",
+                "url": "https://cf-st.sc-cdn.net/video.mp4",
+                "ext": "mp4",
+                "vcodec": "h264",
+                "acodec": "none",
+            }],
+            "_zyro_fallback": "snapchat_next_data",
+        }
+        with patch.object(ytdlp_runner, "_apply_provider_impersonation", lambda *_: None):
+            with patch.object(ytdlp_runner, "_provider_fallback_info", return_value=fallback) as resolver:
+                with patch.object(ytdlp_runner, "_youtube_dl") as generic:
+                    result = json.loads(ytdlp_runner.extract_metadata_json(
+                        "https://www.snapchat.com/spotlight/snap-123", {}
+                    ))
+                resolver.assert_called_once()
+                generic.assert_not_called()
+                self.assertEqual(result["id"], "snap-123")
+                self.assertEqual(result["_zyro_fallback"], "snapchat_next_data")
+
     def test_impersonate_string_is_converted_to_object_before_youtubedl(self):
         options = ytdlp_runner.normalize_ytdlp_options({"impersonate": "CHROME-152"})
         self.assertIsInstance(options["impersonate"], FakeImpersonateTarget)
         self.assertEqual(options["impersonate"].value, "chrome-152")
+        # Restore the explicit stub in case another fixture patched the shared module.
+        ytdlp_runner.yt_dlp.YoutubeDL = FakeYoutubeDL
         ydl = ytdlp_runner._youtube_dl({"impersonate": "chrome-152"})
         self.assertIsInstance(ydl.options["impersonate"], FakeImpersonateTarget)
 
@@ -80,9 +126,10 @@ class RunnerOptionsTest(unittest.TestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
-        self.assertIn('String combinedFormat = videoId + "+" + audioId', source)
-        self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
-        self.assertIn('"merged", listener', source)
+        self.assertIn('fetchFormat(context, url, videoId, videoProfile', source)
+        self.assertIn('fetchFormat(context, url, audioId, audioProfile', source)
+        self.assertIn('-map 0:v:0 -map 1:a:0 -c copy', source)
+        self.assertIn('FFmpegKit.execute(command)', source)
 
     def test_youtube_clients_exclude_android_sdkless(self):
         options = {}
@@ -189,6 +236,229 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertEqual(info["formats"][0]["width"], 640)
         self.assertEqual(info["formats"][1]["vcodec"], "none")
 
+    def test_diagnostics_redact_cookie_headers_bearer_tokens_and_signed_urls(self):
+        message = (
+            "Cookie: sessionid=private; csrftoken=secret\n"
+            "Authorization: Bearer abc.def.ghi\n"
+            "failed https://example.test/watch?id=123&token=secret#private"
+        )
+        cleaned = ytdlp_runner._sanitize_exception_message(message)
+        self.assertNotIn("private", cleaned)
+        self.assertNotIn("secret", cleaned)
+        self.assertNotIn("abc.def.ghi", cleaned)
+        self.assertIn("[REDACTED_HEADER]", cleaned)
+        self.assertIn("[URL_REDACTED]", cleaned)
+
+    def test_format_metadata_normalizes_container_and_preserves_real_format_id(self):
+        info = {"formats": [{
+            "format_id": "137+140", "ext": "irzxsoy",
+            "container": "mp4", "url": "https://cdn.example/video.mp4",
+            "width": "1920", "height": "1080", "vcodec": "avc1", "acodec": "none",
+            "filesize_approx": "2048",
+        }]}
+        normalized = ytdlp_runner._normalize_format_metadata(info)["formats"][0]
+        self.assertEqual(normalized["format_id"], "137+140")
+        self.assertEqual(normalized["ext"], "mp4")
+        self.assertEqual(normalized["container"], "mp4")
+        self.assertEqual(normalized["width"], 1920)
+        self.assertEqual(normalized["height"], 1080)
+        self.assertEqual(normalized["filesize_approx"], 2048)
+
+    def test_microlink_429_is_marked_skipped_and_does_not_block_fallback(self):
+        fake_requests = types.SimpleNamespace(get=lambda *args, **kwargs:
+            types.SimpleNamespace(status_code=429, json=lambda: {}))
+        fake_curl = types.ModuleType("curl_cffi")
+        fake_curl.requests = fake_requests
+        previous = list(ytdlp_runner._LAST_FALLBACK_ATTEMPTS)
+        try:
+            ytdlp_runner._LAST_FALLBACK_ATTEMPTS = []
+            with unittest.mock.patch.dict(sys.modules, {"curl_cffi": fake_curl}):
+                self.assertIsNone(ytdlp_runner._microlink_fallback("https://example.test/post"))
+            self.assertEqual(ytdlp_runner._LAST_FALLBACK_ATTEMPTS[-1]["outcome"], "rate_limited_skipped")
+            self.assertEqual(ytdlp_runner._LAST_FALLBACK_ATTEMPTS[-1]["http_status"], 429)
+        finally:
+            ytdlp_runner._LAST_FALLBACK_ATTEMPTS = previous
+
+    def test_instagram_estimate_uses_duration_and_resolution_when_bitrate_missing(self):
+        estimated = ytdlp_runner._estimated_size_bytes({"height": 1080}, 60)
+        self.assertEqual(estimated, 37500000)
+
+    def test_version_field_is_protected_from_phone_redaction(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        sanitizer = (root / "app/src/main/java/com/zyro/downloader/DiagnosticSanitizer.java").read_text(encoding="utf-8")
+        self.assertIn("VERSION_FIELD", sanitizer)
+        self.assertIn("__ZYRO_VERSION_", sanitizer)
+        self.assertIn('yt_dlp_version', sanitizer)
+        self.assertIn('value = value.replace("__ZYRO_VERSION_"', sanitizer)
+
+    def test_retry_options_are_forced_to_manual_retry_only(self):
+        options = ytdlp_runner.normalize_ytdlp_options({
+            "retries": 5, "fragment_retries": 9, "extractor_retries": 3
+        })
+        self.assertEqual(options["retries"], 0)
+        self.assertEqual(options["fragment_retries"], 0)
+        self.assertEqual(options["extractor_retries"], 0)
+
+    def test_snapchat_next_flight_audio_and_raw_video_urls_are_extracted(self):
+        from provider_adapters import parse_snapchat
+        page = r'''<script>self.__next_f.push([1, "{\"videoUrl\":\"https://cf-st.sc-cdn.net/raw.mp4\",\"audioUrl\":\"https://cf-st.sc-cdn.net/audio.m4a\"}"]);</script>'''
+        info = parse_snapchat(page, "https://www.snapchat.com/spotlight/example")
+        self.assertTrue(info)
+        self.assertTrue(any(f["no_watermark"] and f["vcodec"] != "none" for f in info["formats"]))
+        audio = [f for f in info["formats"] if f["format_id"].startswith("snapchat-audio")]
+        self.assertEqual(len(audio), 1)
+        self.assertEqual(audio[0]["ext"], "m4a")
+        self.assertEqual(audio[0]["vcodec"], "none")
+
+    def test_x_public_syndication_fallback_is_reachable_without_cookies(self):
+        from unittest.mock import patch
+        import provider_adapters
+        expected = {"formats": [{"format_id": "x-video-1", "url": "https://video.twimg.com/video.mp4"}]}
+        with patch.object(provider_adapters, "_session", return_value=object()), \
+             patch.object(provider_adapters, "_x_syndication", return_value=expected) as syndication:
+            result = provider_adapters.extract_provider_media("https://x.com/user/status/123")
+        self.assertEqual(result, expected)
+        syndication.assert_called_once()
+
+    def test_threads_image_and_carousel_candidates_are_extracted(self):
+        from provider_adapters import parse_threads
+        page = (
+            '<script id="__NEXT_DATA__" type="application/json">'
+            '{"props":{"post":{"carousel_media":['
+            '{"image_versions2":{"candidates":[{"url":"https://cdn.threads.net/one.jpg"}]}},'
+            '{"display_url":"https://cdn.threads.net/two.jpg"}'
+            ']}}}</script>'
+        )
+        info = parse_threads(page, "https://www.threads.com/@user/post/1")
+        images = [f for f in info["formats"] if f["vcodec"] == "none"]
+        self.assertEqual(len(images), 2)
+
+    def test_retry_loop_marker_is_absent_from_download_workers(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        python = (root / "ytdlp/src/main/python/ytdlp_runner.py").read_text(encoding="utf-8")
+        service = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertNotIn("f.f.f.f", python.lower())
+        self.assertNotIn("f.f.f.f", service.lower())
+        self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", service)
+
+    def test_qjs_runtime_path_configuration_uses_executable_private_binary(self):
+        import os
+        import tempfile
+        previous = os.environ.get("ZYRO_QJS_PATH")
+        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+            qjs_path = handle.name
+        try:
+            os.chmod(qjs_path, 0o700)
+            configured = ytdlp_runner.configure_runtime_paths(qjs_path)
+            self.assertEqual(configured["status"], "PASS")
+            report = ytdlp_runner.runtime_diagnostics()
+            self.assertEqual(report["qjs_path"], qjs_path)
+            self.assertEqual(report["runtime_components"]["qjs"]["status"], "PASS")
+            self.assertTrue(report["qjs_smoke_test"])
+        finally:
+            if previous is None:
+                os.environ.pop("ZYRO_QJS_PATH", None)
+            else:
+                os.environ["ZYRO_QJS_PATH"] = previous
+            Path(qjs_path).unlink(missing_ok=True)
+
+    def test_runtime_diagnostics_has_explicit_component_status_and_paths(self):
+        report = ytdlp_runner.runtime_diagnostics()
+        components = report["runtime_components"]
+        for key in ("python", "yt_dlp", "curl_cffi", "qjs", "ffmpeg", "ffprobe", "aria2c"):
+            self.assertIn(key, components)
+            self.assertIn("status", components[key])
+        self.assertEqual(components["python"]["status"], "PASS")
+        self.assertIn("qjs_path", report)
+        self.assertIn("ffmpeg_path", report)
+        self.assertIn("ffprobe_path", report)
+        self.assertIn("aria2c_path", report)
+
+    def test_provider_adapter_applies_only_domain_scoped_cookiefile_entries(self):
+        import tempfile
+        import provider_adapters
+        class Jar:
+            def __init__(self):
+                self.items = []
+            def set(self, name, value, domain=None, path=None):
+                self.items.append((name, value, domain, path))
+        class Session:
+            def __init__(self):
+                self.cookies = Jar()
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as handle:
+            handle.write(
+                "# Netscape HTTP Cookie File\n"
+                ".instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tprivate-session\n"
+                ".facebook.com\tTRUE\t/\tTRUE\t0\tc_user\twrong-domain\n"
+            )
+            cookie_path = handle.name
+        try:
+            session = Session()
+            count = provider_adapters._load_cookiefile(
+                session, cookie_path, "https://www.instagram.com/reel/example/"
+            )
+            self.assertEqual(count, 1)
+            self.assertEqual(session.cookies.items, [
+                ("sessionid", "private-session", "instagram.com", "/")
+            ])
+        finally:
+            Path(cookie_path).unlink(missing_ok=True)
+
+    def test_webview_session_manager_encrypts_and_feeds_private_cookie_jar(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        manager = (root / "app/src/main/java/com/zyro/downloader/PlatformSessionManager.java").read_text(encoding="utf-8")
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        adapters = (root / "ytdlp/src/main/python/provider_adapters.py").read_text(encoding="utf-8")
+        self.assertIn("AndroidKeyStore", manager)
+        self.assertIn("AES/GCM/NoPadding", manager)
+        self.assertIn("STORE + \".tmp\"", manager)
+        self.assertIn("manager.getCookie", manager)
+        self.assertIn("materializeCookieFile", manager)
+        self.assertIn("PlatformSessionManager.materializeCookieFile", engine)
+        self.assertIn("PlatformSessionManager.clear(context)", engine)
+        self.assertIn("_load_cookiefile(s, cookiefile, url)", adapters)
+        runtime_assets = (root / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text(encoding="utf-8")
+        workflow = (root / ".github/workflows/build-apk.yml").read_text(encoding="utf-8")
+        self.assertIn("runtime/arm64-v8a/qjs", runtime_assets)
+        self.assertIn("Build pinned Android ARM64 QuickJS qjs runtime", workflow)
+        self.assertIn("b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a", workflow)
+        self.assertIn('setContentDescription("Platform login")', main)
+        self.assertIn("Choose platform", main)
+        self.assertNotIn("Sign in inside Zyro", main)
+        self.assertIn("Import cookies.txt (optional)", main)
+
+    def test_runtime_self_check_is_run_at_startup_and_included_in_debug_report(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        check = (root / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text(encoding="utf-8")
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        report = (root / "app/src/main/java/com/zyro/downloader/DebugReport.java").read_text(encoding="utf-8")
+        for component in ('"python"', '"yt_dlp"', '"curl_cffi"', '"qjs"', '"ffmpeg"', '"ffprobe"', '"aria2c"', '"storage"', '"cookies_session"'):
+            self.assertIn(component, check)
+        self.assertIn("RuntimeSelfCheck.runAtStartup(getApplicationContext())", main)
+        self.assertIn('report.put("runtime_self_check", RuntimeSelfCheck.collect(context))', report)
+
+    def test_sqlite_queue_keeps_manual_controls_and_no_automatic_retry(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        db = (root / "app/src/main/java/com/zyro/downloader/Db.java").read_text(encoding="utf-8")
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        service = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertIn("extends SQLiteOpenHelper", db)
+        self.assertIn("CREATE TABLE downloads", db)
+        self.assertIn("private void pauseItem", main)
+        self.assertIn("private void resumeItem", main)
+        self.assertIn("private void retryItem", main)
+        self.assertIn('sheetRow(box, "Cancel download"', main)
+        self.assertIn('sheetRow(box, "Delete"', main)
+        self.assertIn("Failure is terminal here; the user explicitly starts any subsequent retry.", service)
+        self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", service)
+
     def test_microlink_response_rejects_non_https_and_missing_media(self):
         self.assertIsNone(ytdlp_runner._microlink_response_to_info({
             "status": "success", "data": {"video": {"url": "http://cdn.example/v.mp4"}}
@@ -269,7 +539,9 @@ class RunnerOptionsTest(unittest.TestCase):
         about_start = source.index('LinearLayout about = ui.card(this);', diagnostics_start)
         self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[platform_start:storage_start])
         self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[diagnostics_start:about_start])
-        self.assertIn("cookieStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
+        self.assertIn("Anonymous public mode", source)
+        self.assertIn("ui.smallButton(this", source)
+        self.assertNotIn("Sign in inside Zyro", source)
         self.assertIn("diagnosticsStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
 
     def test_battery_optimization_state_and_request_intent_are_present(self):
@@ -362,7 +634,9 @@ class RunnerOptionsTest(unittest.TestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
-        self.assertIn("downloadDirectMedia(context, directUrl, url, target, videoId, listener)", source)
+        self.assertIn("resolveFreshDirectMedia(url, descriptor)", source)
+        self.assertIn('descriptor.optString("source", "yt_dlp")', source)
+        self.assertIn('"fallback_adapter".equals(sourceKind)', source)
         self.assertIn("String freshUrl = directUrl == null ? \"\" : directUrl.trim()", source)
         self.assertNotIn("extractMetadataJson(context, pageUrl, true)", source)
 
@@ -484,6 +758,375 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn('File "', serialized)
         self.assertNotIn("https://", serialized)
 
+
+    def test_resolve_fresh_download_uses_new_provider_url_and_selected_format(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "id": "tikwm", "_zyro_fallback": "tikwm_api",
+                "formats": [
+                    {"format_id": "tikwm-hd", "url": "https://cdn.example/fresh-1080.mp4",
+                     "ext": "mp4", "height": 1080, "vcodec": "h264", "acodec": "none"},
+                    {"format_id": "tikwm-sd", "url": "https://cdn.example/fresh-720.mp4",
+                     "ext": "mp4", "height": 720, "vcodec": "h264", "acodec": "none"},
+                    {"format_id": "tikwm-audio", "url": "https://cdn.example/audio.mp3",
+                     "ext": "mp3", "vcodec": "none", "acodec": "aac"},
+                ],
+            }
+            descriptor = {"source": "fallback_adapter", "provider": "tikwm_api",
+                          "format_id": "tikwm-hd", "media_type": "video",
+                          "height": 1080, "quality_label": "1080p", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "TikTok", "https://www.tiktok.com/@u/video/1", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["fresh_url"], "https://cdn.example/fresh-1080.mp4")
+            self.assertNotIn("stale", result["fresh_url"])
+            self.assertEqual(result["matched_format_id"], "tikwm-hd")
+            self.assertEqual(result["actual_request_handler"], "curl_cffi")
+            self.assertIn("Referer", result["headers"])
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_resolve_fresh_download_rejects_missing_format_and_type_switch(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "id": "tikwm", "formats": [
+                    {"format_id": "audio", "url": "https://cdn.example/audio.mp3",
+                     "ext": "mp3", "vcodec": "none", "acodec": "aac"}
+                ]}
+            descriptor = {"source": "fallback_adapter", "provider": "tikwm",
+                          "format_id": "gone", "media_type": "video",
+                          "height": 1080, "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "TikTok", "https://www.tiktok.com/@u/video/1", json.dumps(descriptor)))
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "FORMAT_NO_LONGER_AVAILABLE")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_resolve_fresh_download_yt_dlp_returns_same_dash_selector(self):
+        descriptor = {"source": "yt_dlp", "media_type": "video",
+                      "format_id": "137", "extra_selector": "137+140", "container": "mp4"}
+        result = json.loads(ytdlp_runner.resolve_fresh_download(
+            "YouTube", "https://youtu.be/example", json.dumps(descriptor)))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["directive"], "yt_dlp")
+        self.assertEqual(result["format_selector"], "137+140")
+        self.assertEqual(result["merge_output_format"], "mp4")
+
+    def test_video_descriptor_is_serialized_with_dash_pair_and_source(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn('json.put("selectedFormatDescriptor", descriptor)', source)
+        self.assertIn('descriptor.put("extra_selector", option.audioFormatId.isEmpty() ? option.formatId : option.formatId + "+" + option.audioFormatId)', source)
+        self.assertIn('descriptor.put("media_type", "video")', source)
+        self.assertIn('descriptor.put("media_type", "audio")', source)
+
+
+
+    def test_direct_media_download_writes_nonzero_bytes_with_mocked_http_200(self):
+        import tempfile
+        from unittest.mock import patch
+        class FakeResponse:
+            status = 200
+            headers = {"content-type": "video/mp4"}
+            def __init__(self): self.chunks = [b"zyro-video-bytes", b""]
+            def read(self, size): return self.chunks.pop(0)
+            def close(self): pass
+        class FakeYdl:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def urlopen(self, request): return FakeResponse()
+        networking = types.ModuleType("yt_dlp.networking")
+        class FakeRequest:
+            def __init__(self, url, headers=None, extensions=None):
+                self.url, self.headers, self.extensions = url, headers, extensions
+        networking.Request = FakeRequest
+        with tempfile.TemporaryDirectory() as directory:
+            output = str(Path(directory) / "mock-video.mp4")
+            with patch.dict(sys.modules, {"yt_dlp.networking": networking}), \
+                 patch.object(ytdlp_runner, "_select_request_handler", return_value="curl_cffi"), \
+                 patch.object(ytdlp_runner, "_youtube_dl", return_value=FakeYdl()):
+                written = ytdlp_runner._download_direct_media_impl(
+                    "https://cdn.example/video.mp4", output, "https://www.tiktok.com/post")
+            self.assertGreater(written, 0)
+            self.assertTrue(Path(output).is_file())
+            self.assertGreater(Path(output).stat().st_size, 0)
+            self.assertEqual(Path(output).suffix, ".mp4")
+
+    def test_direct_media_download_rejects_non_media_http_response(self):
+        import tempfile
+        from unittest.mock import patch
+        class FakeResponse:
+            status = 403
+            headers = {"content-type": "text/html"}
+            def read(self, size): return b""
+            def close(self): pass
+        class FakeYdl:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def urlopen(self, request): return FakeResponse()
+        networking = types.ModuleType("yt_dlp.networking")
+        networking.Request = lambda *args, **kwargs: object()
+        with tempfile.TemporaryDirectory() as directory:
+            output = str(Path(directory) / "blocked.mp4")
+            with patch.dict(sys.modules, {"yt_dlp.networking": networking}), \
+                 patch.object(ytdlp_runner, "_select_request_handler", return_value="curl_cffi"), \
+                 patch.object(ytdlp_runner, "_youtube_dl", return_value=FakeYdl()):
+                with self.assertRaisesRegex(RuntimeError, "HTTP error 403"):
+                    ytdlp_runner._download_direct_media_impl(
+                        "https://cdn.example/video.mp4", output, "https://www.tiktok.com/post")
+
+
+    def test_resolve_fresh_image_uses_selected_carousel_slide(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "_zyro_provider": "instagram",
+                "formats": [
+                    {"format_id": "slide-0", "image_index": 0, "url": "https://cdn.example/slide0.jpg",
+                     "ext": "jpg", "width": 1080, "height": 1080},
+                    {"format_id": "slide-1", "image_index": 1, "url": "https://cdn.example/fresh-slide1.webp",
+                     "ext": "webp", "width": 1440, "height": 1800},
+                ]}
+            descriptor = {"source": "fallback_adapter", "provider": "instagram",
+                          "format_id": "stale-id", "media_type": "image",
+                          "image_index": 1, "slide_index": 1,
+                          "width": 1440, "height": 1800, "container": "webp"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Instagram", "https://www.instagram.com/p/example/", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["fresh_url"], "https://cdn.example/fresh-slide1.webp")
+            self.assertEqual(result["media_type"], "image")
+            self.assertEqual(result["container"], "webp")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_resolve_fresh_image_rejects_missing_slide_without_type_switch(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "formats": [
+                    {"format_id": "video", "url": "https://cdn.example/video.mp4",
+                     "ext": "mp4", "vcodec": "h264", "acodec": "none"}
+                ]}
+            descriptor = {"source": "fallback_adapter", "provider": "threads",
+                          "format_id": "missing-slide", "media_type": "image",
+                          "image_index": 2, "slide_index": 2, "container": "jpg"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Threads", "https://www.threads.net/@u/post/1", json.dumps(descriptor)))
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "FORMAT_NO_LONGER_AVAILABLE")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+
+    def test_selected_platform_format_persists_and_starts_real_service(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        service = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertIn("enqueuePlatformDownload(it)", main)
+        self.assertIn('spec.optJSONObject("selectedFormatDescriptor")', main)
+        self.assertIn("id = db.insert(item)", main)
+        self.assertIn("db.getItem(id)", main)
+        self.assertIn("DownloadService.start(this, id)", main)
+        self.assertIn("ctx.startForegroundService(i)", service)
+        self.assertIn("startForeground(FG_ID, startup, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)", service)
+        self.assertIn("startForeground(FG_ID, startup)", service)
+        self.assertIn("buildStartupNotification()", service)
+        self.assertIn("downloadPlatform(it, control)", service)
+        self.assertIn("YtDlpMediaEngine.download(this, it.id, it.url, it.filename, it.extra", service)
+        self.assertIn("result.length() <= 0", service)
+
+    def test_debug_report_dialog_has_preview_copy_save_share_and_visible_failure(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        report = (root / "app/src/main/java/com/zyro/downloader/DebugReport.java").read_text(encoding="utf-8")
+        self.assertIn('TextView preview = ui.text(this, report', main)
+        self.assertIn('new ScrollView(this)', main)
+        self.assertIn('"Copy JSON"', main)
+        self.assertIn('"Save JSON"', main)
+        self.assertIn('"Share Diagnostics"', main)
+        self.assertIn('Intent.ACTION_SEND', main)
+        self.assertIn('Intent.EXTRA_STREAM', main)
+        self.assertIn('Could not generate debug report:', main)
+        self.assertIn('throw new IllegalStateException("Debug report generation failed:', report)
+
+
+    def test_audio_fallback_extracts_audio_from_snapchat_muxed_video(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "_zyro_provider": "snapchat",
+                "formats": [{"format_id": "snapchat-spotlight",
+                    "url": "https://cf-st.sc-cdn.net/fresh-spotlight.mp4",
+                    "ext": "mp4", "vcodec": "unknown", "acodec": "unknown"}],
+            }
+            descriptor = {"source": "fallback_adapter", "provider": "snapchat_next_data",
+                "format_id": "snapchat-spotlight", "media_type": "audio", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Snapchat", "https://www.snapchat.com/spotlight/example", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["extract_audio_from_video"])
+            self.assertEqual(result["fresh_url"], "https://cf-st.sc-cdn.net/fresh-spotlight.mp4")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_audio_fallback_extracts_audio_from_x_muxed_video(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "_zyro_provider": "x_syndication",
+                "formats": [{"format_id": "x-video-1",
+                    "url": "https://video.twimg.com/fresh.mp4",
+                    "ext": "mp4", "vcodec": "unknown", "acodec": "unknown"}],
+            }
+            descriptor = {"source": "fallback_adapter", "provider": "x_syndication",
+                "format_id": "x-video-1", "media_type": "audio", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "X", "https://x.com/user/status/123", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["extract_audio_from_video"])
+            self.assertEqual(result["media_type"], "audio")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_facebook_video_and_audio_fallback_chain_returns_muxed_audio_source(self):
+        from provider_adapters import parse_fdown
+        info = parse_fdown('<a href="https://video.xx.fbcdn.net/reel.mp4">HD Video</a>')
+        self.assertTrue(info["formats"])
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: info
+            descriptor = {"source": "fallback_adapter", "provider": "fdown_html",
+                "format_id": info["formats"][0]["format_id"], "media_type": "audio", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Facebook", "https://www.facebook.com/share/v/example", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["extract_audio_from_video"])
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_threads_video_parser_and_instagram_size_estimation(self):
+        from provider_adapters import parse_threads, parse_instagram
+        thread = parse_threads(
+            '<meta content="https://cdn.threads.net/reel.mp4" property="og:video">',
+            "https://www.threads.net/@user/post/1")
+        self.assertTrue(any(item["vcodec"] != "none" for item in thread["formats"]))
+        insta = parse_instagram(
+            '<script id="__NEXT_DATA__" type="application/json">'
+            '{"props":{"video_versions":[{"url":"https://scontent.cdninstagram.com/reel.mp4"}]}}'
+            '</script>', "https://www.instagram.com/reel/abc/")
+        self.assertTrue(any(item["format_id"] == "instagram-progressive" for item in insta["formats"]))
+        self.assertEqual(ytdlp_runner._estimated_size_bytes(
+            {"filesize": 1200, "filesize_approx": 2000, "tbr": 800}, 10), 1200)
+        self.assertEqual(ytdlp_runner._estimated_size_bytes(
+            {"filesize_approx": 2000, "tbr": 800}, 10), 2000)
+        self.assertEqual(ytdlp_runner._estimated_size_bytes({"tbr": 800}, 10), 1000000)
+
+    def test_debug_report_preserves_versions_and_bridges_python_traceback(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        sanitizer = (root / "app/src/main/java/com/zyro/downloader/DiagnosticSanitizer.java").read_text(encoding="utf-8")
+        report = (root / "app/src/main/java/com/zyro/downloader/DebugReport.java").read_text(encoding="utf-8")
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn("VERSION_FIELD", sanitizer)
+        self.assertIn("safeVersion(ytDlpVersion)", report)
+        self.assertIn("capturePythonDiagnosticsFromBridge", engine)
+        self.assertIn('callAttr("last_error_diagnostics_json")', engine)
+        self.assertIn('callAttr("last_error_traceback")', engine)
+        self.assertIn("lastProviderHttpStatus", report)
+        self.assertIn("lastDownloadHttpStatus", report)
+
+    def test_format_extension_is_allowlisted_and_dash_uses_ffmpegkit_merge(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn("safeMediaExtension(ext", engine)
+        self.assertIn('runFfmpeg("-y -i " + quote(video.getAbsolutePath())', engine)
+        self.assertIn('-map 0:v:0 -map 1:a:0 -c copy', engine)
+        self.assertIn("FFmpegKit.execute(command)", engine)
+
+
+    def test_audio_fallback_extracts_instagram_progressive_video(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "_zyro_provider": "instagram_fresh_page",
+                "duration": 12,
+                "formats": [{"format_id": "instagram-progressive",
+                    "url": "https://scontent.cdninstagram.com/fresh-reel.mp4",
+                    "ext": "mp4", "vcodec": "h264", "acodec": "aac"}],
+            }
+            descriptor = {"source": "fallback_adapter", "provider": "instagram_fresh_page",
+                "format_id": "instagram-progressive", "media_type": "audio", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Instagram", "https://www.instagram.com/reel/example/", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertTrue(result["extract_audio_from_video"])
+            self.assertEqual(result["estimated_bytes"], 1200000)
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_fresh_resolution_failure_contains_sanitized_python_frames(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: None
+            descriptor = {"source": "fallback_adapter", "provider": "snapchat",
+                "format_id": "missing", "media_type": "audio", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Snapchat", "https://www.snapchat.com/spotlight/example", json.dumps(descriptor)))
+            self.assertFalse(result["ok"])
+            self.assertTrue(result["message"])
+            self.assertTrue(result["python_traceback_frames"])
+            self.assertIn("fresh_url_resolution", ytdlp_runner.last_error_diagnostics_json())
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_youtube_progressive_fallback_selector_is_wired(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn("bestaudio[protocol^=http]/best[protocol^=http]", engine)
+        self.assertIn("best[protocol^=http][vcodec!=none][acodec!=none]", engine)
+        self.assertIn("android_vr,web_safari,ios", engine)
+
+    def test_clean_stream_priority_precedes_stale_watermarked_format_id(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "_zyro_provider": "tikwm",
+                "formats": [
+                    {"format_id": "old-watermarked", "url": "https://cdn.tiktokcdn.com/wm.mp4", "ext": "mp4", "vcodec": "h264", "acodec": "aac", "no_watermark": False},
+                    {"format_id": "tikwm-hd", "url": "https://cdn.tiktokcdn.com/clean.mp4", "ext": "mp4", "vcodec": "h264", "acodec": "aac", "no_watermark": True},
+                ],
+            }
+            descriptor = {"source": "fallback_adapter", "provider": "tikwm", "format_id": "old-watermarked", "media_type": "video", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download("TikTok", "https://www.tiktok.com/@u/video/1", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["fresh_url"], "https://cdn.tiktokcdn.com/clean.mp4")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_attempt_state_reset_is_wired_before_inspect_and_download(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn("private static void resetAttemptState", engine)
+        self.assertGreaterEqual(engine.count("resetAttemptState(url,"), 2)
+
+    def test_java_video_options_prioritize_and_label_clean_formats(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn('row.noWatermark = f.optBoolean("no_watermark", false)', engine)
+        self.assertIn('Boolean.compare(b.noWatermark, a.noWatermark)', engine)
+        self.assertIn('option.noWatermark = row.noWatermark', engine)
+        self.assertIn('No Watermark', engine)
 
 if __name__ == "__main__":
     unittest.main()
