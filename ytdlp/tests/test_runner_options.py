@@ -76,12 +76,23 @@ class RunnerOptionsTest(unittest.TestCase):
             ytdlp_runner._cli_to_opts(["--retries", "-1"])
 
 
+    def test_dash_video_audio_ids_are_one_ytdlp_merge_job(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn('String combinedFormat = videoId + "+" + audioId', source)
+        self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
+        self.assertIn('"merged", listener', source)
+
     def test_youtube_clients_exclude_android_sdkless(self):
         options = {}
         ytdlp_runner._apply_youtube_client_fallbacks("https://youtu.be/example", options)
         clients = options["extractor_args"]["youtube"]["player_client"]
         self.assertIn("default", clients)
         self.assertIn("-android_sdkless", clients)
+        self.assertIn("android_vr", clients)
+        self.assertIn("web_safari", clients)
+        self.assertIn("ios", clients)
         self.assertIn("android_vr", clients)
         self.assertIn("web_safari", clients)
         self.assertIn("ios", clients)
@@ -341,6 +352,28 @@ class RunnerOptionsTest(unittest.TestCase):
                 delattr(networking_stub, "Request")
             else:
                 networking_stub.Request = original_request
+
+    def test_microlink_api_does_not_pass_browser_impersonation(self):
+        import inspect
+        source = inspect.getsource(ytdlp_runner._microlink_fallback)
+        self.assertNotIn("impersonate=", source)
+
+    def test_direct_fallback_worker_uses_selected_url_without_reextracting(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn("downloadDirectMedia(context, directUrl, url, target, videoId, listener)", source)
+        self.assertIn("String freshUrl = directUrl == null ? \"\" : directUrl.trim()", source)
+        self.assertNotIn("extractMetadataJson(context, pageUrl, true)", source)
+
+    def test_root_applies_status_bar_and_cutout_insets(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("WindowCompat.setDecorFitsSystemWindows(getWindow(), false)", source)
+        self.assertIn("ViewCompat.setOnApplyWindowInsetsListener(content", source)
+        self.assertIn("WindowInsetsCompat.Type.statusBars()", source)
+        self.assertIn("WindowInsetsCompat.Type.displayCutout()", source)
 
     def test_x_api_uses_syndication_without_cookies_and_graphql_with_cookies(self):
         public_options = {}

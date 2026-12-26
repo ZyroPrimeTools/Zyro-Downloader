@@ -94,8 +94,8 @@ jobs:
           APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
           VERSION_CODE="$(awk '/^[[:space:]]*versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)"
 
-          if [ "$VERSION_CODE" != "37" ]; then
-            echo "This workflow only publishes versionCode 37; found $VERSION_CODE"
+          if [ "$VERSION_CODE" != "38" ]; then
+            echo "This workflow only publishes versionCode 38; found $VERSION_CODE"
             exit 1
           fi
 
@@ -105,8 +105,8 @@ jobs:
           fi
 
           test -n "$APP_VERSION"
-          if [ "$APP_VERSION" != "1.7.4" ]; then
-            echo "This workflow only publishes the approved v1.7.4 release; found $APP_VERSION"
+          if [ "$APP_VERSION" != "1.7.5" ]; then
+            echo "This workflow only publishes the approved v1.7.5 release; found $APP_VERSION"
             exit 1
           fi
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"

@@ -171,8 +171,13 @@ def _capture_python_exception(exc, stage, url=""):
                else _sanitize_exception_message(exc))
     _LAST_ERROR_DIAGNOSTICS = {
         "extraction_stage": str(stage),
+        "download_stage": str(stage) if "download" in str(stage) else "",
+        "direct_vs_ytdlp": "direct" if "direct" in str(stage) else ("ytdlp" if "download" in str(stage) else "metadata"),
         "provider_name": provider,
         "provider_http_status": status,
+        "http_status": status,
+        "exception_type": type(exc).__name__,
+        "message": failure,
         "requested_request_handler": "curl_cffi",
         "actual_request_handler": "unavailable",
         "js_runtime_status": "available" if any(shutil.which(x) for x in ("qjs", "deno", "node")) else "unavailable",
@@ -664,7 +669,6 @@ def _microlink_fallback(url):
             "https://api.microlink.io/",
             params={"url": str(url), "video": "true"},
             headers={"User-Agent": DESKTOP_CHROME_UA, "Accept": "application/json"},
-            impersonate=DEFAULT_IMPERSONATE_TARGET,
             timeout=18, allow_redirects=True,
         )
         _LAST_FALLBACK_ATTEMPTS.append({
@@ -816,7 +820,7 @@ def _open_graph_media_fallback(url, opts):
         print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
         return None
 
-def download_direct_media(media_url, output_path, page_url, cookiefile=None):
+def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=None):
     """Download a refreshed provider URL through yt-dlp's CurlCFFIRH RequestDirector."""
     from yt_dlp.networking import Request
     headers = {
@@ -858,6 +862,15 @@ def download_direct_media(media_url, output_path, page_url, cookiefile=None):
     if total <= 0:
         raise RuntimeError("Direct media endpoint returned an empty file")
     return total
+
+
+def download_direct_media(media_url, output_path, page_url, cookiefile=None):
+    """Capture sanitized direct-media failures for Java Debug Report."""
+    try:
+        return _download_direct_media_impl(media_url, output_path, page_url, cookiefile)
+    except Exception as exc:
+        _capture_python_exception(exc, "direct_media_download", page_url)
+        raise
 
 
 # ---------------------------------------------------------------------------
