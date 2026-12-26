@@ -534,7 +534,8 @@ public final class YtDlpMediaEngine {
                 if (!video && !audio) continue;
                 FormatRow row = new FormatRow();
                 row.id = id;
-                row.directUrl = "curl_cffi_open_graph_video".equals(root.optString("_zyro_fallback", ""))
+                String fallbackType = root.optString("_zyro_fallback", "");
+                row.directUrl = ("curl_cffi_open_graph_video".equals(fallbackType) || "tikwm_api".equals(fallbackType))
                     ? f.optString("url", "") : "";
                 row.ext = ext.isEmpty() ? "mp4" : ext;
                 row.extractorProfile = root.optString("_zyro_extractor_profile", "");
@@ -894,7 +895,8 @@ public final class YtDlpMediaEngine {
         // Re-open the page at tap time and use its newly signed OG media URL.
         String metadata = extractMetadataJson(context, pageUrl, true);
         JSONObject root = lastJsonObject(metadata);
-        if (root == null || !"curl_cffi_open_graph_video".equals(root.optString("_zyro_fallback", ""))) {
+        String fallbackType = root == null ? "" : root.optString("_zyro_fallback", "");
+        if (root == null || !("curl_cffi_open_graph_video".equals(fallbackType) || "tikwm_api".equals(fallbackType))) {
             throw new IOException("The direct media URL could not be refreshed. Analyze the post again.");
         }
         JSONArray formats = root.optJSONArray("formats");
