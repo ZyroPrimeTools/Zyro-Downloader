@@ -7,11 +7,14 @@ import re
 import html as html_lib
 import platform
 import shutil
+import traceback
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 import yt_dlp
 
 DEFAULT_IMPERSONATE_TARGET = "chrome-152"
+_CURL_PREFERENCE_INSTALLED = False
+_LAST_ERROR_DIAGNOSTICS = {}
 DESKTOP_CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
@@ -89,9 +92,93 @@ def normalize_ytdlp_options(options):
     return opts
 
 
+def _install_curl_cffi_preference():
+    """Prefer CurlCFFIRH whenever a request explicitly carries an impersonation target."""
+    global _CURL_PREFERENCE_INSTALLED
+    if _CURL_PREFERENCE_INSTALLED:
+        return True
+    try:
+        from yt_dlp.networking.common import _RH_PREFERENCES
+        from yt_dlp.networking._curlcffi import CurlCFFIRH
+        def prefer_zyro_curl(handler, request):
+            extensions = getattr(request, "extensions", {}) or {}
+            if isinstance(handler, CurlCFFIRH) and extensions.get("impersonate") is not None:
+                return 1000
+            return 0
+        _RH_PREFERENCES.add(prefer_zyro_curl)
+        _CURL_PREFERENCE_INSTALLED = True
+        return True
+    except Exception:
+        return False
+
+
+def _select_request_handler(url, options):
+    """Return the first handler that validates for the exact impersonated request."""
+    from yt_dlp.networking import Request
+    opts = normalize_ytdlp_options(options)
+    _install_curl_cffi_preference()
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        request = Request(
+            str(url),
+            headers=opts.get("http_headers") or {},
+            extensions={"impersonate": opts.get("impersonate")},
+        )
+        for handler in ydl._request_director._get_handlers(request):
+            try:
+                handler.validate(request)
+                return handler.RH_NAME
+            except Exception:
+                continue
+    return "unavailable"
+
+
 def _youtube_dl(options):
-    """Single construction boundary: YoutubeDL never receives a raw target string."""
+    """Single construction boundary: normalized options and curl preference precede every instance."""
+    _install_curl_cffi_preference()
     return yt_dlp.YoutubeDL(normalize_ytdlp_options(options))
+
+
+def _sanitize_exception_message(value):
+    message = str(value or "")
+    message = re.sub(r"(?i)(cookie|authorization|token|session|csrf|signature|sig|key)(\\s*[:=]\\s*)[^\\s,;]+", r"\\1\\2[REDACTED]", message)
+    message = re.sub(r"https?://[^\\s]+", "[URL_REDACTED]", message)
+    return message[:500]
+
+
+def _capture_python_exception(exc, stage, url=""):
+    """Keep structural Python frames and a redacted exception message for local diagnostics."""
+    global _LAST_ERROR_DIAGNOSTICS
+    frames = []
+    for frame in traceback.extract_tb(exc.__traceback__):
+        frames.append({
+            "file": frame.filename.rsplit("/", 1)[-1].rsplit("\\\\", 1)[-1],
+            "line": int(frame.lineno),
+            "func": frame.name,
+            "exception_type": type(exc).__name__,
+        })
+    _LAST_ERROR_DIAGNOSTICS = {
+        "extraction_stage": str(stage),
+        "final_failure_reason": _sanitize_exception_message(exc),
+        "python_traceback_frames": frames[-40:],
+        "outcome": "failed",
+    }
+    return _LAST_ERROR_DIAGNOSTICS
+
+
+def last_error_traceback():
+    """Compact sanitized Python traceback text for Chaquopy; excludes source lines and locals."""
+    data = _LAST_ERROR_DIAGNOSTICS or {}
+    lines = ["Python traceback (sanitized):"]
+    for frame in data.get("python_traceback_frames", []):
+        lines.append('  File "' + frame.get("file", "unknown") + '", line '
+                     + str(frame.get("line", 0)) + ", in " + frame.get("func", "unknown"))
+    if data.get("final_failure_reason"):
+        lines.append(data.get("final_failure_reason"))
+    return "\\n".join(lines)
+
+
+def last_error_diagnostics_json():
+    return json.dumps(_LAST_ERROR_DIAGNOSTICS, sort_keys=True)
 
 
 
@@ -108,7 +195,9 @@ def runtime_diagnostics():
         "impersonate_api_available": False,
         "impersonate_target_checks": {},
         "curl_cffi_handler_registered": False,
-        "active_request_handler": "urllib",
+        "requested_request_handler": "curl_cffi",
+        "actual_request_handler": "unavailable",
+        "active_request_handler": "unavailable",
     }
     # yt-dlp EJS expects an executable runtime (qjs/deno/node), not merely
     # the unrelated Python quickjs module.
@@ -150,11 +239,19 @@ def runtime_diagnostics():
         result["curl_cffi_handler_registered"] = (
             "curl_cffi" in _REQUEST_HANDLERS and CurlCFFIRH.RH_NAME == "curl_cffi"
         )
-        result["active_request_handler"] = (
-            "curl_cffi" if result["curl_cffi_available"]
-            and result["curl_cffi_native_loaded"]
-            and result["curl_cffi_handler_registered"] else "urllib"
-        )
+        if result["curl_cffi_available"] and result["curl_cffi_native_loaded"] and result["curl_cffi_handler_registered"]:
+            try:
+                probe_url = "https://www.instagram.com/"
+                probe_options = {
+                    "quiet": True, "no_warnings": True,
+                    "http_headers": {"User-Agent": DESKTOP_CHROME_UA},
+                    "impersonate": ImpersonateTarget.from_str(DEFAULT_IMPERSONATE_TARGET),
+                }
+                _install_curl_cffi_preference()
+                result["actual_request_handler"] = _select_request_handler(probe_url, probe_options)
+            except Exception as handler_error:
+                result["handler_selection_error"] = type(handler_error).__name__
+        result["active_request_handler"] = result["actual_request_handler"]
         for target in ("chrome-152", "chrome", "chrome-150", "safari"):
             try:
                 parsed = ImpersonateTarget.from_str(target)
@@ -217,13 +314,15 @@ def extract_metadata_json(url, options):
                 if fallback is not None:
                     return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
-    except Exception:
+    except Exception as exc:
+        _capture_python_exception(exc, "metadata_extraction", url)
         fallback = _open_graph_media_fallback(url, opts)
         if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
             tikwm = _tikwm_fallback(url)
             if tikwm is not None:
                 fallback = tikwm
         if fallback is not None:
+            _LAST_ERROR_DIAGNOSTICS["outcome"] = "fallback_metadata_success"
             return json.dumps(fallback, sort_keys=True)
         raise
 
@@ -743,7 +842,11 @@ def execute(url, output_template, cli_flags, progress_callback=None):
     Returns:
         int exit code (0 = success)
     """
-    return _run(url, output_template, cli_flags, progress_callback=progress_callback)
+    try:
+        return _run(url, output_template, cli_flags, progress_callback=progress_callback)
+    except Exception as exc:
+        _capture_python_exception(exc, "media_download", url)
+        raise
 
 
 def execute_debug(url, output_template, cli_flags,
@@ -781,8 +884,12 @@ def execute_debug(url, output_template, cli_flags,
                 except Exception:
                     pass
         opts['progress_hooks'] = [_hook]
-    with _youtube_dl(opts) as ydl:
-        return ydl.download([url])
+    try:
+        with _youtube_dl(opts) as ydl:
+            return ydl.download([url])
+    except Exception as exc:
+        _capture_python_exception(exc, "debug_media_download", url)
+        raise
 
 
 # ---------------------------------------------------------------------------

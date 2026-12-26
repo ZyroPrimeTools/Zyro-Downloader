@@ -314,7 +314,7 @@ public final class YtDlpMediaEngine {
             return info;
         } catch (Exception e) {
             lastErrorClass = e.getClass().getName();
-            lastTraceback = android.util.Log.getStackTraceString(e);
+            lastTraceback = (lastTraceback == null ? "" : lastTraceback + "\\n") + android.util.Log.getStackTraceString(e);
             lastHttpStatus = httpStatusFrom(e.getMessage());
             lastOutcome = "metadata_failed";
             addImageOnlyFallback(url, UrlNormalizer.normalizeForExtractor(url), new JSONObject(), info.images);
@@ -1379,8 +1379,17 @@ public final class YtDlpMediaEngine {
         // Route metadata through the same Python policy layer as real downloads.
         // The old direct YoutubeDL call bypassed curl_cffi impersonation on Android.
         PyObject runner = python.getModule("ytdlp_runner");
-        PyObject result = runner.callAttr("extract_metadata_json", url, options);
-        return result == null ? "" : result.toJava(String.class);
+        try {
+            PyObject result = runner.callAttr("extract_metadata_json", url, options);
+            return result == null ? "" : result.toJava(String.class);
+        } catch (Exception extractionError) {
+            try {
+                PyObject pythonTrace = runner.callAttr("last_error_traceback");
+                String sanitized = pythonTrace == null ? "" : pythonTrace.toJava(String.class);
+                if (sanitized != null && !sanitized.trim().isEmpty()) lastTraceback = sanitized;
+            } catch (Exception ignored) { }
+            throw extractionError;
+        }
     }
 
     private static String httpStatusFrom(String message) {
