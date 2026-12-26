@@ -21,7 +21,7 @@ class AppContractTests(unittest.TestCase):
     def test_front_screen_platform_login_and_settings_has_no_large_sign_in(self):
         self.assertIn('setContentDescription("Platform login")', self.activity)
         self.assertIn('private void showPlatformChooser()', self.activity)
-        settings = self.activity[self.activity.index("private void buildSettings"):self.activity.index("// ------------------------------------------------------------- Settings") + 80]
+        settings = self.activity[self.activity.index("private void buildSettings"):self.activity.index("private void showLocalDebugReport")]
         self.assertNotIn('Sign in inside Zyro', settings)
         self.assertIn('Import cookies.txt', settings)
 

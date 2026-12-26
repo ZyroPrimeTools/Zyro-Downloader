@@ -2457,7 +2457,7 @@ public class MainActivity extends Activity {
         platformRow.addView(platformText, new LinearLayout.LayoutParams(0, -2, 1f));
         Button importCookies = ui.smallButton(this,
             new java.io.File(getFilesDir(), "platform-cookies.txt").isFile()
-                ? "Replace cookies" : "Import cookies.txt");
+                ? "Replace cookies.txt (optional)" : "Import cookies.txt (optional)");
         importCookies.setTextSize(11);
         importCookies.setMinHeight(dp(38)); importCookies.setMinimumHeight(dp(38));
         importCookies.setOnClickListener(v -> pickPlatformCookies());

@@ -392,7 +392,9 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("runtime/arm64-v8a/qjs", runtime_assets)
         self.assertIn("Build pinned Android ARM64 QuickJS qjs runtime", workflow)
         self.assertIn("b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a", workflow)
-        self.assertIn("Sign in inside Zyro", main)
+        self.assertIn('setContentDescription("Platform login")', main)
+        self.assertIn("Choose platform", main)
+        self.assertNotIn("Sign in inside Zyro", main)
         self.assertIn("Import cookies.txt (optional)", main)
 
     def test_runtime_self_check_is_run_at_startup_and_included_in_debug_report(self):
@@ -502,7 +504,9 @@ class RunnerOptionsTest(unittest.TestCase):
         about_start = source.index('LinearLayout about = ui.card(this);', diagnostics_start)
         self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[platform_start:storage_start])
         self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[diagnostics_start:about_start])
-        self.assertIn("cookieStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
+        self.assertIn("Anonymous public mode", source)
+        self.assertIn("ui.smallButton(this", source)
+        self.assertNotIn("Sign in inside Zyro", source)
         self.assertIn("diagnosticsStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
 
     def test_battery_optimization_state_and_request_intent_are_present(self):
