@@ -47,6 +47,20 @@ public final class YtDlpMediaEngine {
     private static final String PREFIX = "ytdlp:";
     private static final String PLATFORM_COOKIES_FILE = "platform-cookies.txt";
 
+    // Last in-process attempt only; values are sanitized before export by DebugReport.
+    public static volatile String lastAttemptUrl = "";
+    public static volatile int lastFormatCount = -1;
+    public static volatile String lastFormatSizes = "unknown";
+    public static volatile String lastDuration = "unknown";
+    public static volatile String lastHttpStatus = "unknown";
+    public static volatile String lastErrorClass = "unknown";
+    public static volatile String lastOutcome = "not captured";
+    public static volatile String lastActiveHandler = "unknown";
+    public static volatile String lastPythonVersion = "unknown";
+    public static volatile String lastYtDlpVersion = "unknown";
+    public static volatile String lastCurlCffiVersion = "unknown";
+    public static volatile String lastJsRuntimeStatus = "not configured";
+
     /** Optional Netscape-format cookies imported explicitly by the device owner. */
     public static File platformCookiesFile(Context context) {
         File file = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
@@ -197,6 +211,13 @@ public final class YtDlpMediaEngine {
     }
 
     public static Info inspect(Context context, String url) {
+        lastAttemptUrl = url == null ? "" : url;
+        lastFormatCount = -1;
+        lastFormatSizes = "unknown";
+        lastDuration = "unknown";
+        lastHttpStatus = "unknown";
+        lastErrorClass = "unknown";
+        lastOutcome = "metadata extraction started";
         Info info = new Info();
         info.url = url;
         info.provider = LinkLogic.platformName(url);
@@ -243,7 +264,17 @@ public final class YtDlpMediaEngine {
             info.title = root.optString("title", "").trim();
             info.thumbnail = root.optString("thumbnail", "");
             info.duration = Math.max(0, root.optLong("duration", 0));
+            lastDuration = String.valueOf(info.duration);
+            JSONArray rawFormats = root.optJSONArray("formats");
+            lastFormatCount = rawFormats == null ? 0 : rawFormats.length();
             fillFormatsAndImages(root, info.videos, info.audios, info.images);
+            StringBuilder sizeSummary = new StringBuilder();
+            for (VideoOption option : info.videos) {
+                if (sizeSummary.length() > 0) sizeSummary.append(", ");
+                sizeSummary.append(option.label).append("=")
+                    .append(option.size > 0 ? LinkLogic.formatSize(option.size) : "unknown");
+            }
+            lastFormatSizes = sizeSummary.length() == 0 ? "no video sizes exposed" : sizeSummary.toString();
             if (info.videos.isEmpty() && info.audios.isEmpty() && info.images.isEmpty()
                     && "Facebook".equalsIgnoreCase(LinkLogic.platformName(cleanUrl))
                     && cleanUrl.toLowerCase(Locale.US).contains("/share/r/")) {
@@ -265,6 +296,7 @@ public final class YtDlpMediaEngine {
             }
             info.isImage = !info.images.isEmpty() && info.videos.isEmpty() && info.audios.isEmpty();
             info.ok = !info.videos.isEmpty() || !info.audios.isEmpty() || !info.images.isEmpty();
+            lastOutcome = info.ok ? "metadata_success" : "no_downloadable_formats";
             if (!info.ok) {
                 info.message = !info.thumbnail.isEmpty()
                     ? "The platform returned only a preview thumbnail. No downloadable video, audio, or full-size image stream was exposed for this post."
@@ -276,6 +308,9 @@ public final class YtDlpMediaEngine {
             }
             return info;
         } catch (Exception e) {
+            lastErrorClass = e.getClass().getSimpleName();
+            lastHttpStatus = httpStatusFrom(e.getMessage());
+            lastOutcome = "metadata_failed";
             addImageOnlyFallback(url, UrlNormalizer.normalizeForExtractor(url), new JSONObject(), info.images);
             if (!info.images.isEmpty()) {
                 info.isImage = true;
@@ -720,6 +755,10 @@ public final class YtDlpMediaEngine {
         File root = new File(staging, "job-" + itemId);
         deleteTree(root);
         if (!root.mkdirs() && !root.isDirectory()) throw new IOException("Could not prepare the temporary download folder.");
+        lastAttemptUrl = url == null ? "" : url;
+        lastOutcome = "download_started";
+        lastHttpStatus = "unknown";
+        lastErrorClass = "unknown";
         try {
             String safeBase = LinkLogic.sanitizeFileName(filename == null ? "zyro-download" : filename);
             int dot = safeBase.lastIndexOf('.');
@@ -734,6 +773,7 @@ public final class YtDlpMediaEngine {
                 if (!isImageExtension(ext)) ext = "jpg";
                 File target = new File(root, safeBase + "." + ext);
                 downloadDirectImage(imageUrl, target, url, listener);
+                lastOutcome = "download_success";
                 return requireOutput(target);
             }
 
@@ -751,6 +791,7 @@ public final class YtDlpMediaEngine {
                     transcodeAudio(source, target, output);
                     source.delete();
                 }
+                lastOutcome = "download_success";
                 return requireOutput(target);
             }
 
@@ -769,6 +810,7 @@ public final class YtDlpMediaEngine {
                         "The selected video container could not be remuxed.");
                     video.delete();
                 }
+                lastOutcome = "download_success";
                 return requireOutput(target);
             }
             File audio = fetchFormat(context, url, audioId, audioProfile, root, temp, "audio", listener);
@@ -779,7 +821,13 @@ public final class YtDlpMediaEngine {
             runFfmpeg(command, "Could not merge the selected video and audio streams.");
             video.delete();
             audio.delete();
+            lastOutcome = "download_success";
             return requireOutput(target);
+        } catch (Exception e) {
+            lastErrorClass = e.getClass().getSimpleName();
+            lastHttpStatus = httpStatusFrom(e.getMessage());
+            lastOutcome = "download_failed";
+            throw e;
         } finally {
             // Remove orphan .part/.ytdl fragments on failure and success;
             // finished files stay for DownloadService to copy to MediaStore,
@@ -1209,7 +1257,14 @@ public final class YtDlpMediaEngine {
             synchronized (YtDlpMediaEngine.class) {
                 if (!runtimeDiagnosticsLogged) {
                     try {
-                        android.util.Log.i("ZyroYtDlpRuntime", YtDlp.runtimeDiagnostics());
+                        String diagnostics = YtDlp.runtimeDiagnostics();
+                        android.util.Log.i("ZyroYtDlpRuntime", diagnostics);
+                        JSONObject runtime = new JSONObject(diagnostics);
+                        lastActiveHandler = runtime.optString("active_request_handler", "unknown");
+                        lastPythonVersion = runtime.optString("python_version", "unknown");
+                        lastYtDlpVersion = runtime.optString("yt_dlp_version", "unknown");
+                        lastCurlCffiVersion = runtime.optString("curl_cffi_version", "unknown");
+                        lastJsRuntimeStatus = runtime.optString("js_runtime", "not configured");
                     } catch (Exception diagnosticError) {
                         android.util.Log.w("ZyroYtDlpRuntime",
                             "Runtime diagnostics unavailable: " + diagnosticError.getClass().getSimpleName());
@@ -1251,6 +1306,14 @@ public final class YtDlpMediaEngine {
         PyObject runner = python.getModule("ytdlp_runner");
         PyObject result = runner.callAttr("extract_metadata_json", url, options);
         return result == null ? "" : result.toJava(String.class);
+    }
+
+    private static String httpStatusFrom(String message) {
+        if (message == null) return "unknown";
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+            .compile("(?i)(?:http error|error)\\s*(?:code\\s*)?(400|401|403|404|429|500|502|503)")
+            .matcher(message);
+        return matcher.find() ? matcher.group(1) : "unknown";
     }
 
     private static void setPythonItem(PyObject dict, String key, Object value) {
