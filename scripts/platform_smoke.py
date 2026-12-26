@@ -32,6 +32,7 @@ from yt_dlp.utils import download_range_func
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ytdlp/src/main/python"))
 import provider_adapters
+import ytdlp_runner
 
 # Desktop Chrome UA: TikTok's web extractor expects desktop browser headers.
 # Do not use Android/WebView UA strings for TikTok; they can produce status code 0.
@@ -721,12 +722,14 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
     except Exception:
         primary = None
     if provider in ("TikTok", "Twitter/X"):
-        fallback = provider_adapters.extract_provider_media(url, cookiefile)
+        fallback = ytdlp_runner._provider_fallback_info(url, cookiefile)
         if isinstance(fallback, dict) and playable_formats(fallback):
             return fallback, False, True
     if primary is not None:
         return primary, False, False
-    raise RuntimeError("Primary extractor and anonymous provider fallback returned no playable media")
+    adapter_diagnostics = provider_adapters.last_provider_diagnostics()
+    raise RuntimeError("Primary extractor and anonymous provider fallback returned no playable media; "
+                       + json.dumps(adapter_diagnostics, sort_keys=True))
 
 
 def run_case(provider, route, url, cookiefile=None):

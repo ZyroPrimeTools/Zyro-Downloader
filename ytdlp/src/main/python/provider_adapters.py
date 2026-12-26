@@ -477,7 +477,7 @@ def _x_fxtwitter(session, url):
     tweet_id = _tweet_id(url)
     if not tweet_id or len(parts) < 3:
         return None
-    endpoint = "https://api.fxtwitter.com/" + parts[0] + "/status/" + tweet_id
+    endpoint = "https://api.fxtwitter.com/2/status/" + tweet_id
     try:
         response = session.get(endpoint, headers={
             "User-Agent": UA, "Referer": REFERERS["x"], "Accept": "application/json"
@@ -486,7 +486,7 @@ def _x_fxtwitter(session, url):
         if response.status_code != 200:
             return None
         payload = response.json()
-        tweet = payload.get("tweet") if isinstance(payload, dict) else None
+        tweet = (payload.get("status") or payload.get("tweet")) if isinstance(payload, dict) else None
         if not isinstance(tweet, dict):
             tweet = payload if isinstance(payload, dict) else {}
         media = tweet.get("media") or {}
@@ -494,8 +494,9 @@ def _x_fxtwitter(session, url):
         for index, video in enumerate(media.get("videos") or []):
             if not isinstance(video, dict):
                 continue
-            candidates = [video.get("url")]
+            candidates = [video.get("url"), video.get("transcode_url")]
             candidates.extend(v.get("url") for v in video.get("variants") or [] if isinstance(v, dict))
+            candidates.extend(v.get("url") for v in video.get("formats") or [] if isinstance(v, dict))
             for raw in candidates:
                 u = _safe_url(raw or "")
                 if u:

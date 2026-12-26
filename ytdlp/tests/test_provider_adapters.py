@@ -62,8 +62,9 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
             def get(self, url, **kwargs):
                 if "syndication.twimg.com" in url:
                     return Response(403)
-                return Response(200, {"tweet": {"text": "public post", "media": {
-                    "videos": [{"url": "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/720x1280/test.mp4"}],
+                return Response(200, {"status": {"text": "public post", "media": {
+                    "videos": [{"url": "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/720x1280/test.mp4",
+                                "formats": [{"url": "https://video.twimg.com/ext_tw_video/1/pu/vid/avc1/720x1280/format.mp4"}]}],
                     "photos": [{"url": "https://pbs.twimg.com/media/photo.jpg"}]
                 }}})
         with patch.object(p, "_session", return_value=Session()):
