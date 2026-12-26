@@ -853,47 +853,18 @@ public final class YtDlpMediaEngine {
                 return requireOutput(mergedTarget);
             }
             File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
-                File target = new File(root, safeBase + "." + sourceExt);
-                String actualExt = extensionOfFile(video);
-                if (sourceExt.equals(actualExt)) moveOrCopy(video, target);
-                else {
-                    runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -c copy " + quote(target.getAbsolutePath()),
-                        "The selected video container could not be remuxed.");
-                    video.delete();
-                }
-                lastOutcome = "download_success";
-                return requireOutput(target);
-            }
-            File audio = fetchFormat(context, url, audioId, audioProfile, root, temp, "audio", listener);
-            String outExt = chooseMuxExtension(sourceExt, spec.optString("videoCodec", ""), spec.optString("audioCodec", ""));
-            File target = new File(root, safeBase + "." + outExt);
-            String command = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
-                + " -map 0:v:0 -map 1:a:0 -c copy -shortest " + quote(target.getAbsolutePath());
-            try {
-                runFfmpeg(command, "Could not merge the selected video and audio streams.");
+            File target = new File(root, safeBase + "." + sourceExt);
+            String actualExt = extensionOfFile(video);
+            if (sourceExt.equals(actualExt)) {
+                moveOrCopy(video, target);
+            } else {
+                runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -c copy " + quote(target.getAbsolutePath()),
+                    "The selected video container could not be remuxed.");
                 video.delete();
-                audio.delete();
-                lastOutcome = "download_success";
-                return requireOutput(target);
-            } catch (Exception mergeFailure) {
-                // A DASH merge failure must not strand a download at 100%.
-                // Re-extract the original page once and request a real progressive MP4.
-                cleanupPartFiles(root, "video-fallback");
-                try {
-                    File progressive = fetchFormat(context, url,
-                        "best[ext=mp4][vcodec!=none][acodec!=none]", videoProfile,
-                        root, temp, "video-fallback", listener);
-                    File fallbackTarget = new File(root, safeBase + ".mp4");
-                    moveOrCopy(progressive, fallbackTarget);
-                    video.delete();
-                    audio.delete();
-                    lastOutcome = "download_success_progressive_fallback";
-                    return requireOutput(fallbackTarget);
-                } catch (Exception fallbackFailure) {
-                    fallbackFailure.addSuppressed(mergeFailure);
-                    throw fallbackFailure;
-                }
             }
+            lastOutcome = "download_success";
+            return requireOutput(target);
+
         } catch (Exception e) {
             lastErrorClass = e.getClass().getSimpleName();
             lastTraceback = android.util.Log.getStackTraceString(e);
