@@ -59,6 +59,22 @@ class RunnerOptionsTest(unittest.TestCase):
         with self.assertRaisesRegex(TypeError, "http_headers must be a dict"):
             ytdlp_runner.normalize_ytdlp_options({"http_headers": "User-Agent:bad"})
 
+
+    def test_retry_options_are_integer_and_default_to_single_attempt(self):
+        options = ytdlp_runner.normalize_ytdlp_options({})
+        self.assertEqual(options["retries"], 0)
+        self.assertEqual(options["fragment_retries"], 0)
+        self.assertEqual(options["extractor_retries"], 0)
+        parsed = ytdlp_runner._cli_to_opts([
+            "--retries", "0", "--fragment-retries", "0", "--extractor-retries", "0"
+        ])
+        self.assertEqual(parsed["retries"], 0)
+        self.assertIsInstance(parsed["retries"], int)
+
+    def test_negative_retry_count_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "non-negative integers"):
+            ytdlp_runner._cli_to_opts(["--retries", "-1"])
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
