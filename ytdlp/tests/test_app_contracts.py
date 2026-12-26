@@ -13,14 +13,18 @@ class AppContractTests(unittest.TestCase):
         cls.service = (ROOT / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text()
         cls.gradle = (ROOT / "app/build.gradle").read_text()
 
-    def test_test6_version_and_application_identity(self):
-        self.assertIn("versionCode 44", self.gradle)
-        self.assertIn('versionName "1.7.6-test6"', self.gradle)
+    def test_test7_version_and_application_identity(self):
+        self.assertIn("versionCode 45", self.gradle)
+        self.assertIn('versionName "1.7.6-test7"', self.gradle)
         self.assertIn('applicationId "com.zyro.downloader"', self.gradle)
 
     def test_front_screen_platform_login_and_settings_has_no_large_sign_in(self):
         self.assertIn('setContentDescription("Platform login")', self.activity)
         self.assertIn('private void showPlatformChooser()', self.activity)
+        session = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformSessionManager.java").read_text()
+        self.assertIn("web.goBack()", session)
+        self.assertIn("web.goForward()", session)
+        self.assertIn("web.reload()", session)
         settings = self.activity[self.activity.index("private void buildSettings"):self.activity.index("private void showLocalDebugReport")]
         self.assertNotIn('Sign in inside Zyro', settings)
         self.assertIn('Import cookies.txt', settings)
@@ -33,6 +37,7 @@ class AppContractTests(unittest.TestCase):
 
     def test_runtime_reports_working_directory_and_android_storage_backend(self):
         self.assertIn('"working_directory"', self.runtime)
+        self.assertIn('qjs_smoke_error', self.runtime)
         self.assertIn('"public_storage"', self.runtime)
         self.assertIn('MediaStore scoped storage', self.runtime)
 
