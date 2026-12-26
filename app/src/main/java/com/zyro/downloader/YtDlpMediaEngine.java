@@ -663,10 +663,18 @@ public final class YtDlpMediaEngine {
             option.bitrate = row.tbr;
             long videoSize = row.size;
             long audioSize = row.audio ? 0 : (bestAudio == null ? 0 : bestAudio.size);
-            option.size = videoSize > 0 ? videoSize + audioSize : -1;
-            if (videoSize > 0 && !row.audio && audioSize <= 0 && bestAudio != null) {
-                option.size = videoSize;
+            // Re-estimate each DASH component independently when the extractor
+            // omits filesize/filesize_approx but exposes bitrate and duration.
+            if (!row.audio && videoSize <= 0 && row.durationSeconds > 0 && row.tbr > 0) {
+                videoSize = MediaSizeEstimator.estimateBytes(-1, -1, row.durationSeconds, row.tbr);
             }
+            if (!row.audio && bestAudio != null && audioSize <= 0
+                    && row.durationSeconds > 0 && score(bestAudio) > 0) {
+                audioSize = MediaSizeEstimator.estimateBytes(-1, -1, row.durationSeconds, score(bestAudio));
+            }
+            option.size = videoSize > 0
+                ? videoSize + audioSize
+                : (row.audio ? row.size : -1);
             option.combined = row.audio;
             String resolution = row.height > 0 ? row.height + "p" : "Original";
             String fps = row.fps > 0 ? "  •  " + Math.round(row.fps) + " fps" : "";
