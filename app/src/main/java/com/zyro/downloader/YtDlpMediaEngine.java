@@ -972,8 +972,10 @@ public final class YtDlpMediaEngine {
                 || cleanUrl.toLowerCase(Locale.US).contains("youtu.be/")) {
             request.addOption("--extractor-args", "youtube:player_client=default,-android_sdkless");
         }
-        if ("twitter_legacy".equals(extractorProfile)) {
-            request.addOption("--extractor-args", "twitter:api=legacy");
+        if ("X".equalsIgnoreCase(LinkLogic.platformName(cleanUrl))) {
+            String twitterApi = "twitter_legacy".equals(extractorProfile)
+                ? "legacy" : cookies != null ? "graphql" : "syndication";
+            request.addOption("--extractor-args", "twitter:api=" + twitterApi);
         }
         request.addOption("-f", formatId);
         YtDlpOptionPolicy.validate(request.getOptions());
@@ -1325,11 +1327,12 @@ public final class YtDlpMediaEngine {
         File cookies = platformCookiesFile(context);
         if (cookies != null) setPythonItem(options, "cookiefile", cookies.getAbsolutePath());
         else setPythonItem(options, "extract_flat", "in_playlist");
-        if (twitterLegacy) {
+        if ("X".equalsIgnoreCase(LinkLogic.platformName(url))) {
             PyObject extractorArgs = python.getBuiltins().callAttr("dict");
             PyObject twitterArgs = python.getBuiltins().callAttr("dict");
             PyObject apiValues = python.getBuiltins().callAttr("list");
-            apiValues.callAttr("append", "legacy");
+            String api = twitterLegacy ? "legacy" : cookies != null ? "graphql" : "syndication";
+            apiValues.callAttr("append", api);
             setPythonItem(twitterArgs, "api", apiValues);
             setPythonItem(extractorArgs, "twitter", twitterArgs);
             setPythonItem(options, "extractor_args", extractorArgs);
