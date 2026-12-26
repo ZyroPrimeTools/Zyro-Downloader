@@ -905,16 +905,8 @@ public final class YtDlpMediaEngine {
                 cleanupPartFiles(dir, prefix);
                 return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, true, listener);
             }
-            // The page URL is re-extracted on each fetchFormatOnce invocation.
-            // Retry a single time for expiring signed CDN URLs / provider 400 or 403,
-            // rather than reusing a stale media URL or entering a multi-retry loop.
-            boolean refreshable = raw.contains("http error 400") || raw.contains("http error 403")
-                || raw.contains("error 400:") || raw.contains("error 403:")
-                || raw.contains("expired") || raw.contains("signature") || raw.contains("forbidden");
-            if (refreshable) {
-                cleanupPartFiles(dir, prefix);
-                return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, false, listener);
-            }
+            // Stale URL and HTTP failures are terminal. The visible Retry action
+            // re-runs metadata extraction and starts a new job from the original page URL.
             throw failure;
         }
     }
@@ -944,9 +936,9 @@ public final class YtDlpMediaEngine {
         }
         request.addOption("--no-playlist");
         request.addOption("--newline");
-        request.addOption("--retries", "1");
-        request.addOption("--fragment-retries", "1");
-        request.addOption("--extractor-retries", "1");
+        request.addOption("--retries", "0");
+        request.addOption("--fragment-retries", "0");
+        request.addOption("--extractor-retries", "0");
         if (cleanUrl.toLowerCase(Locale.US).contains("youtube.com/")
                 || cleanUrl.toLowerCase(Locale.US).contains("youtu.be/")) {
             request.addOption("--extractor-args", "youtube:player_client=default,-android_sdkless");
