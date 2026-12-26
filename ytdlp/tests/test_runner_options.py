@@ -5,12 +5,60 @@ from pathlib import Path
 
 # The runner module only needs yt_dlp when its public execute functions are called.
 # Stub it so option parsing can be tested on the CI host without Android/Chaquopy.
-sys.modules.setdefault("yt_dlp", types.SimpleNamespace(YoutubeDL=object))
+
+yt_dlp_stub = types.ModuleType("yt_dlp")
+yt_dlp_stub.__path__ = []
+class FakeYoutubeDL:
+    def __init__(self, options):
+        self.options = options
+yt_dlp_stub.YoutubeDL = FakeYoutubeDL
+networking_stub = types.ModuleType("yt_dlp.networking")
+networking_stub.__path__ = []
+impersonate_stub = types.ModuleType("yt_dlp.networking.impersonate")
+class FakeImpersonateTarget:
+    def __init__(self, value):
+        self.value = value
+    @classmethod
+    def from_str(cls, value):
+        if value == "invalid":
+            raise ValueError("invalid target")
+        return cls(value)
+impersonate_stub.ImpersonateTarget = FakeImpersonateTarget
+sys.modules["yt_dlp"] = yt_dlp_stub
+sys.modules["yt_dlp.networking"] = networking_stub
+sys.modules["yt_dlp.networking.impersonate"] = impersonate_stub
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "main" / "python"))
 import ytdlp_runner
 
 
 class RunnerOptionsTest(unittest.TestCase):
+
+    def test_impersonate_string_is_converted_to_object_before_youtubedl(self):
+        options = ytdlp_runner.normalize_ytdlp_options({"impersonate": "CHROME-152"})
+        self.assertIsInstance(options["impersonate"], FakeImpersonateTarget)
+        self.assertEqual(options["impersonate"].value, "chrome-152")
+        ydl = ytdlp_runner._youtube_dl({"impersonate": "chrome-152"})
+        self.assertIsInstance(ydl.options["impersonate"], FakeImpersonateTarget)
+
+    def test_impersonate_invalid_value_falls_back_to_supported_default_object(self):
+        target = ytdlp_runner.to_impersonate_target("invalid")
+        self.assertIsInstance(target, FakeImpersonateTarget)
+        self.assertEqual(target.value, "chrome-152")
+
+    def test_bridge_option_types_are_validated_and_normalized(self):
+        options = ytdlp_runner.normalize_ytdlp_options({
+            "http_headers": {"User-Agent": 123},
+            "extractor_args": {"youtube": {"player_client": "default"}},
+            "js_runtimes": {"quickjs": "/data/local/tmp/qjs"},
+        })
+        self.assertEqual(options["http_headers"]["User-Agent"], "123")
+        self.assertEqual(options["extractor_args"]["youtube"]["player_client"], ["default"])
+        self.assertEqual(options["js_runtimes"]["quickjs"], {"path": "/data/local/tmp/qjs"})
+
+    def test_invalid_bridge_container_type_is_rejected(self):
+        with self.assertRaisesRegex(TypeError, "http_headers must be a dict"):
+            ytdlp_runner.normalize_ytdlp_options({"http_headers": "User-Agent:bad"})
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
