@@ -80,9 +80,10 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         info = p.parse_instagram(body, "https://www.instagram.com/reel/example/")
         self.assertGreaterEqual(len([x for x in info["formats"] if x["vcodec"] != "none"]), 2)
 
-    def test_fallback_format_parser_rejects_corrupt_container_and_format_id(self):
-        item = p._format("https://cdn.example.org/video.mp4", "bad id!", "irzxsoy")
-        self.assertEqual(item["ext"], "mp4")
-        self.assertEqual(item["format_id"], "bad-id-")
+    def test_fallback_format_parser_recovers_real_container_and_clean_format_id(self):
+        item = p._format("https://cdn.example.org/video.webm?sig=secret", "bad id!", "irzxsoy")
+        self.assertEqual(item["ext"], "webm")
+        self.assertEqual(item["container"], "webm")
+        self.assertEqual(item["format_id"], "bad-id")
 
 if __name__=="__main__": unittest.main()

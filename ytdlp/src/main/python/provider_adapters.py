@@ -67,11 +67,18 @@ def _safe_url(value, base="", extra=()):
     return absolute
 
 def _format(url, ident, ext="mp4", image=False, audio=False, referer=""):
+    valid_exts = {"mp4", "m4v", "mov", "webm", "mkv", "m4a", "mp3", "aac",
+                  "ogg", "opus", "wav", "jpg", "jpeg", "png", "webp", "gif", "avif", "heic"}
     ext = str(ext or "").lower().lstrip(".")
-    if ext not in {"mp4", "m4v", "mov", "webm", "mkv", "m4a", "mp3", "aac",
-                   "ogg", "opus", "wav", "jpg", "jpeg", "png", "webp", "gif", "avif", "heic"}:
-        ext = "jpg" if image else "mp3" if audio else "mp4"
-    ident = re.sub(r"[^A-Za-z0-9._+-]", "-", str(ident or "provider-format"))[:80]
+    if ext not in valid_exts:
+        # Provider payloads sometimes place opaque labels in the container field.
+        # Recover the real container from the validated media URL path instead.
+        leaf = urlparse(str(url or "")).path.rsplit("/", 1)[-1]
+        candidate = leaf.rsplit(".", 1)[-1].lower() if "." in leaf else ""
+        ext = candidate if candidate in valid_exts else ("jpg" if image else "mp3" if audio else "mp4")
+    ident = re.sub(r"[^A-Za-z0-9._+-]", "-", str(ident or "provider-format")).strip("-")[:80]
+    if not ident:
+        ident = "provider-format"
     item = {"format_id": ident, "url": url, "ext": ext, "container": ext,
             "vcodec": "none" if image or audio else "unknown",
             "acodec": "none" if image else ("mp3" if audio else "unknown"),
