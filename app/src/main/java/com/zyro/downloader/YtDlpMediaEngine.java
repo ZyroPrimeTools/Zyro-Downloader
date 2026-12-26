@@ -794,7 +794,7 @@ public final class YtDlpMediaEngine {
     }
 
     public static String videoOutputExtension(VideoOption option) {
-        if (option == null) return "mkv";
+        if (option == null) return "mp4";
         if (option.audioFormatId == null || option.audioFormatId.isEmpty()) return safeExtension(option.ext);
         return chooseMuxExtension(option.ext, option.videoCodec, option.audioCodec);
     }
@@ -1035,10 +1035,20 @@ public final class YtDlpMediaEngine {
                         "The selected audio stream failed and the video fallback contains no extractable audio track.");
                 }
                 File mergedTarget = new File(root, safeBase + ".mp4");
-                runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
-                    + " -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart "
-                    + quote(mergedTarget.getAbsolutePath()),
-                    "The selected video and audio streams downloaded, but FFmpeg could not merge them.");
+                try {
+                    runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
+                        + " -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart "
+                        + quote(mergedTarget.getAbsolutePath()),
+                        "The selected video and audio streams downloaded, but FFmpeg could not merge them.");
+                } catch (IOException copyFailure) {
+                    // Keep the result playable as MP4 when source codecs cannot be stream-copied.
+                    if (mergedTarget.exists()) mergedTarget.delete();
+                    runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
+                        + " -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 23 "
+                        + "-c:a aac -b:a 192k -movflags +faststart "
+                        + quote(mergedTarget.getAbsolutePath()),
+                        "The selected video and audio streams could not be converted into a playable MP4.");
+                }
                 video.delete();
                 audio.delete();
                 lastOutcome = "download_success_ffmpeg_merged";
@@ -1497,12 +1507,13 @@ public final class YtDlpMediaEngine {
                 && (a.contains("mp4a") || a.contains("aac"))) return "mp4";
         if ("webm".equals(videoExt) && (v.contains("vp8") || v.contains("vp9") || v.contains("av01"))
                 && (a.contains("opus") || a.contains("vorbis"))) return "webm";
-        return "mkv";
+        // Codec metadata can be incomplete; prefer MP4 and transcode only if stream-copy is incompatible.
+        return "mp4";
     }
 
     private static String safeExtension(String ext) {
-        String value = safeMediaExtension(ext, "mkv");
-        return ("mp4".equals(value) || "m4v".equals(value) || "webm".equals(value) || "mkv".equals(value)) ? value : "mkv";
+        String value = safeMediaExtension(ext, "mp4");
+        return ("mp4".equals(value) || "m4v".equals(value) || "webm".equals(value)) ? value : "mp4";
     }
 
     private static String safeMediaExtension(String ext, String fallback) {
