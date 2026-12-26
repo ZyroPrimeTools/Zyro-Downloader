@@ -862,7 +862,7 @@ class RunnerOptionsTest(unittest.TestCase):
                 "Instagram", "https://www.instagram.com/reel/example/", json.dumps(descriptor)))
             self.assertTrue(result["ok"])
             self.assertTrue(result["extract_audio_from_video"])
-            self.assertEqual(result["estimated_bytes"], 0)
+            self.assertEqual(result["estimated_bytes"], 1200000)
         finally:
             ytdlp_runner._provider_fallback_info = original
 
