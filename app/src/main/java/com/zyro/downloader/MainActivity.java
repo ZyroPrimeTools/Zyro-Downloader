@@ -268,6 +268,13 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 5) continueStartupRequirements();
+        else if (requestCode == REQUEST_DEBUG_REPORT_STORAGE) {
+            String report = pendingDebugReport;
+            pendingDebugReport = null;
+            if (grantResults.length > 0 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED && report != null) {
+                writeLocalDebugReport(report);
+            } else toast("Storage permission was not granted; report was not saved.");
+        }
     }
 
     /** Silent background update check (throttled to once every 6 hours). */
@@ -1180,7 +1187,7 @@ public class MainActivity extends Activity {
             if (tab == TAB_VIDEO && !info.videos.isEmpty()) {
                 YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
                 String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
                 download.setText("Download Video · " + quality + " · " + size);
             } else if (tab == TAB_AUDIO && !info.audios.isEmpty()) {
                 YtDlpMediaEngine.AudioOption chosen = info.audios.get(selectedAudio[0]);
@@ -1249,7 +1256,7 @@ public class MainActivity extends Activity {
         textColumn.addView(ui.spacer(this, 2));
         textColumn.addView(ui.text(this, note, 11, ui.muted, false));
         row.addView(textColumn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        String sizeText = size > 0 ? LinkLogic.formatSize(size) : "Size varies";
+        String sizeText = size > 0 ? "~" + LinkLogic.formatSize(size) : "Size unavailable";
         row.addView(ui.text(this, sizeText, 12, selected ? ui.accent : ui.muted, true));
         row.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = ui.matchWrap();
@@ -2391,6 +2398,18 @@ public class MainActivity extends Activity {
             13, ui.muted, false));
         page.addView(storage);
 
+        LinearLayout diagnostics = ui.card(this);
+        diagnostics.addView(ui.text(this, "Debug Report", 17, ui.text, true));
+        diagnostics.addView(ui.spacer(this, 6));
+        diagnostics.addView(ui.text(this,
+            "Create a local, sanitized JSON report for troubleshooting. It excludes cookies, tokens, authorization headers and URL query parameters. No report is uploaded.",
+            12, ui.muted, false));
+        diagnostics.addView(ui.spacer(this, 10));
+        Button createReport = ui.primaryButton(this, "Create Debug Report");
+        createReport.setOnClickListener(v -> showLocalDebugReport());
+        diagnostics.addView(createReport, ui.matchWrap());
+        page.addView(diagnostics);
+
         LinearLayout about = ui.card(this);
         ImageView aboutLogo = new ImageView(this);
         aboutLogo.setImageResource(R.drawable.zyro_logo);
@@ -2428,6 +2447,52 @@ public class MainActivity extends Activity {
         privacy.setOnClickListener(v -> showPrivacyDialog());
         about.addView(privacy, ui.matchWrap());
         page.addView(about);
+    }
+
+    private static final int REQUEST_DEBUG_REPORT_STORAGE = 44;
+    private String pendingDebugReport;
+
+    private void showLocalDebugReport() {
+        String attemptUrl = YtDlpMediaEngine.lastAttemptUrl == null || YtDlpMediaEngine.lastAttemptUrl.isEmpty()
+            ? urlText : YtDlpMediaEngine.lastAttemptUrl;
+        String report = DebugReport.create(this, attemptUrl, YtDlpMediaEngine.lastFormatCount,
+            YtDlpMediaEngine.lastFormatSizes, YtDlpMediaEngine.lastDuration,
+            YtDlpMediaEngine.lastHttpStatus, YtDlpMediaEngine.lastErrorClass,
+            YtDlpMediaEngine.lastOutcome, YtDlpMediaEngine.lastActiveHandler,
+            YtDlpMediaEngine.lastPythonVersion, YtDlpMediaEngine.lastYtDlpVersion,
+            YtDlpMediaEngine.lastCurlCffiVersion, YtDlpMediaEngine.lastJsRuntimeStatus);
+        new AlertDialog.Builder(this)
+            .setTitle("Local Debug Report")
+            .setMessage("The report contains device/app versions and a sanitized identifier for the URL currently entered. The report includes the latest in-app extractor/download attempt captured by the runtime; fields not observed remain marked unknown. No data is sent anywhere.")
+            .setNeutralButton("Copy JSON", (d, w) -> {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
+                    toast("Sanitized debug report copied.");
+                }
+            })
+            .setPositiveButton("Save JSON", (d, w) -> saveLocalDebugReport(report))
+            .setNegativeButton("Close", null)
+            .show();
+    }
+
+    private void saveLocalDebugReport(String report) {
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingDebugReport = report;
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_DEBUG_REPORT_STORAGE);
+            return;
+        }
+        writeLocalDebugReport(report);
+    }
+
+    private void writeLocalDebugReport(String report) {
+        try {
+            DebugReport.save(this, report);
+            toast("Saved to Download/Zyro/logs.");
+        } catch (Exception e) {
+            toast("Could not save report: " + e.getClass().getSimpleName());
+        }
     }
 
     private boolean isBatteryUnrestricted() {

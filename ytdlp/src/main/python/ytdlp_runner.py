@@ -4,6 +4,9 @@ Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 import importlib.metadata
 import json
 import platform
+import shutil
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse
 import yt_dlp
 
 DEFAULT_IMPERSONATE_TARGET = "chrome-152"
@@ -13,8 +16,10 @@ def runtime_diagnostics():
     """Return safe, non-secret runtime/package/impersonation diagnostics."""
     result = {
         "python_version": platform.python_version(),
+        "js_runtime": "unavailable",
         "yt_dlp_version": "",
         "curl_cffi_available": False,
+        "curl_cffi_native_loaded": False,
         "curl_cffi_version": "",
         "curl_cffi_error": "",
         "impersonate_api_available": False,
@@ -23,6 +28,13 @@ def runtime_diagnostics():
         "active_request_handler": "urllib",
     }
     try:
+        import quickjs  # noqa: F401
+        result["js_runtime"] = "quickjs"
+    except Exception:
+        available = [name for name in ("deno", "node", "qjs", "quickjs") if shutil.which(name)]
+        result["js_runtime"] = available[0] if available else "unavailable"
+
+    try:
         from yt_dlp.version import __version__ as ytdlp_version
         result["yt_dlp_version"] = ytdlp_version
     except Exception as exc:
@@ -30,7 +42,9 @@ def runtime_diagnostics():
 
     try:
         import curl_cffi
+        from curl_cffi import requests as curl_requests  # forces _wrapper.abi3.so native load
         result["curl_cffi_available"] = True
+        result["curl_cffi_native_loaded"] = True
         result["curl_cffi_version"] = (
             getattr(curl_cffi, "__version__", "") or
             importlib.metadata.version("curl_cffi")
@@ -48,6 +62,7 @@ def runtime_diagnostics():
         )
         result["active_request_handler"] = (
             "curl_cffi" if result["curl_cffi_available"]
+            and result["curl_cffi_native_loaded"]
             and result["curl_cffi_handler_registered"] else "urllib"
         )
         for target in ("chrome-152", "chrome", "chrome-150", "safari"):
@@ -72,6 +87,178 @@ def runtime_diagnostics():
 def runtime_diagnostics_json():
     return json.dumps(runtime_diagnostics(), sort_keys=True)
 
+
+def _apply_youtube_client_fallbacks(url, opts):
+    """Prefer stable web clients and retain Safari/iOS as yt-dlp extractor fallbacks."""
+    host = (urlparse(str(url)).hostname or "").lower()
+    if not any(host == domain or host.endswith("." + domain)
+               for domain in ("youtube.com", "youtu.be", "youtube-nocookie.com")):
+        return
+    extractor_args = dict(opts.get("extractor_args") or {})
+    youtube_args = dict(extractor_args.get("youtube") or {})
+    # Keep Android SDK-less excluded; web_safari and iOS are alternate player APIs.
+    youtube_args["player_client"] = ["default", "-android_sdkless", "web_safari", "ios"]
+    extractor_args["youtube"] = youtube_args
+    opts["extractor_args"] = extractor_args
+
+
+def extract_metadata_json(url, options):
+    """Extract and sanitize metadata using the same transport policy as downloads."""
+    opts = dict(options or {})
+    _apply_provider_impersonation(url, opts)
+    _apply_youtube_client_fallbacks(url, opts)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if info is None:
+                return ""
+            formats = info.get("formats") or []
+            has_playable = any(
+                (item.get("url") and
+                 (item.get("vcodec") not in (None, "none") or item.get("acodec") not in (None, "none")))
+                for item in formats if isinstance(item, dict)
+            )
+            if not has_playable:
+                fallback = _open_graph_media_fallback(url, opts)
+                if fallback is not None:
+                    return json.dumps(fallback, sort_keys=True)
+            return json.dumps(ydl.sanitize_info(info), sort_keys=True)
+    except Exception:
+        fallback = _open_graph_media_fallback(url, opts)
+        if fallback is not None:
+            return json.dumps(fallback, sort_keys=True)
+        raise
+
+
+def _open_graph_media_fallback(url, opts):
+    """curl_cffi-backed OG video/image fallback for Threads and Snapchat Spotlight."""
+    host = (urlparse(str(url)).hostname or "").lower()
+    if not any(host == h or host.endswith("." + h)
+               for h in ("threads.net", "threads.com", "snapchat.com",
+                         "facebook.com", "fb.watch")):
+        return None
+    try:
+        from curl_cffi import requests as curl_requests
+        headers = dict(opts.get("http_headers") or {})
+        headers.setdefault("User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36")
+        headers.setdefault("Accept", "text/html,application/xhtml+xml")
+        response = curl_requests.get(
+            str(url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
+            timeout=20, allow_redirects=True)
+        if response.status_code < 200 or response.status_code >= 300:
+            return None
+
+        class _MetadataParser(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.values = {}
+            def handle_starttag(self, tag, attrs):
+                if tag.lower() != "meta":
+                    return
+                values = {str(k).lower(): (v or "") for k, v in attrs}
+                key = (values.get("property") or values.get("name") or "").lower()
+                if key in ("og:title", "og:image", "og:video", "og:video:url",
+                           "og:video:secure_url", "twitter:image", "twitter:player:stream"):
+                    self.values.setdefault(key, values.get("content", ""))
+
+        parser = _MetadataParser()
+        parser.feed(response.text[:1024 * 1024])
+        allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
+                         "fbcdn.net", "cdninstagram.com", "fbsbx.com")
+        allowed_image = allowed_video
+        video = (parser.values.get("og:video:secure_url")
+                 or parser.values.get("og:video")
+                 or parser.values.get("og:video:url")
+                 or parser.values.get("twitter:player:stream") or "")
+        if video:
+            video_url = urljoin(response.url, video)
+            video_host = (urlparse(video_url).hostname or "").lower()
+            if (video_url.startswith("https://") and any(
+                    video_host == domain or video_host.endswith("." + domain)
+                    for domain in allowed_video)):
+                video_path = urlparse(video_url).path.lower()
+                video_ext = video_path.rsplit(".", 1)[-1] if "." in video_path.rsplit("/", 1)[-1] else "mp4"
+                if video_ext not in ("mp4", "m4v", "mov", "webm"):
+                    video_ext = "mp4"
+                return {
+                    "title": parser.values.get("og:title") or "Social media video",
+                    "thumbnail": "",
+                    "formats": [{
+                        "format_id": "og-video",
+                        "url": video_url,
+                        "ext": video_ext,
+                        "vcodec": "unknown",
+                        "acodec": "unknown",
+                        "http_headers": {
+                            "User-Agent": headers["User-Agent"],
+                            "Referer": response.url,
+                        },
+                    }],
+                    "_zyro_fallback": "curl_cffi_open_graph_video",
+                }
+        image = parser.values.get("og:image") or parser.values.get("twitter:image") or ""
+        if not image:
+            return None
+        image_url = urljoin(response.url, image)
+        media_host = (urlparse(image_url).hostname or "").lower()
+        if not image_url.startswith("https://") or not any(
+                media_host == domain or media_host.endswith("." + domain)
+                for domain in allowed_image):
+            return None
+        path = urlparse(image_url).path.lower()
+        ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else "jpg"
+        if ext not in ("jpg", "jpeg", "png", "webp", "gif", "avif"):
+            ext = "jpg"
+        return {
+            "title": parser.values.get("og:title") or "Social media image",
+            "thumbnail": image_url,
+            "formats": [{
+                "format_id": "og-image",
+                "url": image_url,
+                "ext": ext,
+                "vcodec": "none",
+                "acodec": "none",
+            }],
+            "_zyro_fallback": "curl_cffi_open_graph_image",
+        }
+    except Exception as fallback_error:
+        print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
+        return None
+
+def download_direct_media(media_url, output_path, page_url):
+    """Download a page-derived OG media URL using the same Chrome curl_cffi transport."""
+    from curl_cffi import requests as curl_requests
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+        ),
+        "Accept": "*/*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": str(page_url),
+    }
+    response = curl_requests.get(
+        str(media_url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
+        timeout=45, allow_redirects=True, stream=True)
+    if response.status_code < 200 or response.status_code >= 300:
+        raise RuntimeError("Direct media HTTP error " + str(response.status_code))
+    content_type = (response.headers.get("content-type") or "").lower()
+    if "text/html" in content_type:
+        raise RuntimeError("Direct media endpoint returned HTML instead of media bytes")
+    total = 0
+    with open(output_path, "wb") as output:
+        for chunk in response.iter_content(chunk_size=1024 * 256):
+            if not chunk:
+                continue
+            output.write(chunk)
+            total += len(chunk)
+    if total <= 0:
+        raise RuntimeError("Direct media endpoint returned an empty file")
+    return total
+
+
 # ---------------------------------------------------------------------------
 # CLI flag → YoutubeDL option mapping
 # ---------------------------------------------------------------------------
@@ -87,6 +274,9 @@ _FLAG_MAP = {
     '--restrict-filenames':  ('restrictfilenames',    False),
     '--newline':             ('newline',              False),
     '--no-playlist':         ('noplaylist',           False),
+    '--retries':             ('retries',              True),
+    '--fragment-retries':    ('fragment_retries',     True),
+    '--extractor-retries':   ('extractor_retries',    True),
     '-F':                    ('listformats',          False),
     '-x':                    ('_extract_audio',       False),
     '--extract-audio':       ('_extract_audio',       False),
@@ -230,22 +420,21 @@ def execute_debug(url, output_template, cli_flags,
 # ---------------------------------------------------------------------------
 
 def _apply_provider_impersonation(url, opts):
-    """Require curl_cffi browser impersonation for TikTok and Instagram URLs."""
+    """Require the pinned desktop Chrome transport for supported social providers."""
     from urllib.parse import urlsplit
     parsed_url = urlsplit(str(url))
     host = (parsed_url.hostname or "").lower()
-    path = (parsed_url.path or "").lower()
-    required = (
-        (host == "tiktok.com" or host.endswith(".tiktok.com"))
-        and ("/video/" in path or path.startswith("/t/") or path.startswith("/share/video/"))
-    ) or (
-        (host == "instagram.com" or host.endswith(".instagram.com"))
-        and path.startswith("/reel/")
+    social_hosts = (
+        "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
+        "twitter.com", "x.com", "snapchat.com", "threads.com", "threads.net",
+        "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com",
     )
+    required = any(host == domain or host.endswith("." + domain) for domain in social_hosts)
     if not required:
         return
     try:
         import curl_cffi  # noqa: F401
+        from curl_cffi import requests as curl_requests  # noqa: F401
         from yt_dlp.networking._curlcffi import CurlCFFIRH
         from yt_dlp.networking.impersonate import ImpersonateTarget
         target = ImpersonateTarget.from_str(DEFAULT_IMPERSONATE_TARGET)
@@ -255,11 +444,21 @@ def _apply_provider_impersonation(url, opts):
         ):
             raise RuntimeError("Required curl_cffi target unavailable: " + DEFAULT_IMPERSONATE_TARGET)
         opts["impersonate"] = [target]
-        # Chaquopy routes Python stdout into Android logcat; make the selected
-        # native handler and browser fingerprint explicit for field diagnostics.
+        headers = dict(opts.get("http_headers") or {})
+        headers["User-Agent"] = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+        )
+        headers.setdefault("Accept-Language", "en-US,en;q=0.9")
+        if "instagram.com" in host:
+            headers["Referer"] = "https://www.instagram.com/"
+            headers["Origin"] = "https://www.instagram.com"
+        elif any(domain in host for domain in ("youtube.com", "youtu.be", "googlevideo.com")):
+            headers.setdefault("Referer", "https://www.youtube.com/")
+        opts["http_headers"] = headers
         print(
             "ZYRO_IMPERSONATION active_request_handler=curl_cffi "
-            f"target={DEFAULT_IMPERSONATE_TARGET} provider={host}"
+            f"native_requests=loaded target={DEFAULT_IMPERSONATE_TARGET} provider={host}"
         )
     except Exception as exc:
         raise RuntimeError(
@@ -267,10 +466,10 @@ def _apply_provider_impersonation(url, opts):
             + type(exc).__name__ + ": " + str(exc)[:200]
         ) from exc
 
-
 def _run(url, output_template, cli_flags, progress_callback):
     opts = _cli_to_opts(cli_flags or [])
     _apply_provider_impersonation(url, opts)
+    _apply_youtube_client_fallbacks(url, opts)
 
     if output_template:
         opts['outtmpl'] = output_template

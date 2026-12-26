@@ -15,6 +15,8 @@ public class PlayableMediaPolicyTest {
     public static void main(String[] args) {
         check("thumbnail jpg is not playable video", PlayableMediaPolicy.isPlayableAudioVideo("https://cdn.example/thumb.jpg", "jpg", "none", "none"), false);
         check("thumbnail webp is not playable video", PlayableMediaPolicy.isPlayableAudioVideo("https://cdn.example/thumb.webp", "webp", "none", "none"), false);
+        check("animated GIF video format is playable", PlayableMediaPolicy.isPlayableAudioVideo("https://cdn.example/animated.gif", "gif", "avc1.4d401f", "mp4a.40.2"), true);
+        check("static GIF without codecs is not playable", PlayableMediaPolicy.isPlayableAudioVideo("https://cdn.example/static.gif", "gif", "none", "none"), false);
         check("video codec is playable", PlayableMediaPolicy.isPlayableAudioVideo("https://cdn.example/video.mp4", "mp4", "avc1.64001f", "none"), true);
         check("audio codec is playable", PlayableMediaPolicy.isPlayableAudioVideo("https://cdn.example/audio.m4a", "m4a", "none", "mp4a.40.2"), true);
         check("missing codecs are not playable", PlayableMediaPolicy.isPlayableAudioVideo("https://cdn.example/empty.mp4", "mp4", "none", "none"), false);

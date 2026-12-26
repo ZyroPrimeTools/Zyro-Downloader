@@ -21,8 +21,8 @@ import java.util.Map;
 public final class UrlNormalizer {
 
     private static final String DESKTOP_UA =
-        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 "
-            + "(KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36";
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            + "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36";
 
     private UrlNormalizer() { }
 
@@ -104,7 +104,8 @@ public final class UrlNormalizer {
         return h.equals("fb.watch") || isHostOrSubdomain(h, "facebook.com")
             || isHostOrSubdomain(h, "tiktok.com") || h.equals("youtu.be")
             || h.equals("t.co") || h.equals("pin.it") || h.equals("dai.ly")
-            || h.equals("1drv.ms");
+            || h.equals("1drv.ms") || isHostOrSubdomain(h, "threads.net")
+            || isHostOrSubdomain(h, "threads.com");
     }
 
     private static boolean isHostOrSubdomain(String host, String domain) {

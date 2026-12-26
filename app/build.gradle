@@ -8,10 +8,10 @@ android {
 
     defaultConfig {
         applicationId "com.zyro.downloader"
-        minSdk 29
-        targetSdk 34
-        versionCode 34
-        versionName "1.7.1"
+        minSdk 24
+        targetSdk 35
+        versionCode 35
+        versionName "1.7.2"
     }
 
     // ARM64-only: curl-cffi 0.17.1 has a verified CPython 3.14 Android ARM64 wheel;
@@ -25,23 +25,46 @@ android {
         }
     }
 
+    // Sideload beta signing preserves the v1.7.1 update identity. This key is
+    // intentionally NOT a Play Store production key.
+    def releaseKeyPath = System.getenv("ZYRO_RELEASE_KEYSTORE_PATH")
+    def releaseStorePassword = System.getenv("ZYRO_RELEASE_STORE_PASSWORD")
+    def releaseKeyAlias = System.getenv("ZYRO_RELEASE_KEY_ALIAS")
+    def releaseKeyPassword = System.getenv("ZYRO_RELEASE_KEY_PASSWORD")
+    def playSigningValues = [releaseKeyPath, releaseStorePassword, releaseKeyAlias, releaseKeyPassword]
+    def playSigningConfigured = playSigningValues.every { it != null && !it.trim().isEmpty() }
+    def playSigningPartiallyConfigured = playSigningValues.any { it != null && !it.trim().isEmpty() } && !playSigningConfigured
+    if (playSigningPartiallyConfigured) {
+        throw new GradleException("Incomplete production signing configuration; refusing to build.")
+    }
+
     signingConfigs {
-        debug {
+        sideload {
             storeFile rootProject.file("signing/zyro-debug.keystore")
             storePassword "android"
             keyAlias "zyrodebug"
             keyPassword "android"
         }
+        if (playSigningConfigured) {
+            playStore {
+                storeFile file(releaseKeyPath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
     }
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            debuggable false
+            signingConfig playSigningConfigured ? signingConfigs.playStore : signingConfigs.sideload
         }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_11
         targetCompatibility JavaVersion.VERSION_11
+        coreLibraryDesugaringEnabled true
     }
 }
 
@@ -50,4 +73,5 @@ dependencies {
     implementation 'dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9'
     // FileProvider for the in-app updater installer (direct distribution only).
     implementation 'androidx.core:core:1.13.1'
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'
 }
