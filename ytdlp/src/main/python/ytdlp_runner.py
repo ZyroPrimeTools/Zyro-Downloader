@@ -157,9 +157,26 @@ def _capture_python_exception(exc, stage, url=""):
             "func": frame.name,
             "exception_type": type(exc).__name__,
         })
+    host = (urlparse(str(url)).hostname or "").lower() if url else ""
+    provider = next((name for name, domains in {
+        "TikTok": ("tiktok.com",), "Instagram": ("instagram.com",),
+        "Facebook": ("facebook.com", "fb.watch"), "Snapchat": ("snapchat.com",),
+        "X": ("x.com", "twitter.com"), "Threads": ("threads.net", "threads.com"),
+        "YouTube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    }.items() if any(host == domain or host.endswith("." + domain) for domain in domains)), "unknown")
+    message = str(exc or "")
+    status_match = re.search(r"(?i)(?:HTTP\\s*(?:Error|status)?\\s*[:=]?\\s*|status\\s+code\\s+)(4\\d\\d|5\\d\\d)", message)
+    status = int(status_match.group(1)) if status_match else None
+    failure = ("AUTH_REQUIRED_OR_SESSION_REJECTED" if provider == "X" and status == 403
+               else _sanitize_exception_message(exc))
     _LAST_ERROR_DIAGNOSTICS = {
         "extraction_stage": str(stage),
-        "final_failure_reason": _sanitize_exception_message(exc),
+        "provider_name": provider,
+        "provider_http_status": status,
+        "requested_request_handler": "curl_cffi",
+        "actual_request_handler": "unavailable",
+        "js_runtime_status": "available" if any(shutil.which(x) for x in ("qjs", "deno", "node")) else "unavailable",
+        "final_failure_reason": failure,
         "python_traceback_frames": frames[-40:],
         "fallback_attempts": list(_LAST_FALLBACK_ATTEMPTS),
         "outcome": "failed",
@@ -278,6 +295,18 @@ def runtime_diagnostics_json():
     return json.dumps(runtime_diagnostics(), sort_keys=True)
 
 
+def _apply_x_api_preference(url, opts):
+    """Use public syndication without cookies and authenticated GraphQL with imported cookies."""
+    host = (urlparse(str(url)).hostname or "").lower()
+    if not (host == "x.com" or host.endswith(".x.com") or host == "twitter.com" or host.endswith(".twitter.com")):
+        return
+    extractor_args = dict(opts.get("extractor_args") or {})
+    twitter_args = dict(extractor_args.get("twitter") or {})
+    twitter_args.setdefault("api", ["graphql" if opts.get("cookiefile") else "syndication"])
+    extractor_args["twitter"] = twitter_args
+    opts["extractor_args"] = extractor_args
+
+
 def _apply_youtube_client_fallbacks(url, opts):
     """Prefer stable web clients and retain Safari/iOS as yt-dlp extractor fallbacks."""
     host = (urlparse(str(url)).hostname or "").lower()
@@ -299,6 +328,7 @@ def extract_metadata_json(url, options):
     opts = normalize_ytdlp_options(options)
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    _apply_x_api_preference(url, opts)
     try:
         with _youtube_dl(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -957,6 +987,7 @@ def execute_debug(url, output_template, cli_flags,
     opts = normalize_ytdlp_options(_cli_to_opts(cli_flags or []))
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    _apply_x_api_preference(url, opts)
     opts["retries"] = 0
     opts["fragment_retries"] = 0
     opts["extractor_retries"] = 0
@@ -1052,6 +1083,7 @@ def _run(url, output_template, cli_flags, progress_callback):
     opts = _cli_to_opts(cli_flags or [])
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    _apply_x_api_preference(url, opts)
     opts["retries"] = 0
     opts["fragment_retries"] = 0
     opts["extractor_retries"] = 0
