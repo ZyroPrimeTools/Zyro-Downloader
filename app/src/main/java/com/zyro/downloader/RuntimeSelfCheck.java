@@ -110,9 +110,20 @@ public final class RuntimeSelfCheck {
         }
 
         String qjsPath = runtime.optString("qjs_path", "");
-        boolean qjsReady = runtime.optBoolean("qjs_smoke_test") && !qjsPath.isEmpty() && new File(qjsPath).isFile() && new File(qjsPath).canExecute();
-        if (!checks.has("qjs")) put(checks, "qjs", qjsReady ? "PASS" : "FAIL",
-            qjsReady ? qjsPath : "qjs executable not found");
+        File qjsFile = qjsPath.isEmpty() ? null : new File(qjsPath);
+        boolean qjsReady = runtime.optBoolean("qjs_smoke_test")
+            && qjsFile != null && qjsFile.isFile() && qjsFile.canExecute();
+        String qjsDetail = qjsReady
+            ? qjsPath + " • " + runtime.optString("qjs_version", "QuickJS CLI verified")
+            : runtime.optString("qjs_smoke_error", "");
+        if (qjsDetail.isEmpty()) {
+            qjsDetail = qjsPath.isEmpty() ? "qjs executable not found"
+                : (!qjsFile.isFile() || !qjsFile.canExecute()
+                    ? "qjs path is missing or not executable: " + qjsPath
+                    : "qjs --version failed (exit "
+                        + runtime.optInt("qjs_smoke_exit_code", -1) + ")");
+        }
+        if (!checks.has("qjs")) put(checks, "qjs", qjsReady ? "PASS" : "FAIL", qjsDetail);
 
         boolean ffmpeg = classAvailable("com.arthenica.ffmpegkit.FFmpegKit");
         boolean ffprobe = classAvailable("com.arthenica.ffmpegkit.FFprobeKit");
