@@ -789,7 +789,7 @@ public final class YtDlpMediaEngine {
                 if (!isImageExtension(ext)) ext = extensionOfUrl(imageUrl);
                 if (!isImageExtension(ext)) ext = "jpg";
                 File target = new File(root, safeBase + "." + ext);
-                downloadDirectImage(imageUrl, target, url, listener);
+                downloadDirectImage(context, imageUrl, target, url, listener);
                 lastOutcome = "download_success";
                 return requireOutput(target);
             }
@@ -903,7 +903,8 @@ public final class YtDlpMediaEngine {
         }
         if (listener != null) listener.onProgress(0, "Connecting to media CDN…");
         PyObject result = Python.getInstance().getModule("ytdlp_runner")
-            .callAttr("download_direct_media", freshUrl, target.getAbsolutePath(), pageUrl);
+            .callAttr("download_direct_media", freshUrl, target.getAbsolutePath(), pageUrl,
+                platformCookiesFile(context) == null ? "" : platformCookiesFile(context).getAbsolutePath());
         long bytes = result == null ? 0 : result.toJava(Long.class);
         if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
             throw new IOException("The direct media endpoint returned no media bytes.");
@@ -1043,45 +1044,18 @@ public final class YtDlpMediaEngine {
     }
 
     /** Plain HTTP(S) download for an extracted image URL (public, as returned by the platform). */
-    private static void downloadDirectImage(String imageUrl, File target, String sourcePageUrl,
-                                            ProgressListener listener) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) new URL(imageUrl).openConnection();
-        conn.setInstanceFollowRedirects(true);
-        conn.setConnectTimeout(20000);
-        conn.setReadTimeout(60000);
-        conn.setRequestProperty("User-Agent", BROWSER_UA);
-        conn.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
-        conn.setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8");
-        String referer = UrlNormalizer.platformReferer(sourcePageUrl);
-        if (!referer.isEmpty()) {
-            conn.setRequestProperty("Referer", referer);
-            String origin = platformOrigin(referer);
-            if (!origin.isEmpty()) conn.setRequestProperty("Origin", origin);
+    private static void downloadDirectImage(Context context, String imageUrl, File target,
+                                            String sourcePageUrl, ProgressListener listener) throws Exception {
+        if (listener != null) listener.onProgress(0, "Connecting to image CDN…");
+        File cookies = platformCookiesFile(context);
+        PyObject result = Python.getInstance().getModule("ytdlp_runner")
+            .callAttr("download_direct_media", imageUrl, target.getAbsolutePath(), sourcePageUrl,
+                cookies == null ? "" : cookies.getAbsolutePath());
+        long bytes = result == null ? 0 : result.toJava(Long.class);
+        if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
+            throw new IOException("The image endpoint returned no media bytes.");
         }
-        try {
-            int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) {
-                throw new IOException("The image server refused this download (error " + code + ").");
-            }
-            long total = conn.getContentLengthLong();
-            long done = 0;
-            byte[] buf = new byte[65536];
-            try (InputStream in = conn.getInputStream();
-                 OutputStream out = new FileOutputStream(target)) {
-                int n;
-                while ((n = in.read(buf)) != -1) {
-                    out.write(buf, 0, n);
-                    done += n;
-                    if (listener != null && total > 0) {
-                        listener.onProgress((int) Math.min(100, done * 100 / total), "");
-                    }
-                }
-                out.flush();
-            }
-            if (listener != null) listener.onProgress(100, "");
-        } finally {
-            conn.disconnect();
-        }
+        if (listener != null) listener.onProgress(100, "Downloaded " + LinkLogic.formatSize(bytes));
     }
 
     private static void runFfmpeg(String command, String message) throws Exception {
