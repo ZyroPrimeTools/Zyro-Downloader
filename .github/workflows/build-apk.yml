@@ -226,6 +226,8 @@ jobs:
           echo "b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a  $ARCHIVE" | sha256sum --check -
           tar -xJf "$ARCHIVE" -C /tmp
           QJS_DIR="/tmp/quickjs-${QUICKJS_VERSION}"
+          # Android bionic provides pthread symbols from libc; it has no separate libpthread.so.
+          sed -i 's/-lpthread//g' "$QJS_DIR/Makefile"
           NDK_DIR="${ANDROID_SDK_ROOT}/ndk/27.2.12479018"
           TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
           test -x "$TOOLCHAIN/aarch64-linux-android24-clang"
@@ -245,6 +247,7 @@ jobs:
           install -m 0644 "$QJS_DIR/LICENSE" app/src/main/assets/runtime/QUICKJS-LICENSE.txt
           readelf -h app/src/main/assets/runtime/arm64-v8a/qjs | grep -E 'Class:|Machine:'
           readelf -h app/src/main/assets/runtime/arm64-v8a/qjs | grep -q 'AArch64'
+          ! readelf -d app/src/main/assets/runtime/arm64-v8a/qjs | grep -q 'libpthread'
 
       - name: Build release APK
         id: apk_build
