@@ -99,6 +99,19 @@ class RunnerOptionsTest(unittest.TestCase):
             os.unlink(path)
 
 
+
+    def test_curl_fallback_cookie_parser_scopes_cookies_to_request_domain(self):
+        import tempfile
+        import os
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as cookies:
+            cookies.write("# Netscape HTTP Cookie File\n.tiktok.com\tTRUE\t/\tTRUE\t0\ttt_session\tprivate-tt\n.tikwm.com\tTRUE\t/\tTRUE\t0\tthird_party\tpublic-value\n")
+            path = cookies.name
+        try:
+            parsed = ytdlp_runner._load_netscape_cookies(path, "https://cdn.tikwm.com/video.mp4")
+            self.assertEqual(parsed, {"third_party": "public-value"})
+        finally:
+            os.unlink(path)
+
     def test_tiktok_hydration_fallback_extracts_video_and_all_slides(self):
         page = (
             '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
