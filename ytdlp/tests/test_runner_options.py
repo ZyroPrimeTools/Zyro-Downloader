@@ -135,6 +135,8 @@ class RunnerOptionsTest(unittest.TestCase):
                 "title": "sample",
                 "hdplay": "https://v16.tiktokcdn.com/video.mp4",
                 "hd_size": 123456,
+                "music": "https://p16.tiktokcdn.com/audio.mp3",
+                "music_size": 23456,
                 "images": [
                     "https://p16.tiktokcdn.com/slide1.jpeg",
                     "https://p16.tiktokcdn.com/slide2.jpeg",
@@ -142,9 +144,10 @@ class RunnerOptionsTest(unittest.TestCase):
             },
         }, "https://www.tiktok.com/@user/video/123")
         self.assertEqual(info["_zyro_fallback"], "tikwm_api")
-        self.assertEqual(len(info["formats"]), 3)
+        self.assertEqual(len(info["formats"]), 4)
         self.assertEqual(info["formats"][0]["filesize"], 123456)
-        self.assertEqual(info["formats"][2]["format_id"], "tikwm-slide-2")
+        self.assertEqual(info["formats"][1]["format_id"], "tikwm-audio")
+        self.assertEqual(info["formats"][3]["format_id"], "tikwm-slide-2")
 
     def test_tikwm_fallback_rejects_nonzero_code_and_untrusted_hosts(self):
         self.assertIsNone(ytdlp_runner._tikwm_response_to_info({"code": -1}, "https://www.tiktok.com/"))
