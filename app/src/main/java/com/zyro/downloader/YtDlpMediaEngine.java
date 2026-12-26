@@ -833,7 +833,12 @@ public final class YtDlpMediaEngine {
             return requireOutput(target);
         } catch (Exception e) {
             lastErrorClass = e.getClass().getSimpleName();
-            lastHttpStatus = httpStatusFrom(e.getMessage());
+            if (e instanceof DownloadFailure && ((DownloadFailure) e).debug != null
+                    && !((DownloadFailure) e).debug.httpStatus.isEmpty()) {
+                lastHttpStatus = ((DownloadFailure) e).debug.httpStatus;
+            } else {
+                lastHttpStatus = httpStatusFrom(e.getMessage());
+            }
             lastOutcome = "download_failed";
             throw e;
         } finally {
