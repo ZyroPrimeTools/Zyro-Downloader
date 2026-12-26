@@ -452,7 +452,7 @@ public final class YtDlpMediaEngine {
 
     private static final class FormatRow {
         String id, ext, videoCodec, audioCodec, note, extractorProfile, directUrl, provider;
-        boolean video, audio;
+        boolean video, audio, noWatermark;
         int height, width;
         double fps, tbr, abr;
         long durationSeconds;
@@ -599,6 +599,7 @@ public final class YtDlpMediaEngine {
                 row.extractorProfile = root.optString("_zyro_extractor_profile", "");
                 row.video = video;
                 row.audio = audio;
+                row.noWatermark = f.optBoolean("no_watermark", false);
                 row.videoCodec = vc;
                 row.audioCodec = ac;
                 row.height = f.optInt("height", 0);
@@ -683,6 +684,8 @@ public final class YtDlpMediaEngine {
             option.formatId = row.id;
             option.source = row.directUrl.isEmpty() ? "yt_dlp" : "fallback_adapter";
             option.provider = row.provider;
+            option.noWatermark = row.noWatermark;
+            option.hd = row.height >= 720;
             option.qualityLabel = row.height > 0 ? row.height + "p" : row.note;
             option.directUrl = row.directUrl;
             option.ext = row.ext;
@@ -715,6 +718,9 @@ public final class YtDlpMediaEngine {
         }
         List<FormatRow> selected = new ArrayList<>(bestByQuality.values());
         Collections.sort(selected, (a, b) -> {
+            // Prefer a verified clean source before resolution; within that tier keep highest quality first.
+            int clean = Boolean.compare(b.noWatermark, a.noWatermark);
+            if (clean != 0) return clean;
             int h = Integer.compare(b.height, a.height);
             return h != 0 ? h : Double.compare(score(b), score(a));
         });
@@ -756,7 +762,7 @@ public final class YtDlpMediaEngine {
             String fps = row.fps > 0 ? "  •  " + Math.round(row.fps) + " fps" : "";
             String rate = row.tbr > 0 ? "  •  " + String.format(Locale.US, "%.1f Mbps", row.tbr / 1000.0) : "";
             String mode = row.audio ? "" : "  •  Separate audio included";
-            option.label = resolution + fps + rate + mode + "  •  " + row.ext.toUpperCase(Locale.US);
+            option.label = resolution + fps + rate + mode + (row.noWatermark ? "  •  No Watermark" : "") + "  •  " + row.ext.toUpperCase(Locale.US);
             out.add(option);
         }
     }
