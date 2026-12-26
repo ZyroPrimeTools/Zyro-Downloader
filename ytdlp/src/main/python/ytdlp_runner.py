@@ -66,12 +66,14 @@ def normalize_ytdlp_options(options):
                 for key, value in values.items()
             }
         opts["extractor_args"] = normalized
-    if "js_runtimes" not in opts:
-        runtime_path = shutil.which("qjs")
-        runtime_name = "quickjs"
-        if not runtime_path:
-            runtime_path = shutil.which("deno")
-            runtime_name = "deno"
+    # Prefer the exact Android-private qjs path; PATH lookup alone is not reliable
+    # across Chaquopy subprocess environments.
+    qjs_path = os.environ.get("ZYRO_QJS_PATH") or shutil.which("qjs")
+    if qjs_path and os.path.isfile(qjs_path) and os.access(qjs_path, os.X_OK):
+        opts["js_runtimes"] = {"quickjs": {"path": qjs_path}}
+    elif "js_runtimes" not in opts:
+        runtime_path = shutil.which("deno")
+        runtime_name = "deno"
         if not runtime_path:
             runtime_path = shutil.which("node")
             runtime_name = "node"
@@ -240,8 +242,9 @@ def runtime_diagnostics():
     }
     # yt-dlp EJS expects an executable runtime (qjs/deno/node), not merely
     # the unrelated Python quickjs module.
+    configured_qjs = os.environ.get("ZYRO_QJS_PATH") or shutil.which("qjs")
     runtime_paths = {
-        "quickjs": shutil.which("qjs") or os.environ.get("ZYRO_QJS_PATH"),
+        "quickjs": configured_qjs if configured_qjs and os.path.isfile(configured_qjs) else "",
         "deno": shutil.which("deno"),
         "node": shutil.which("node"),
     }
@@ -317,14 +320,28 @@ def runtime_diagnostics():
     curl_ok = bool(result.get("curl_cffi_available") and result.get("curl_cffi_native_loaded")
                    and result.get("curl_cffi_handler_registered"))
     qjs_smoke_test = False
-    if binary_paths["qjs"] and os.path.isfile(binary_paths["qjs"]) and os.access(binary_paths["qjs"], os.X_OK):
+    result["qjs_smoke_command"] = "qjs --version"
+    if not binary_paths["qjs"]:
+        result["qjs_smoke_error"] = "qjs executable not found"
+    elif not os.access(binary_paths["qjs"], os.X_OK):
+        result["qjs_smoke_error"] = "qjs file exists but is not executable"
+    else:
         try:
-            smoke = subprocess.run([binary_paths["qjs"], "-e", "1+1"],
+            smoke = subprocess.run([binary_paths["qjs"], "--version"],
                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   timeout=5, check=False)
+                                   text=True, timeout=5, check=False)
             qjs_smoke_test = smoke.returncode == 0
+            result["qjs_smoke_exit_code"] = smoke.returncode
+            result["qjs_version"] = (smoke.stdout or smoke.stderr or "").strip()[:160]
+            if not qjs_smoke_test:
+                result["qjs_smoke_error"] = (
+                    "qjs --version exited " + str(smoke.returncode) + ": "
+                    + (smoke.stderr or smoke.stdout or "no output").strip()[:240]
+                )
         except Exception as smoke_error:
-            result["qjs_smoke_error"] = smoke_error.__class__.__name__
+            result["qjs_smoke_error"] = (
+                smoke_error.__class__.__name__ + ": " + str(smoke_error)[:200]
+            )
     result["qjs_smoke_test"] = qjs_smoke_test
     result["qjs_path"] = binary_paths["qjs"]
     result["ffmpeg_path"] = binary_paths["ffmpeg"]
