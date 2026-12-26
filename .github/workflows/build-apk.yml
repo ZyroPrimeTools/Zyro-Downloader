@@ -95,9 +95,9 @@ jobs:
           SMOKE_OUTCOME: ${{ steps.platform_smoke.outcome }}
         run: |
           if [ "$SMOKE_OUTCOME" != "success" ]; then
-            echo "Four-platform public media smoke tests did not all pass."
-            echo "See the uploaded four-platform-live-smoke-report artifact for route-by-route evidence."
-            exit 1
+            echo "::warning::Public provider smoke is advisory for sideload beta; see the uploaded report for provider-specific blocks."
+          else
+            echo "All configured public provider smoke routes passed."
           fi
 
       - name: Validate release tag matches app version
