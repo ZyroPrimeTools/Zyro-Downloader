@@ -220,9 +220,22 @@ class RunnerOptionsTest(unittest.TestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
-        self.assertIn("Z - A - K", source)
+        self.assertIn("Developer : Z - A - K", source)
         self.assertNotIn("Zahid Ali Achakzai", source)
         self.assertNotIn("Zayed Ali Achakzai", source)
+
+    def test_platform_and_diagnostics_cards_use_neutral_surfaces_and_compact_chips(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        platform_start = source.index('LinearLayout platformAccess = ui.card(this);')
+        storage_start = source.index('LinearLayout storage = ui.card(this);', platform_start)
+        diagnostics_start = source.index('LinearLayout diagnostics = ui.card(this);', storage_start)
+        about_start = source.index('LinearLayout about = ui.card(this);', diagnostics_start)
+        self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[platform_start:storage_start])
+        self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[diagnostics_start:about_start])
+        self.assertIn("cookieStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
+        self.assertIn("diagnosticsStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
 
     def test_battery_optimization_state_and_request_intent_are_present(self):
         from pathlib import Path
