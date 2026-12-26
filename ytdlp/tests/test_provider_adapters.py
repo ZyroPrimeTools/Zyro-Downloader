@@ -1,0 +1,59 @@
+import base64
+import json
+import unittest
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "main" / "python"))
+import provider_adapters as p
+
+class ProviderAdapterFixtureTests(unittest.TestCase):
+    def test_ssstik_htmx_direct_links_and_base64_slides(self):
+        slides=base64.b64encode(json.dumps(["https://tikcdn.io/ssstik/slide1.jpg","https://tikcdn.io/ssstik/slide2.jpg"]).encode()).decode()
+        body=f'<a class="without_watermark" href="https://tikcdn.io/ssstik/video.mp4">Download</a><a href="https://cdn.example.org/music.mp3">Audio</a><div slides_data="{slides}"></div>'
+        info=p.parse_ssstik(body)
+        self.assertEqual(len(info["formats"]),3)
+        self.assertEqual(info["formats"][-1]["format_id"],"ssstik-slide-2")
+    def test_dean_edwards_packer_unpacks_link_html_without_eval(self):
+        packed = """eval(function(p,a,c,k,e,d){return p;}('0',62,1,'<a href="https://snaptik.app/get?id=1">MP4</a>'.split('|'),0,{}))"""
+        self.assertIn("snaptik.app/get", p.unpack_dean_edwards(packed))
+    def test_snaptik_packed_response_fallback_html(self):
+        body='<a href="https://snaptik.app/get?id=abc">Download MP4</a><a href="https://tikcdn.io/ssstik/audio.mp3">Download Audio</a>'
+        info=p.parse_snaptik(body)
+        self.assertEqual(len(info["formats"]),2)
+    def test_savett_json_html_mp4_mp3_and_slides(self):
+        info=p.parse_savett({"status":"ok","data":'<a href="https://tikcdn.io/ssstik/hd.mp4">HD MP4</a><a href="https://tikcdn.io/ssstik/a.mp3">MP3</a><a href="https://tikcdn.io/ssstik/s.jpg">Photo</a>'})
+        self.assertEqual(len(info["formats"]),3)
+    def test_fdown_share_reel_hd_sd_and_thumbnail(self):
+        info=p.parse_fdown('<h2>Post title</h2><a href="https://video.xx.fbcdn.net/hd.mp4">HD</a><a href="https://video.xx.fbcdn.net/sd.mp4">SD</a><img src="https://scontent.xx.fbcdn.net/thumb.jpg"/>')
+        self.assertEqual(len(info["formats"]),3)
+    def test_snapsave_and_snapwc_html(self):
+        self.assertIsNotNone(p.parse_snapsave('<a href="https://video.xx.fbcdn.net/v.mp4">HD</a>'))
+        self.assertIsNotNone(p.parse_snapwc('<a href="https://video.xx.fbcdn.net/v.mp4">SD</a>'))
+    def test_snapchat_next_data_video_and_og_image(self):
+        body='<meta property="og:image" content="https://cf-st.sc-cdn.net/thumb.jpg"><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"rawSnapId":"abc","videoUrl":"https://cf-st.sc-cdn.net/v.mp4"}}}</script>'
+        info=p.parse_snapchat(body,"https://www.snapchat.com/spotlight/abc")
+        self.assertEqual(info["formats"][0]["ext"],"mp4")
+    def test_x_syndication_video_and_photo(self):
+        info=p.parse_x_syndication({"text":"post","video":{"variants":[{"src":"https://video.twimg.com/v.mp4"}]},"photos":[{"url":"https://pbs.twimg.com/photo.jpg"}]})
+        self.assertEqual(len(info["formats"]),2)
+    def test_x_syndication_media_details_and_unified_card(self):
+        payload={"text":"post","mediaDetails":[{"media_url_https":"https://pbs.twimg.com/photo.jpg","video_info":{"variants":[{"url":"https://video.twimg.com/v.mp4"}]}}]}
+        info=p.parse_x_syndication(payload)
+        self.assertEqual(len(info["formats"]),2)
+    def test_musicdown_hidden_form_fields_and_links(self):
+        info=p.parse_musicdown('<a href="https://tikcdn.io/ssstik/hd.mp4">HD MP4</a><a href="https://tikcdn.io/ssstik/audio.mp3">MP3</a>')
+        self.assertEqual(len(info["formats"]),2)
+    def test_threads_embedded_json_and_carousel(self):
+        body='<script id="__NEXT_DATA__" type="application/json">{"props":{"post":{"video_versions":[{"url":"https://cdn.threads.net/v.mp4"}],"image_versions2":{"candidates":[{"url":"https://cdn.threads.net/a.jpg"},{"url":"https://cdn.threads.net/b.jpg"}]}}}}</script>'
+        info=p.parse_threads(body,"https://www.threads.net/@u/post/1")
+        self.assertEqual(len(info["formats"]),3)
+    def test_instagram_progressive_and_display_url(self):
+        body='{"video_url":"https://scontent.cdninstagram.com/video.mp4","display_url":"https://scontent.cdninstagram.com/photo.jpg"}'
+        info=p.parse_instagram(body,"https://www.instagram.com/p/abc/")
+        self.assertEqual(info["formats"][0]["format_id"],"instagram-progressive")
+        self.assertEqual(len(info["formats"]),2)
+    def test_rejects_untrusted_non_https_links(self):
+        self.assertIsNone(p.parse_fdown('<a href="http://video.xx.fbcdn.net/v.mp4">HD</a>'))
+        self.assertIsNone(p.parse_fdown('<a href="https://evil.example/v.mp4">HD</a>'))
+
+if __name__=="__main__": unittest.main()

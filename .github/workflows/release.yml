@@ -94,8 +94,8 @@ jobs:
           APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
           VERSION_CODE="$(awk '/^[[:space:]]*versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)"
 
-          if [ "$VERSION_CODE" != "36" ]; then
-            echo "This workflow only publishes versionCode 36; found $VERSION_CODE"
+          if [ "$VERSION_CODE" != "37" ]; then
+            echo "This workflow only publishes versionCode 37; found $VERSION_CODE"
             exit 1
           fi
 
@@ -105,8 +105,8 @@ jobs:
           fi
 
           test -n "$APP_VERSION"
-          if [ "$APP_VERSION" != "1.7.3" ]; then
-            echo "This workflow only publishes the approved v1.7.3 release; found $APP_VERSION"
+          if [ "$APP_VERSION" != "1.7.4" ]; then
+            echo "This workflow only publishes the approved v1.7.4 release; found $APP_VERSION"
             exit 1
           fi
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
@@ -185,6 +185,40 @@ jobs:
               with ytdlp_runner._youtube_dl(opts):
                   pass
               print("YoutubeDL constructor PASS:", url)
+
+          diagnostics = ytdlp_runner.runtime_diagnostics()
+          print("Request handler diagnostics:", diagnostics.get("requested_request_handler"),
+                "->", diagnostics.get("actual_request_handler"))
+          assert diagnostics.get("actual_request_handler") == "curl_cffi", diagnostics
+          PY
+
+      - name: Verify CurlCFFIRH for metadata and media URLs across all supported platforms
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "ytdlp/src/main/python")
+          import ytdlp_runner
+          providers = {
+              "Snapchat": ("https://www.snapchat.com/spotlight/123", "https://cf-st.sc-cdn.net/video.mp4"),
+              "TikTok": ("https://www.tiktok.com/@user/video/1", "https://v16.tiktokcdn.com/video.mp4"),
+              "Instagram": ("https://www.instagram.com/p/abc/", "https://scontent.cdninstagram.com/video.mp4"),
+              "Facebook": ("https://www.facebook.com/watch/", "https://video.xx.fbcdn.net/video.mp4"),
+              "X": ("https://x.com/user/status/1", "https://video.twimg.com/video.mp4"),
+              "Threads": ("https://www.threads.net/@user/post/1", "https://cdn.threads.net/video.mp4"),
+              "YouTube": ("https://www.youtube.com/watch?v=abc", "https://rr1---sn.googlevideo.com/videoplayback"),
+          }
+          from yt_dlp.networking.impersonate import ImpersonateTarget
+          for provider, (metadata_url, media_url) in providers.items():
+              for stage, target_url in (("metadata", metadata_url), ("media", media_url)):
+                  options = ytdlp_runner.normalize_ytdlp_options({
+                      "quiet": True, "no_warnings": True,
+                      "http_headers": {"User-Agent": ytdlp_runner.DESKTOP_CHROME_UA},
+                      "impersonate": ImpersonateTarget.from_str("chrome-152"),
+                  })
+                  ytdlp_runner._apply_provider_impersonation(metadata_url, options)
+                  selected = ytdlp_runner._select_request_handler(target_url, options)
+                  assert selected == "curl_cffi", (provider, stage, selected)
+                  print("CurlCFFIRH PASS:", provider, stage)
           PY
 
       - name: Build release APK

@@ -7,11 +7,15 @@ import re
 import html as html_lib
 import platform
 import shutil
+import traceback
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 import yt_dlp
 
 DEFAULT_IMPERSONATE_TARGET = "chrome-152"
+_CURL_PREFERENCE_INSTALLED = False
+_LAST_ERROR_DIAGNOSTICS = {}
+_LAST_FALLBACK_ATTEMPTS = []
 DESKTOP_CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
@@ -89,9 +93,111 @@ def normalize_ytdlp_options(options):
     return opts
 
 
+def _install_curl_cffi_preference():
+    """Prefer CurlCFFIRH whenever a request explicitly carries an impersonation target."""
+    global _CURL_PREFERENCE_INSTALLED
+    if _CURL_PREFERENCE_INSTALLED:
+        return True
+    try:
+        from yt_dlp.networking.common import _RH_PREFERENCES
+        from yt_dlp.networking._curlcffi import CurlCFFIRH
+        def prefer_zyro_curl(handler, request):
+            extensions = getattr(request, "extensions", {}) or {}
+            if isinstance(handler, CurlCFFIRH) and extensions.get("impersonate") is not None:
+                return 1000
+            return 0
+        _RH_PREFERENCES.add(prefer_zyro_curl)
+        _CURL_PREFERENCE_INSTALLED = True
+        return True
+    except Exception:
+        return False
+
+
+def _select_request_handler(url, options):
+    """Return the first handler that validates for the exact impersonated request."""
+    from yt_dlp.networking import Request
+    opts = normalize_ytdlp_options(options)
+    _install_curl_cffi_preference()
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        request = Request(
+            str(url),
+            headers=opts.get("http_headers") or {},
+            extensions={"impersonate": opts.get("impersonate")},
+        )
+        for handler in ydl._request_director._get_handlers(request):
+            try:
+                handler.validate(request)
+                return handler.RH_NAME
+            except Exception:
+                continue
+    return "unavailable"
+
+
 def _youtube_dl(options):
-    """Single construction boundary: YoutubeDL never receives a raw target string."""
+    """Single construction boundary: normalized options and curl preference precede every instance."""
+    _install_curl_cffi_preference()
     return yt_dlp.YoutubeDL(normalize_ytdlp_options(options))
+
+
+def _sanitize_exception_message(value):
+    message = str(value or "")
+    message = re.sub(r"(?i)(cookie|authorization|token|session|csrf|signature|sig|key)(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]", message)
+    message = re.sub(r"https?://[^\s]+", "[URL_REDACTED]", message)
+    return message[:500]
+
+
+def _capture_python_exception(exc, stage, url=""):
+    """Keep structural Python frames and a redacted exception message for local diagnostics."""
+    global _LAST_ERROR_DIAGNOSTICS
+    frames = []
+    for frame in traceback.extract_tb(exc.__traceback__):
+        frames.append({
+            "file": frame.filename.rsplit("/", 1)[-1].replace("\\", "/").rsplit("/", 1)[-1],
+            "line": int(frame.lineno),
+            "func": frame.name,
+            "exception_type": type(exc).__name__,
+        })
+    host = (urlparse(str(url)).hostname or "").lower() if url else ""
+    provider = next((name for name, domains in {
+        "TikTok": ("tiktok.com",), "Instagram": ("instagram.com",),
+        "Facebook": ("facebook.com", "fb.watch"), "Snapchat": ("snapchat.com",),
+        "X": ("x.com", "twitter.com"), "Threads": ("threads.net", "threads.com"),
+        "YouTube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
+    }.items() if any(host == domain or host.endswith("." + domain) for domain in domains)), "unknown")
+    message = str(exc or "")
+    status_match = re.search(r"(?i)(?:HTTP\s*(?:Error|status)?\s*[:=]?\s*|status\s+code\s+)(4\d\d|5\d\d)", message)
+    status = int(status_match.group(1)) if status_match else None
+    failure = ("AUTH_REQUIRED_OR_SESSION_REJECTED" if provider == "X" and status == 403
+               else _sanitize_exception_message(exc))
+    _LAST_ERROR_DIAGNOSTICS = {
+        "extraction_stage": str(stage),
+        "provider_name": provider,
+        "provider_http_status": status,
+        "requested_request_handler": "curl_cffi",
+        "actual_request_handler": "unavailable",
+        "js_runtime_status": "available" if any(shutil.which(x) for x in ("qjs", "deno", "node")) else "unavailable",
+        "final_failure_reason": failure,
+        "python_traceback_frames": frames[-40:],
+        "fallback_attempts": list(_LAST_FALLBACK_ATTEMPTS),
+        "outcome": "failed",
+    }
+    return _LAST_ERROR_DIAGNOSTICS
+
+
+def last_error_traceback():
+    """Compact sanitized Python traceback text for Chaquopy; excludes source lines and locals."""
+    data = _LAST_ERROR_DIAGNOSTICS or {}
+    lines = ["Python traceback (sanitized):"]
+    for frame in data.get("python_traceback_frames", []):
+        lines.append('  File "' + frame.get("file", "unknown") + '", line '
+                     + str(frame.get("line", 0)) + ", in " + frame.get("func", "unknown"))
+    if data.get("final_failure_reason"):
+        lines.append(data.get("final_failure_reason"))
+    return "\n".join(lines)
+
+
+def last_error_diagnostics_json():
+    return json.dumps(_LAST_ERROR_DIAGNOSTICS, sort_keys=True)
 
 
 
@@ -108,7 +214,9 @@ def runtime_diagnostics():
         "impersonate_api_available": False,
         "impersonate_target_checks": {},
         "curl_cffi_handler_registered": False,
-        "active_request_handler": "urllib",
+        "requested_request_handler": "curl_cffi",
+        "actual_request_handler": "unavailable",
+        "active_request_handler": "unavailable",
     }
     # yt-dlp EJS expects an executable runtime (qjs/deno/node), not merely
     # the unrelated Python quickjs module.
@@ -148,13 +256,22 @@ def runtime_diagnostics():
         from yt_dlp.networking._curlcffi import CurlCFFIRH
         result["impersonate_api_available"] = True
         result["curl_cffi_handler_registered"] = (
-            "curl_cffi" in _REQUEST_HANDLERS and CurlCFFIRH.RH_NAME == "curl_cffi"
+            CurlCFFIRH.RH_NAME == "curl_cffi"
+            and any(handler is CurlCFFIRH for handler in _REQUEST_HANDLERS.values())
         )
-        result["active_request_handler"] = (
-            "curl_cffi" if result["curl_cffi_available"]
-            and result["curl_cffi_native_loaded"]
-            and result["curl_cffi_handler_registered"] else "urllib"
-        )
+        if result["curl_cffi_available"] and result["curl_cffi_native_loaded"] and result["curl_cffi_handler_registered"]:
+            try:
+                probe_url = "https://www.instagram.com/"
+                probe_options = {
+                    "quiet": True, "no_warnings": True,
+                    "http_headers": {"User-Agent": DESKTOP_CHROME_UA},
+                    "impersonate": ImpersonateTarget.from_str(DEFAULT_IMPERSONATE_TARGET),
+                }
+                _install_curl_cffi_preference()
+                result["actual_request_handler"] = _select_request_handler(probe_url, probe_options)
+            except Exception as handler_error:
+                result["handler_selection_error"] = type(handler_error).__name__
+        result["active_request_handler"] = result["actual_request_handler"]
         for target in ("chrome-152", "chrome", "chrome-150", "safari"):
             try:
                 parsed = ImpersonateTarget.from_str(target)
@@ -178,6 +295,18 @@ def runtime_diagnostics_json():
     return json.dumps(runtime_diagnostics(), sort_keys=True)
 
 
+def _apply_x_api_preference(url, opts):
+    """Use public syndication without cookies and authenticated GraphQL with imported cookies."""
+    host = (urlparse(str(url)).hostname or "").lower()
+    if not (host == "x.com" or host.endswith(".x.com") or host == "twitter.com" or host.endswith(".twitter.com")):
+        return
+    extractor_args = dict(opts.get("extractor_args") or {})
+    twitter_args = dict(extractor_args.get("twitter") or {})
+    twitter_args.setdefault("api", ["graphql" if opts.get("cookiefile") else "syndication"])
+    extractor_args["twitter"] = twitter_args
+    opts["extractor_args"] = extractor_args
+
+
 def _apply_youtube_client_fallbacks(url, opts):
     """Prefer stable web clients and retain Safari/iOS as yt-dlp extractor fallbacks."""
     host = (urlparse(str(url)).hostname or "").lower()
@@ -194,9 +323,12 @@ def _apply_youtube_client_fallbacks(url, opts):
 
 def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
+    global _LAST_FALLBACK_ATTEMPTS
+    _LAST_FALLBACK_ATTEMPTS = []
     opts = normalize_ytdlp_options(options)
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    _apply_x_api_preference(url, opts)
     try:
         with _youtube_dl(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -209,22 +341,36 @@ def extract_metadata_json(url, options):
                 for item in formats if isinstance(item, dict)
             )
             if not has_playable:
-                fallback = _open_graph_media_fallback(url, opts)
+                from provider_adapters import extract_provider_media
+                fallback = extract_provider_media(url, opts.get("cookiefile"))
+                if fallback is None:
+                    fallback = _open_graph_media_fallback(url, opts)
                 if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
                     tikwm = _tikwm_fallback(url)
                     if tikwm is not None:
                         fallback = tikwm
+                if fallback is None:
+                    fallback = _microlink_fallback(url)
                 if fallback is not None:
                     return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
-    except Exception:
-        fallback = _open_graph_media_fallback(url, opts)
+    except Exception as exc:
+        _capture_python_exception(exc, "metadata_extraction", url)
+        from provider_adapters import extract_provider_media
+        fallback = extract_provider_media(url, opts.get("cookiefile"))
+        if fallback is None:
+            fallback = _open_graph_media_fallback(url, opts)
         if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
             tikwm = _tikwm_fallback(url)
             if tikwm is not None:
                 fallback = tikwm
+        if fallback is None:
+            fallback = _microlink_fallback(url)
         if fallback is not None:
+            _LAST_ERROR_DIAGNOSTICS["fallback_attempts"] = list(_LAST_FALLBACK_ATTEMPTS)
+            _LAST_ERROR_DIAGNOSTICS["outcome"] = "fallback_metadata_success"
             return json.dumps(fallback, sort_keys=True)
+        _LAST_ERROR_DIAGNOSTICS["fallback_attempts"] = list(_LAST_FALLBACK_ATTEMPTS)
         raise
 
 
@@ -455,6 +601,87 @@ def _extract_tiktok_embedded_media(page_html, page_url, allowed_hosts):
     return formats
 
 
+def _microlink_response_to_info(payload, page_url):
+    """Convert Microlink's public metadata response into validated downloadable formats."""
+    if not isinstance(payload, dict) or payload.get("status") not in (None, "success"):
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+
+    def safe_media_url(value):
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        absolute = urljoin(page_url, html_lib.unescape(value.strip()))
+        parsed = urlparse(absolute)
+        return absolute if parsed.scheme == "https" and parsed.hostname else ""
+
+    def positive_size(value):
+        try:
+            number = int(float(value))
+            return number if number > 0 else None
+        except (TypeError, ValueError, OverflowError):
+            return None
+
+    formats = []
+    video = data.get("video") if isinstance(data.get("video"), dict) else {}
+    video_url = safe_media_url(video.get("url"))
+    if video_url:
+        leaf = urlparse(video_url).path.rsplit("/", 1)[-1]
+        ext = leaf.rsplit(".", 1)[-1].lower() if "." in leaf else "mp4"
+        formats.append({
+            "format_id": "microlink-video", "url": video_url, "ext": ext,
+            "vcodec": "unknown", "acodec": "unknown",
+            "filesize": positive_size(video.get("size")),
+            "width": positive_size(video.get("width")),
+            "height": positive_size(video.get("height")),
+            "http_headers": {"Referer": page_url, "User-Agent": DESKTOP_CHROME_UA},
+        })
+    image = data.get("image") if isinstance(data.get("image"), dict) else {}
+    image_url = safe_media_url(image.get("url"))
+    if image_url:
+        leaf = urlparse(image_url).path.rsplit("/", 1)[-1]
+        ext = leaf.rsplit(".", 1)[-1].lower() if "." in leaf else "jpg"
+        formats.append({
+            "format_id": "microlink-image", "url": image_url, "ext": ext,
+            "vcodec": "none", "acodec": "none",
+        })
+    if not formats:
+        return None
+    return {
+        "id": "microlink", "title": str(data.get("title") or "Media"),
+        "duration": video.get("duration") or 0,
+        "thumbnail": image_url, "formats": formats,
+        "_zyro_fallback": "microlink_api",
+    }
+
+
+def _microlink_fallback(url):
+    """One bounded public Microlink lookup; no credentials or imported cookies are sent."""
+    try:
+        from curl_cffi import requests as curl_requests
+        response = curl_requests.get(
+            "https://api.microlink.io/",
+            params={"url": str(url), "video": "true"},
+            headers={"User-Agent": DESKTOP_CHROME_UA, "Accept": "application/json"},
+            impersonate=DEFAULT_IMPERSONATE_TARGET,
+            timeout=18, allow_redirects=True,
+        )
+        _LAST_FALLBACK_ATTEMPTS.append({
+            "provider": "microlink", "http_status": int(response.status_code),
+            "outcome": "response" if response.status_code == 200 else "http_error",
+        })
+        if response.status_code != 200:
+            return None
+        return _microlink_response_to_info(response.json(), str(url))
+    except Exception as exc:
+        _LAST_FALLBACK_ATTEMPTS.append({
+            "provider": "microlink", "http_status": "unknown",
+            "outcome": type(exc).__name__,
+        })
+        return None
+
+
 def _open_graph_media_fallback(url, opts):
     """curl_cffi-backed OG video/image fallback for Threads and Snapchat Spotlight."""
     host = (urlparse(str(url)).hostname or "").lower()
@@ -590,29 +817,44 @@ def _open_graph_media_fallback(url, opts):
         return None
 
 def download_direct_media(media_url, output_path, page_url, cookiefile=None):
-    """Download a page-derived OG media URL using the same Chrome curl_cffi transport."""
-    from curl_cffi import requests as curl_requests
+    """Download a refreshed provider URL through yt-dlp's CurlCFFIRH RequestDirector."""
+    from yt_dlp.networking import Request
     headers = {
         "User-Agent": DESKTOP_CHROME_UA,
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": str(page_url),
     }
-    response = curl_requests.get(
-        str(media_url), headers=headers, cookies=_load_netscape_cookies(cookiefile, str(media_url)),
-        impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=45, allow_redirects=True, stream=True)
-    if response.status_code < 200 or response.status_code >= 300:
-        raise RuntimeError("Direct media HTTP error " + str(response.status_code))
-    content_type = (response.headers.get("content-type") or "").lower()
-    if "text/html" in content_type:
-        raise RuntimeError("Direct media endpoint returned HTML instead of media bytes")
+    options = normalize_ytdlp_options({
+        "quiet": True, "no_warnings": True, "http_headers": headers,
+        "impersonate": DEFAULT_IMPERSONATE_TARGET,
+        "cookiefile": cookiefile if cookiefile else None,
+        "retries": 0, "fragment_retries": 0, "extractor_retries": 0,
+    })
+    target = options.get("impersonate")
+    request = Request(str(media_url), headers=headers, extensions={"impersonate": target})
+    selected_handler = _select_request_handler(str(media_url), options)
+    if selected_handler != "curl_cffi":
+        raise RuntimeError("Required media request handler unavailable: " + str(selected_handler))
     total = 0
-    with open(output_path, "wb") as output:
-        for chunk in response.iter_content(chunk_size=1024 * 256):
-            if not chunk:
-                continue
-            output.write(chunk)
-            total += len(chunk)
+    with _youtube_dl(options) as ydl:
+        response = ydl.urlopen(request)
+        status = getattr(response, "status", 0)
+        if status < 200 or status >= 300:
+            raise RuntimeError("Direct media HTTP error " + str(status))
+        content_type = (response.headers.get("content-type") or "").lower()
+        if "text/html" in content_type:
+            raise RuntimeError("Direct media endpoint returned HTML instead of media bytes")
+        try:
+            with open(output_path, "wb") as output:
+                while True:
+                    chunk = response.read(1024 * 256)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+                    total += len(chunk)
+        finally:
+            response.close()
     if total <= 0:
         raise RuntimeError("Direct media endpoint returned an empty file")
     return total
@@ -743,7 +985,11 @@ def execute(url, output_template, cli_flags, progress_callback=None):
     Returns:
         int exit code (0 = success)
     """
-    return _run(url, output_template, cli_flags, progress_callback=progress_callback)
+    try:
+        return _run(url, output_template, cli_flags, progress_callback=progress_callback)
+    except Exception as exc:
+        _capture_python_exception(exc, "media_download", url)
+        raise
 
 
 def execute_debug(url, output_template, cli_flags,
@@ -756,6 +1002,7 @@ def execute_debug(url, output_template, cli_flags,
     opts = normalize_ytdlp_options(_cli_to_opts(cli_flags or []))
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    _apply_x_api_preference(url, opts)
     opts["retries"] = 0
     opts["fragment_retries"] = 0
     opts["extractor_retries"] = 0
@@ -781,8 +1028,12 @@ def execute_debug(url, output_template, cli_flags,
                 except Exception:
                     pass
         opts['progress_hooks'] = [_hook]
-    with _youtube_dl(opts) as ydl:
-        return ydl.download([url])
+    try:
+        with _youtube_dl(opts) as ydl:
+            return ydl.download([url])
+    except Exception as exc:
+        _capture_python_exception(exc, "debug_media_download", url)
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -847,6 +1098,7 @@ def _run(url, output_template, cli_flags, progress_callback):
     opts = _cli_to_opts(cli_flags or [])
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    _apply_x_api_preference(url, opts)
     opts["retries"] = 0
     opts["fragment_retries"] = 0
     opts["extractor_retries"] = 0

@@ -55,6 +55,8 @@ public final class YtDlpMediaEngine {
     public static volatile String lastHttpStatus = "unknown";
     public static volatile String lastErrorClass = "unknown";
     public static volatile String lastTraceback = "";
+    public static volatile String lastPythonDiagnosticsJson = "{}";
+    public static volatile String lastRequestedHandler = "curl_cffi";
     public static volatile String lastOutcome = "not captured";
     public static volatile String lastActiveHandler = "unknown";
     public static volatile String lastPythonVersion = "unknown";
@@ -101,6 +103,7 @@ public final class YtDlpMediaEngine {
 
     public static final class AudioOption {
         public String formatId = "";
+        public String directUrl = "";
         public String ext = "";
         public String label = "";
         public String extractorProfile = "";
@@ -217,6 +220,7 @@ public final class YtDlpMediaEngine {
     public static Info inspect(Context context, String url) {
         lastAttemptUrl = url == null ? "" : url;
         lastTraceback = "";
+        lastPythonDiagnosticsJson = "{}";
         lastFormatCount = -1;
         lastFormatSizes = "unknown";
         lastDuration = "unknown";
@@ -314,7 +318,7 @@ public final class YtDlpMediaEngine {
             return info;
         } catch (Exception e) {
             lastErrorClass = e.getClass().getName();
-            lastTraceback = android.util.Log.getStackTraceString(e);
+            lastTraceback = (lastTraceback == null ? "" : lastTraceback + "\n") + android.util.Log.getStackTraceString(e);
             lastHttpStatus = httpStatusFrom(e.getMessage());
             lastOutcome = "metadata_failed";
             addImageOnlyFallback(url, UrlNormalizer.normalizeForExtractor(url), new JSONObject(), info.images);
@@ -536,8 +540,7 @@ public final class YtDlpMediaEngine {
                 FormatRow row = new FormatRow();
                 row.id = id;
                 String fallbackType = root.optString("_zyro_fallback", "");
-                row.directUrl = ("curl_cffi_open_graph_video".equals(fallbackType) || "tikwm_api".equals(fallbackType))
-                    ? f.optString("url", "") : "";
+                row.directUrl = !fallbackType.isEmpty() ? f.optString("url", "") : "";
                 row.ext = ext.isEmpty() ? "mp4" : ext;
                 row.extractorProfile = root.optString("_zyro_extractor_profile", "");
                 row.video = video;
@@ -624,6 +627,7 @@ public final class YtDlpMediaEngine {
             FormatRow row = audioRows.get(i);
             AudioOption option = new AudioOption();
             option.formatId = row.id;
+            option.directUrl = row.directUrl;
             option.ext = row.ext;
             option.bitrate = row.abr > 0 ? row.abr : row.tbr;
             option.durationSeconds = row.durationSeconds;
@@ -736,6 +740,7 @@ public final class YtDlpMediaEngine {
         try {
             json.put("mode", "audio");
             json.put("formatId", option.formatId);
+            json.put("directUrl", option.directUrl == null ? "" : option.directUrl);
             json.put("output", normalizeAudioFormat(outputFormat));
             json.put("sourceExt", option.ext);
             json.put("sourceHasVideo", option.sourceHasVideo);
@@ -910,7 +915,7 @@ public final class YtDlpMediaEngine {
             String metadata = extractMetadataJson(context, pageUrl, true);
             JSONObject root = lastJsonObject(metadata);
             String fallbackType = root == null ? "" : root.optString("_zyro_fallback", "");
-            if (root != null && "curl_cffi_open_graph_video".equals(fallbackType)) {
+            if (root != null && !fallbackType.isEmpty()) {
                 JSONArray formats = root.optJSONArray("formats");
                 JSONObject selected = null;
                 if (formats != null) {
@@ -1334,7 +1339,8 @@ public final class YtDlpMediaEngine {
                         String diagnostics = YtDlp.runtimeDiagnostics();
                         android.util.Log.i("ZyroYtDlpRuntime", diagnostics);
                         JSONObject runtime = new JSONObject(diagnostics);
-                        lastActiveHandler = runtime.optString("active_request_handler", "unknown");
+                        lastActiveHandler = runtime.optString("actual_request_handler", runtime.optString("active_request_handler", "unknown"));
+                        lastRequestedHandler = runtime.optString("requested_request_handler", "curl_cffi");
                         lastPythonVersion = runtime.optString("python_version", "unknown");
                         lastYtDlpVersion = runtime.optString("yt_dlp_version", "unknown");
                         lastCurlCffiVersion = runtime.optString("curl_cffi_version", "unknown");
@@ -1379,8 +1385,22 @@ public final class YtDlpMediaEngine {
         // Route metadata through the same Python policy layer as real downloads.
         // The old direct YoutubeDL call bypassed curl_cffi impersonation on Android.
         PyObject runner = python.getModule("ytdlp_runner");
-        PyObject result = runner.callAttr("extract_metadata_json", url, options);
-        return result == null ? "" : result.toJava(String.class);
+        try {
+            PyObject result = runner.callAttr("extract_metadata_json", url, options);
+            return result == null ? "" : result.toJava(String.class);
+        } catch (Exception extractionError) {
+            try {
+                PyObject pythonJson = runner.callAttr("last_error_diagnostics_json");
+                String diagnosticsJson = pythonJson == null ? "{}" : pythonJson.toJava(String.class);
+                if (diagnosticsJson != null && !diagnosticsJson.trim().isEmpty()) {
+                    lastPythonDiagnosticsJson = diagnosticsJson;
+                }
+                PyObject pythonTrace = runner.callAttr("last_error_traceback");
+                String sanitized = pythonTrace == null ? "" : pythonTrace.toJava(String.class);
+                if (sanitized != null && !sanitized.trim().isEmpty()) lastTraceback = sanitized;
+            } catch (Exception ignored) { }
+            throw extractionError;
+        }
     }
 
     private static String httpStatusFrom(String message) {

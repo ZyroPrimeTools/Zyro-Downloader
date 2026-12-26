@@ -162,6 +162,30 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertEqual(info["formats"][1]["format_id"], "tikwm-audio")
         self.assertEqual(info["formats"][3]["format_id"], "tikwm-slide-2")
 
+    def test_microlink_response_extracts_video_and_image_metadata(self):
+        info = ytdlp_runner._microlink_response_to_info({
+            "status": "success",
+            "data": {
+                "title": "Example",
+                "video": {"url": "https://cdn.example/video.mp4", "size": 12345,
+                          "duration": 12, "width": 640, "height": 360},
+                "image": {"url": "https://cdn.example/cover.jpg"},
+            },
+        }, "https://example.com/post")
+        self.assertEqual(info["_zyro_fallback"], "microlink_api")
+        self.assertEqual(len(info["formats"]), 2)
+        self.assertEqual(info["formats"][0]["filesize"], 12345)
+        self.assertEqual(info["formats"][0]["width"], 640)
+        self.assertEqual(info["formats"][1]["vcodec"], "none")
+
+    def test_microlink_response_rejects_non_https_and_missing_media(self):
+        self.assertIsNone(ytdlp_runner._microlink_response_to_info({
+            "status": "success", "data": {"video": {"url": "http://cdn.example/v.mp4"}}
+        }, "https://example.com"))
+        self.assertIsNone(ytdlp_runner._microlink_response_to_info({
+            "status": "success", "data": {"title": "No media"}
+        }, "https://example.com"))
+
     def test_tikwm_fallback_rejects_nonzero_code_and_untrusted_hosts(self):
         self.assertIsNone(ytdlp_runner._tikwm_response_to_info({"code": -1}, "https://www.tiktok.com/"))
         info = ytdlp_runner._tikwm_response_to_info({
@@ -220,9 +244,22 @@ class RunnerOptionsTest(unittest.TestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
-        self.assertIn("Z - A - K", source)
+        self.assertIn("Developer : Z - A - K", source)
         self.assertNotIn("Zahid Ali Achakzai", source)
         self.assertNotIn("Zayed Ali Achakzai", source)
+
+    def test_platform_and_diagnostics_cards_use_neutral_surfaces_and_compact_chips(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        platform_start = source.index('LinearLayout platformAccess = ui.card(this);')
+        storage_start = source.index('LinearLayout storage = ui.card(this);', platform_start)
+        diagnostics_start = source.index('LinearLayout diagnostics = ui.card(this);', storage_start)
+        about_start = source.index('LinearLayout about = ui.card(this);', diagnostics_start)
+        self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[platform_start:storage_start])
+        self.assertNotIn("GradientDrawable.Orientation.TL_BR", source[diagnostics_start:about_start])
+        self.assertIn("cookieStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
+        self.assertIn("diagnosticsStatus.setPadding(dp(8), dp(3), dp(8), dp(3))", source)
 
     def test_battery_optimization_state_and_request_intent_are_present(self):
         from pathlib import Path
@@ -254,6 +291,73 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("Choose a positive whole number from 1 to 100", activity)
         self.assertNotIn("Unlimited", activity)
         self.assertNotIn("unlimited", activity)
+
+    def test_direct_media_download_uses_curl_cffi_request_director(self):
+        import tempfile
+        import os
+        class FakeRequest:
+            def __init__(self, url, headers=None, extensions=None):
+                self.url, self.headers, self.extensions = url, headers, extensions
+        class FakeResponse:
+            status = 200
+            headers = {"content-type": "video/mp4"}
+            def __init__(self): self.chunks = [b"media-bytes", b""]
+            def read(self, size): return self.chunks.pop(0)
+            def close(self): pass
+        class FakeYDL:
+            def __init__(self, options): self.options = options; self.request = None
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def urlopen(self, request): self.request = request; return FakeResponse()
+        original_youtube_dl = ytdlp_runner._youtube_dl
+        original_select = ytdlp_runner._select_request_handler
+        original_request = networking_stub.Request if hasattr(networking_stub, "Request") else None
+        captured = {}
+        def factory(options):
+            captured["ydl"] = FakeYDL(options)
+            return captured["ydl"]
+        try:
+            networking_stub.Request = FakeRequest
+            ytdlp_runner._youtube_dl = factory
+            ytdlp_runner._select_request_handler = lambda url, options: "curl_cffi"
+            with tempfile.NamedTemporaryFile(delete=False) as output:
+                path = output.name
+            try:
+                count = ytdlp_runner.download_direct_media(
+                    "https://video.xx.fbcdn.net/video.mp4", path,
+                    "https://www.facebook.com/watch/"
+                )
+                self.assertEqual(count, len(b"media-bytes"))
+                self.assertEqual(open(path, "rb").read(), b"media-bytes")
+                request = captured["ydl"].request
+                self.assertEqual(request.extensions["impersonate"].value, "chrome-152")
+                self.assertEqual(request.headers["Referer"], "https://www.facebook.com/watch/")
+            finally:
+                os.unlink(path)
+        finally:
+            ytdlp_runner._youtube_dl = original_youtube_dl
+            ytdlp_runner._select_request_handler = original_select
+            if original_request is None:
+                delattr(networking_stub, "Request")
+            else:
+                networking_stub.Request = original_request
+
+    def test_x_api_uses_syndication_without_cookies_and_graphql_with_cookies(self):
+        public_options = {}
+        ytdlp_runner._apply_x_api_preference("https://x.com/user/status/123", public_options)
+        self.assertEqual(public_options["extractor_args"]["twitter"]["api"], ["syndication"])
+        cookie_options = {"cookiefile": "/tmp/cookies.txt"}
+        ytdlp_runner._apply_x_api_preference("https://twitter.com/user/status/123", cookie_options)
+        self.assertEqual(cookie_options["extractor_args"]["twitter"]["api"], ["graphql"])
+
+    def test_x_http_403_is_classified_as_auth_or_session_rejected(self):
+        try:
+            raise RuntimeError("HTTP Error 403: Forbidden")
+        except RuntimeError as exc:
+            data = ytdlp_runner._capture_python_exception(exc, "metadata_extraction", "https://x.com/user/status/123")
+        self.assertEqual(data["provider_name"], "X")
+        self.assertEqual(data["provider_http_status"], 403)
+        self.assertEqual(data["final_failure_reason"], "AUTH_REQUIRED_OR_SESSION_REJECTED")
 
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
@@ -332,6 +436,20 @@ class RunnerOptionsTest(unittest.TestCase):
             "--extractor-args", " twitter : api = legacy "
         ])
         self.assertEqual(options["extractor_args"], {"twitter": {"api": ["legacy"]}})
+
+
+    def test_python_exception_traceback_is_structural_and_redacted(self):
+        try:
+            raise RuntimeError("403 https://private.example/video?token=secret cookie=private")
+        except RuntimeError as exc:
+            data = ytdlp_runner._capture_python_exception(exc, "metadata_extraction")
+        self.assertEqual(data["extraction_stage"], "metadata_extraction")
+        self.assertEqual(data["python_traceback_frames"][-1]["exception_type"], "RuntimeError")
+        self.assertNotIn("secret", data["final_failure_reason"])
+        self.assertNotIn("private", data["final_failure_reason"])
+        serialized = ytdlp_runner.last_error_traceback()
+        self.assertIn('File "', serialized)
+        self.assertNotIn("https://", serialized)
 
 
 if __name__ == "__main__":
