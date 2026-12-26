@@ -197,6 +197,12 @@ def parse_snapchat(body, page_url):
         for item in _walk(obj):
             for key in ("videoUrl","video_url"):
                 if item.get(key): candidates.append(item[key])
+    raw_id = ""
+    for obj in _json_blobs(body or ""):
+        for item in _walk(obj):
+            if item.get("rawSnapId"):
+                raw_id = str(item.get("rawSnapId")); break
+        if raw_id: break
     for key in ("og:video","og:video:secure_url","og:image"):
         m = re.search(r'(?is)<meta[^>]+(?:property|name)=["\']'+re.escape(key)+r'["\'][^>]+content=["\']([^"\']+)', body or "")
         if m:
@@ -211,7 +217,9 @@ def parse_snapchat(body, page_url):
         u=_safe_url(raw,page_url)
         if u and u not in seen:
             seen.add(u); formats.insert(0,_format(u,"snapchat-spotlight","mp4",False,False,REFERERS["snapchat"]))
-    return _info(title,formats,"snapchat_next_data")
+    info = _info(title,formats,"snapchat_next_data")
+    if info and raw_id: info["id"] = raw_id
+    return info
 
 def parse_x_syndication(payload):
     if isinstance(payload,str):
@@ -358,6 +366,17 @@ def extract_provider_media(url,cookiefile=None):
                     r=s.post("https://ssstik.io/abc?url=dl",data={"id":str(url),"locale":"en","tt":token},headers=h,timeout=25)
                     parsed=parse_ssstik(r.text)
                     if parsed:return parsed
+                    redirect = r.headers.get("HX-Redirect") or r.headers.get("Location")
+                    if not redirect:
+                        trigger = r.headers.get("HX-Trigger", "")
+                        try:
+                            trigger_data = json.loads(trigger)
+                            redirect = trigger_data.get("redirect") or trigger_data.get("url") or ""
+                        except Exception: pass
+                    if redirect:
+                        follow = s.get(urljoin("https://ssstik.io/", redirect), headers=h, timeout=20, allow_redirects=True)
+                        parsed = parse_ssstik(follow.text)
+                        if parsed:return parsed
             except Exception: pass
             try:
                 _request_page(s,"https://snaptik.app/en3","https://snaptik.app/")
