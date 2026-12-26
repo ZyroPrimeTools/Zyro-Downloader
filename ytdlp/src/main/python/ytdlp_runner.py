@@ -218,6 +218,28 @@ def extract_metadata_json(url, options):
         raise
 
 
+
+def _load_netscape_cookies(cookiefile):
+    """Read only Netscape cookie name/value pairs for curl_cffi fallback requests."""
+    if not cookiefile:
+        return None
+    cookies = {}
+    try:
+        with open(cookiefile, "r", encoding="utf-8", errors="replace") as source:
+            for line in source:
+                line = line.strip()
+                if not line or (line.startswith("#") and not line.startswith("#HttpOnly_")):
+                    continue
+                if line.startswith("#HttpOnly_"):
+                    line = line[len("#HttpOnly_"):]
+                fields = line.split("\t")
+                if len(fields) >= 7 and fields[5] and fields[6]:
+                    cookies[fields[5]] = fields[6]
+    except Exception:
+        return None
+    return cookies or None
+
+
 def _open_graph_media_fallback(url, opts):
     """curl_cffi-backed OG video/image fallback for Threads and Snapchat Spotlight."""
     host = (urlparse(str(url)).hostname or "").lower()
@@ -231,8 +253,8 @@ def _open_graph_media_fallback(url, opts):
         headers.setdefault("User-Agent", DESKTOP_CHROME_UA)
         headers.setdefault("Accept", "text/html,application/xhtml+xml")
         response = curl_requests.get(
-            str(url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
-            timeout=20, allow_redirects=True)
+            str(url), headers=headers, cookies=_load_netscape_cookies(opts.get("cookiefile")),
+            impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=20, allow_redirects=True)
         if response.status_code < 200 or response.status_code >= 300:
             return None
 
@@ -313,7 +335,7 @@ def _open_graph_media_fallback(url, opts):
         print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
         return None
 
-def download_direct_media(media_url, output_path, page_url):
+def download_direct_media(media_url, output_path, page_url, cookiefile=None):
     """Download a page-derived OG media URL using the same Chrome curl_cffi transport."""
     from curl_cffi import requests as curl_requests
     headers = {
@@ -323,8 +345,8 @@ def download_direct_media(media_url, output_path, page_url):
         "Referer": str(page_url),
     }
     response = curl_requests.get(
-        str(media_url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
-        timeout=45, allow_redirects=True, stream=True)
+        str(media_url), headers=headers, cookies=_load_netscape_cookies(cookiefile),
+        impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=45, allow_redirects=True, stream=True)
     if response.status_code < 200 or response.status_code >= 300:
         raise RuntimeError("Direct media HTTP error " + str(response.status_code))
     content_type = (response.headers.get("content-type") or "").lower()
