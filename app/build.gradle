@@ -10,8 +10,8 @@ android {
         applicationId "com.zyro.downloader"
         minSdk 24
         targetSdk 35
-        versionCode 44
-        versionName "1.7.6-test6"
+        versionCode 45
+        versionName "1.7.6-test7"
     }
 
     // ARM64-only: curl-cffi 0.17.1 has a verified CPython 3.14 Android ARM64 wheel;
