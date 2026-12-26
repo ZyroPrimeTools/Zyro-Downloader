@@ -126,6 +126,33 @@ class RunnerOptionsTest(unittest.TestCase):
         )
         self.assertEqual(formats, [])
 
+
+    def test_tikwm_fallback_parses_hd_video_and_all_images(self):
+        info = ytdlp_runner._tikwm_response_to_info({
+            "code": 0,
+            "data": {
+                "id": "123",
+                "title": "sample",
+                "hdplay": "https://v16.tiktokcdn.com/video.mp4",
+                "hd_size": 123456,
+                "images": [
+                    "https://p16.tiktokcdn.com/slide1.jpeg",
+                    "https://p16.tiktokcdn.com/slide2.jpeg",
+                ],
+            },
+        }, "https://www.tiktok.com/@user/video/123")
+        self.assertEqual(info["_zyro_fallback"], "tikwm_api")
+        self.assertEqual(len(info["formats"]), 3)
+        self.assertEqual(info["formats"][0]["filesize"], 123456)
+        self.assertEqual(info["formats"][2]["format_id"], "tikwm-slide-2")
+
+    def test_tikwm_fallback_rejects_nonzero_code_and_untrusted_hosts(self):
+        self.assertIsNone(ytdlp_runner._tikwm_response_to_info({"code": -1}, "https://www.tiktok.com/"))
+        info = ytdlp_runner._tikwm_response_to_info({
+            "code": 0, "data": {"play": "https://evil.example/video.mp4"}
+        }, "https://www.tiktok.com/")
+        self.assertIsNone(info)
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
