@@ -25,27 +25,41 @@ SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 BT="$SDK/build-tools/35.0.0"
 [ -x "$BT/zipalign" ] || fail "Android Build Tools 35.0.0 (zipalign) missing at $BT."
 [ -x "$BT/apksigner" ] || fail "Android Build Tools 35.0.0 (apksigner) missing at $BT."
-[ -f "signing/zyro-debug.keystore" ] || fail "Signing keystore is missing: signing/zyro-debug.keystore."
+[ -f "signing/zyro-debug.keystore" ] || fail "Sideload signing keystore is missing: signing/zyro-debug.keystore."
 
 "${GRADLE[@]}" --version | grep -qE 'Gradle 8\.(9|[1-9][0-9])|Gradle 9\.' || fail "Gradle 8.9 or newer is required."
-"${GRADLE[@]}" --no-daemon --stacktrace clean :app:assembleRelease
+"${GRADLE[@]}" --no-daemon --stacktrace clean :app:assembleRelease :app:bundleRelease
 
 ARM64_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*arm64-v8a*.apk" -print -quit)"
 [ -n "$ARM64_APK" ] && [ -s "$ARM64_APK" ] || fail "arm64-v8a release APK was not created."
 VERSION_NAME="$(grep -E '^[[:space:]]*versionName[[:space:]]' app/build.gradle | head -1 | sed -E 's/.*versionName[[:space:]]+"([^"]+)".*/\1/')"
 [ -n "$VERSION_NAME" ] || fail "Could not read versionName from app/build.gradle."
 mkdir -p dist
-rm -f dist/*.apk
+rm -f dist/*.apk dist/*.aab
 ARM64_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-arm64-v8a.apk"
 cp "$ARM64_APK" "$ARM64_OUT"
-for APK in "$ARM64_OUT"; do
-  "$BT/zipalign" -c 4 "$APK"
-  "$BT/apksigner" verify --verbose "$APK"
-  "$BT/aapt" dump badging "$APK" | sed -n '1,5p'
-  sha256sum "$APK"
-  ls -lh "$APK"
-done
+# APK signature verification is mandatory. v2 and v3 must both be present.
+"$BT/zipalign" -c 4 "$ARM64_OUT"
+"$BT/apksigner" verify --verbose --v2-signing-enabled true --v3-signing-enabled true "$ARM64_OUT"
+"$BT/apksigner" verify --print-certs "$ARM64_OUT" | tee dist/apk-signature.txt
+BADGING="$("$BT/aapt" dump badging "$ARM64_OUT")"
+printf '%s\n' "$BADGING" | sed -n '1,8p'
+if printf '%s\n' "$BADGING" | grep -q "application-debuggable"; then
+  fail "Release APK is debuggable."
+fi
 
-# Publish the ARM64-only release APK with a deterministic SHA-256 manifest.
-(cd dist && sha256sum *.apk > checksums.txt)
+AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
+[ -s "$AAB_SOURCE" ] || fail "Release AAB was not created."
+AAB_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-arm64-v8a.aab"
+cp "$AAB_SOURCE" "$AAB_OUT"
+command -v jarsigner >/dev/null 2>&1 || fail "jarsigner is required to verify the AAB signature."
+jarsigner -verify -strict "$AAB_OUT" >/dev/null || fail "AAB signature verification failed."
+
+if [ -z "${ZYRO_RELEASE_KEYSTORE_PATH:-}" ]; then
+  printf '%s\n' "SIDELOAD ONLY / NOT FOR PLAY STORE" > dist/SIGNING-NOTICE.txt
+else
+  printf '%s\n' "Production signing key selected by protected CI configuration." > dist/SIGNING-NOTICE.txt
+fi
+
+(cd dist && sha256sum *.apk *.aab > checksums.txt)
 [ -s dist/checksums.txt ] || fail "SHA-256 checksum manifest was not generated."
