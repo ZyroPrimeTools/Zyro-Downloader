@@ -89,7 +89,7 @@ class RunnerOptionsTest(unittest.TestCase):
     def test_netscape_cookie_fallback_parser_reads_values_without_logging(self):
         import tempfile
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as cookies:
-            cookies.write("# Netscape HTTP Cookie File\\n.example.com\\tTRUE\\t/\\tTRUE\\t0\\tsessionid\\tprivate-value\\n")
+            cookies.write("# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t0\tsessionid\tprivate-value\n")
             path = cookies.name
         try:
             parsed = ytdlp_runner._load_netscape_cookies(path)
