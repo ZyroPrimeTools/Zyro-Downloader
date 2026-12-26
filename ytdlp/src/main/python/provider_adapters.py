@@ -72,7 +72,7 @@ def _format(url, ident, ext="mp4", image=False, audio=False, referer=""):
                    "ogg", "opus", "wav", "jpg", "jpeg", "png", "webp", "gif", "avif", "heic"}:
         ext = "jpg" if image else "mp3" if audio else "mp4"
     ident = re.sub(r"[^A-Za-z0-9._+-]", "-", str(ident or "provider-format"))[:80]
-    item = {"format_id": ident, "url": url, "ext": ext,
+    item = {"format_id": ident, "url": url, "ext": ext, "container": ext,
             "vcodec": "none" if image or audio else "unknown",
             "acodec": "none" if image else ("mp3" if audio else "unknown"),
             "http_headers": {"User-Agent": UA, "Referer": referer} if referer else {"User-Agent": UA}}
@@ -372,9 +372,18 @@ def parse_instagram(body, page_url):
                     if size:
                         try: fmt["filesize"] = int(size)
                         except (TypeError, ValueError): pass
-                    if item.get("bitrate"):
-                        try: fmt["tbr"] = float(item["bitrate"]) / 1000.0
+                    bitrate = item.get("bitrate") or item.get("video_bitrate")
+                    if bitrate:
+                        try: fmt["tbr"] = float(bitrate) / 1000.0
                         except (TypeError, ValueError): pass
+                    duration = item.get("video_duration") or item.get("duration")
+                    if duration:
+                        try: fmt["duration"] = float(duration)
+                        except (TypeError, ValueError): pass
+                    for dimension in ("width", "height"):
+                        if item.get(dimension):
+                            try: fmt[dimension] = int(item[dimension])
+                            except (TypeError, ValueError): pass
                     formats.append(fmt)
             image_urls = []
             if item.get("display_url"):

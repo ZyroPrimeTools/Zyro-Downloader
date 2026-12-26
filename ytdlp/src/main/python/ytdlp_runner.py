@@ -140,9 +140,20 @@ def _youtube_dl(options):
 
 
 def _sanitize_exception_message(value):
+    """Redact credentials, complete cookie headers, and URL-bearing error text."""
     message = str(value or "")
-    message = re.sub(r"(?i)(cookie|authorization|token|session|csrf|signature|sig|key)(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]", message)
-    message = re.sub(r"https?://[^\s]+", "[URL_REDACTED]", message)
+    message = re.sub(
+        r"(?im)^\s*(?:cookie2?|set-cookie|authorization|proxy-authorization|x-[a-z0-9-]*(?:token|key|auth)[a-z0-9-]*)\s*:\s*[^\r\n]*",
+        "[REDACTED_HEADER]", message,
+    )
+    message = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer [REDACTED]", message)
+    message = re.sub(
+        r"(?i)(cookie2?|set-cookie|authorization|proxy-authorization|access[_-]?token|refresh[_-]?token|id[_-]?token|csrf|signature|sig|api[_-]?key|session(?:id)?|password)(\s*[:=]\s*)[^\s,;]+",
+        r"\1\2[REDACTED]", message,
+    )
+    # Failure URLs may carry signed query strings and fragments. The report has
+    # a separate sanitized host/path field, so redact complete URLs here.
+    message = re.sub(r"https?://[^\s\"'<>]+", "[URL_REDACTED]", message, flags=re.I)
     return message[:500]
 
 
@@ -365,8 +376,8 @@ def extract_metadata_json(url, options):
                 if fallback is not None:
                     if info.get("duration") and not fallback.get("duration"):
                         fallback["duration"] = info.get("duration")
-                    return json.dumps(fallback, sort_keys=True)
-            return json.dumps(ydl.sanitize_info(info), sort_keys=True)
+                    return json.dumps(_normalize_format_metadata(fallback), sort_keys=True)
+            return json.dumps(_normalize_format_metadata(ydl.sanitize_info(info)), sort_keys=True)
     except Exception as exc:
         _capture_python_exception(exc, "metadata_extraction", url)
         from provider_adapters import extract_provider_media
@@ -1022,6 +1033,7 @@ def _format_media_type(item):
 
 
 def _estimated_size_bytes(item, duration_seconds=0):
+    """Return exact, approximate, bitrate-derived, or resolution-estimated bytes."""
     for value in (item.get("filesize"), item.get("filesize_approx")):
         try:
             size = int(value or 0)
@@ -1032,9 +1044,66 @@ def _estimated_size_bytes(item, duration_seconds=0):
     try:
         duration = float(item.get("duration") or duration_seconds or 0)
         bitrate = float(item.get("tbr") or item.get("abr") or 0)
-        return int(duration * bitrate * 1000 / 8) if duration > 0 and bitrate > 0 else 0
+        if duration <= 0:
+            return 0
+        if bitrate <= 0:
+            height = int(item.get("height") or 0)
+            bitrate = (5000 if height >= 1080 else 2800 if height >= 720
+                       else 1400 if height >= 480 else 800)
+        return int(duration * bitrate * 1000 / 8)
     except (TypeError, ValueError, OverflowError):
         return 0
+
+
+def _normalize_format_metadata(info):
+    """Canonicalize format metadata before it crosses the Java/JSON bridge."""
+    if not isinstance(info, dict):
+        return info
+    valid_exts = {"mp4", "m4v", "mov", "webm", "mkv", "m4a", "mp3", "aac",
+                  "ogg", "opus", "wav", "jpg", "jpeg", "png", "webp", "gif",
+                  "avif", "heic"}
+    for collection_name in ("formats", "requested_formats"):
+        collection = info.get(collection_name)
+        if isinstance(collection, dict):
+            collection = [collection]
+            info[collection_name] = collection
+        if not isinstance(collection, list):
+            continue
+        for item in collection:
+            if not isinstance(item, dict):
+                continue
+            ext = str(item.get("ext") or "").lower().lstrip(".")
+            container = str(item.get("container") or "").lower().lstrip(".")
+            if ext not in valid_exts:
+                ext = container if container in valid_exts else ""
+            if not ext:
+                path_parts = urlparse(str(item.get("url") or "")).path.rsplit(".", 1)
+                candidate = path_parts[-1].lower() if len(path_parts) == 2 else ""
+                ext = candidate if candidate in valid_exts else ""
+            if not ext:
+                media_type = str(item.get("media_type") or "").lower()
+                ext = "jpg" if media_type == "image" else "m4a" if media_type == "audio" else "mp4"
+            item["ext"] = ext
+            item["container"] = ext
+            if item.get("format_id") is not None:
+                item["format_id"] = str(item["format_id"]).strip()
+            for key in ("width", "height"):
+                try:
+                    item[key] = int(float(item.get(key) or 0))
+                except (TypeError, ValueError, OverflowError):
+                    item.pop(key, None)
+            for key in ("filesize", "filesize_approx"):
+                try:
+                    size = int(item.get(key) or 0)
+                    if size > 0:
+                        item[key] = size
+                    else:
+                        item.pop(key, None)
+                except (TypeError, ValueError, OverflowError):
+                    item.pop(key, None)
+            item.setdefault("vcodec", "none" if ext in {"jpg", "jpeg", "png", "webp", "gif", "avif", "heic", "mp3", "m4a", "aac", "ogg", "opus", "wav"} else "unknown")
+            item.setdefault("acodec", "none" if ext in {"jpg", "jpeg", "png", "webp", "gif", "avif", "heic"} else "unknown")
+    return info
 
 
 def _format_quality_label(item):

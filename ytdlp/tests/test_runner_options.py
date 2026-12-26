@@ -199,6 +199,62 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertEqual(info["formats"][0]["width"], 640)
         self.assertEqual(info["formats"][1]["vcodec"], "none")
 
+    def test_diagnostics_redact_cookie_headers_bearer_tokens_and_signed_urls(self):
+        message = (
+            "Cookie: sessionid=private; csrftoken=secret\n"
+            "Authorization: Bearer abc.def.ghi\n"
+            "failed https://example.test/watch?id=123&token=secret#private"
+        )
+        cleaned = ytdlp_runner._sanitize_exception_message(message)
+        self.assertNotIn("private", cleaned)
+        self.assertNotIn("secret", cleaned)
+        self.assertNotIn("abc.def.ghi", cleaned)
+        self.assertIn("[REDACTED_HEADER]", cleaned)
+        self.assertIn("[URL_REDACTED]", cleaned)
+
+    def test_format_metadata_normalizes_container_and_preserves_real_format_id(self):
+        info = {"formats": [{
+            "format_id": "137+140", "ext": "irzxsoy",
+            "container": "mp4", "url": "https://cdn.example/video.mp4",
+            "width": "1920", "height": "1080", "vcodec": "avc1", "acodec": "none",
+            "filesize_approx": "2048",
+        }]}
+        normalized = ytdlp_runner._normalize_format_metadata(info)["formats"][0]
+        self.assertEqual(normalized["format_id"], "137+140")
+        self.assertEqual(normalized["ext"], "mp4")
+        self.assertEqual(normalized["container"], "mp4")
+        self.assertEqual(normalized["width"], 1920)
+        self.assertEqual(normalized["height"], 1080)
+        self.assertEqual(normalized["filesize_approx"], 2048)
+
+    def test_microlink_429_is_marked_skipped_and_does_not_block_fallback(self):
+        fake_requests = types.SimpleNamespace(get=lambda *args, **kwargs:
+            types.SimpleNamespace(status_code=429, json=lambda: {}))
+        fake_curl = types.ModuleType("curl_cffi")
+        fake_curl.requests = fake_requests
+        previous = list(ytdlp_runner._LAST_FALLBACK_ATTEMPTS)
+        try:
+            ytdlp_runner._LAST_FALLBACK_ATTEMPTS = []
+            with unittest.mock.patch.dict(sys.modules, {"curl_cffi": fake_curl}):
+                self.assertIsNone(ytdlp_runner._microlink_fallback("https://example.test/post"))
+            self.assertEqual(ytdlp_runner._LAST_FALLBACK_ATTEMPTS[-1]["outcome"], "rate_limited_skipped")
+            self.assertEqual(ytdlp_runner._LAST_FALLBACK_ATTEMPTS[-1]["http_status"], 429)
+        finally:
+            ytdlp_runner._LAST_FALLBACK_ATTEMPTS = previous
+
+    def test_instagram_estimate_uses_duration_and_resolution_when_bitrate_missing(self):
+        estimated = ytdlp_runner._estimated_size_bytes({"height": 1080}, 60)
+        self.assertEqual(estimated, 37500000)
+
+    def test_version_field_is_protected_from_phone_redaction(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        sanitizer = (root / "app/src/main/java/com/zyro/downloader/DiagnosticSanitizer.java").read_text(encoding="utf-8")
+        self.assertIn("VERSION_FIELD", sanitizer)
+        self.assertIn("__ZYRO_VERSION_", sanitizer)
+        self.assertIn('yt_dlp_version', sanitizer)
+        self.assertIn('value = value.replace("__ZYRO_VERSION_"', sanitizer)
+
     def test_microlink_response_rejects_non_https_and_missing_media(self):
         self.assertIsNone(ytdlp_runner._microlink_response_to_info({
             "status": "success", "data": {"video": {"url": "http://cdn.example/v.mp4"}}
