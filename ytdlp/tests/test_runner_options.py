@@ -42,6 +42,16 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertEqual(ytdlp_runner._LAST_FALLBACK_ATTEMPTS, [])
 
 
+    def test_bundled_qjs_path_is_explicitly_wired_to_yt_dlp_ejs(self):
+        from unittest.mock import patch
+        qjs = "/data/user/0/com.zyro.downloader/files/bin/qjs"
+        with patch.dict(ytdlp_runner.os.environ, {"ZYRO_QJS_PATH": qjs}):
+            with patch.object(ytdlp_runner.os.path, "isfile", return_value=True):
+                with patch.object(ytdlp_runner.os, "access", return_value=True):
+                    with patch.object(ytdlp_runner.shutil, "which", return_value=None):
+                        options = ytdlp_runner.normalize_ytdlp_options({})
+        self.assertEqual(options["js_runtimes"], {"quickjs": {"path": qjs}})
+
     def test_impersonate_string_is_converted_to_object_before_youtubedl(self):
         options = ytdlp_runner.normalize_ytdlp_options({"impersonate": "CHROME-152"})
         self.assertIsInstance(options["impersonate"], FakeImpersonateTarget)
