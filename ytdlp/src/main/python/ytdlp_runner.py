@@ -77,6 +77,12 @@ def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
     opts = dict(options or {})
     _apply_provider_impersonation(url, opts)
+    if "youtube.com" in str(url).lower() or "youtu.be/" in str(url).lower():
+        extractor_args = dict(opts.get("extractor_args") or {})
+        youtube_args = dict(extractor_args.get("youtube") or {})
+        youtube_args["player_client"] = ["default", "-android_sdkless"]
+        extractor_args["youtube"] = youtube_args
+        opts["extractor_args"] = extractor_args
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
         if info is None:
@@ -248,6 +254,7 @@ def _apply_provider_impersonation(url, opts):
     social_hosts = (
         "tiktok.com", "instagram.com", "facebook.com", "fb.watch",
         "twitter.com", "x.com", "snapchat.com", "threads.com", "threads.net",
+        "youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com",
     )
     required = any(host == domain or host.endswith("." + domain) for domain in social_hosts)
     if not required:
@@ -273,6 +280,8 @@ def _apply_provider_impersonation(url, opts):
         if "instagram.com" in host:
             headers["Referer"] = "https://www.instagram.com/"
             headers["Origin"] = "https://www.instagram.com"
+        elif any(domain in host for domain in ("youtube.com", "youtu.be", "googlevideo.com")):
+            headers.setdefault("Referer", "https://www.youtube.com/")
         opts["http_headers"] = headers
         print(
             "ZYRO_IMPERSONATION active_request_handler=curl_cffi "
