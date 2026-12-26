@@ -314,11 +314,12 @@ def _tikwm_fallback(url):
         return None
 
 
-def _load_netscape_cookies(cookiefile):
+def _load_netscape_cookies(cookiefile, target_url=None):
     """Read only Netscape cookie name/value pairs for curl_cffi fallback requests."""
     if not cookiefile:
         return None
     cookies = {}
+    target_host = (urlparse(str(target_url)).hostname or "").lower() if target_url else ""
     try:
         with open(cookiefile, "r", encoding="utf-8", errors="replace") as source:
             for line in source:
@@ -329,7 +330,11 @@ def _load_netscape_cookies(cookiefile):
                     line = line[len("#HttpOnly_"):]
                 fields = line.split("\t")
                 if len(fields) >= 7 and fields[5] and fields[6]:
-                    cookies[fields[5]] = fields[6]
+                    cookie_domain = fields[0].lstrip(".").lower()
+                    if target_host and not (target_host == cookie_domain or target_host.endswith("." + cookie_domain)):
+                        continue
+                    if target_host or not target_url:
+                        cookies[fields[5]] = fields[6]
     except Exception:
         return None
     return cookies or None
@@ -427,7 +432,7 @@ def _open_graph_media_fallback(url, opts):
         headers.setdefault("User-Agent", DESKTOP_CHROME_UA)
         headers.setdefault("Accept", "text/html,application/xhtml+xml")
         response = curl_requests.get(
-            str(url), headers=headers, cookies=_load_netscape_cookies(opts.get("cookiefile")),
+            str(url), headers=headers, cookies=_load_netscape_cookies(opts.get("cookiefile"), str(url)),
             impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=20, allow_redirects=True)
         if response.status_code < 200 or response.status_code >= 300:
             return None
@@ -542,7 +547,7 @@ def download_direct_media(media_url, output_path, page_url, cookiefile=None):
         "Referer": str(page_url),
     }
     response = curl_requests.get(
-        str(media_url), headers=headers, cookies=_load_netscape_cookies(cookiefile),
+        str(media_url), headers=headers, cookies=_load_netscape_cookies(cookiefile, str(media_url)),
         impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=45, allow_redirects=True, stream=True)
     if response.status_code < 200 or response.status_code >= 300:
         raise RuntimeError("Direct media HTTP error " + str(response.status_code))
