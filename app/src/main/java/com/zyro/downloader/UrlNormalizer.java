@@ -104,7 +104,8 @@ public final class UrlNormalizer {
         return h.equals("fb.watch") || isHostOrSubdomain(h, "facebook.com")
             || isHostOrSubdomain(h, "tiktok.com") || h.equals("youtu.be")
             || h.equals("t.co") || h.equals("pin.it") || h.equals("dai.ly")
-            || h.equals("1drv.ms");
+            || h.equals("1drv.ms") || isHostOrSubdomain(h, "threads.net")
+            || isHostOrSubdomain(h, "threads.com");
     }
 
     private static boolean isHostOrSubdomain(String host, String domain) {
