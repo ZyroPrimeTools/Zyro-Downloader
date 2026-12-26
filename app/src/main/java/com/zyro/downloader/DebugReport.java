@@ -45,6 +45,13 @@ public final class DebugReport {
             report.put("actual_request_handler", safe(activeHandler));
             report.put("active_request_handler", safe(activeHandler));
             report.put("provider_name", platform(url));
+            report.put("direct_vs_ytdlp", safe(YtDlpMediaEngine.lastDirectVsYtdlp));
+            report.put("selected_format_descriptor", new JSONObject(YtDlpMediaEngine.lastSelectedFormatDescriptorJson));
+            report.put("matched_format_id", safe(YtDlpMediaEngine.lastMatchedFormatId));
+            report.put("fresh_url_resolved", YtDlpMediaEngine.lastFreshUrlResolved);
+            report.put("download_stage", safe(outcome));
+            report.put("bytes_written", YtDlpMediaEngine.lastBytesWritten);
+            report.put("java_traceback_frames", tracebackFrames(YtDlpMediaEngine.lastTraceback, errorClass));
             report.put("provider_http_status", safe(httpStatus));
             report.put("fallback_attempts", new JSONArray());
             try {
