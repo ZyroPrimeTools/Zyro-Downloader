@@ -318,6 +318,18 @@ def _tikwm_fallback(url):
         return None
 
 
+
+def refresh_tikwm_media_url(page_url, format_id):
+    """Re-query TikWM on manual retry and return the selected fresh media URL."""
+    info = _tikwm_fallback(page_url)
+    if not info:
+        return ""
+    for item in info.get("formats") or []:
+        if item.get("format_id") == format_id:
+            return item.get("url") or ""
+    return ""
+
+
 def _load_netscape_cookies(cookiefile, target_url=None):
     """Read only Netscape cookie name/value pairs for curl_cffi fallback requests."""
     if not cookiefile:
