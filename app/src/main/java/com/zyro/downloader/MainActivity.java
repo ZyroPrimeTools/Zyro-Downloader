@@ -1489,7 +1489,7 @@ public class MainActivity extends Activity {
                     : ui.ghostButton(this, option.label);
                 b.setTextSize(13);
                 b.setMinHeight(dp(42));
-                b.setOnClickListener(v -> startYtDlpDownload(single, option, null));
+                b.setOnClickListener(v -> startYtDlpDownload(single, option, null, null));
                 LinearLayout.LayoutParams lp = ui.matchWrap();
                 lp.setMargins(0, dp(6), 0, 0);
                 box.addView(b, lp);
@@ -1511,7 +1511,7 @@ public class MainActivity extends Activity {
                 b.setMinimumWidth(0);
                 b.setMinHeight(dp(38));
                 b.setPadding(dp(8), dp(2), dp(8), dp(2));
-                b.setOnClickListener(v -> startYtDlpDownload(single, null, format));
+                b.setOnClickListener(v -> startYtDlpDownload(single, null, single.audios.isEmpty() ? null : single.audios.get(0), format));
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(40), 1f);
                 lp.setMargins(dp(2), dp(8), dp(2), 0);
                 formats.addView(b, lp);
