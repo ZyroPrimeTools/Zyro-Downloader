@@ -84,12 +84,17 @@ public final class YtDlpMediaEngine {
 
     public static final class VideoOption {
         public String formatId = "";
+        public String source = "yt_dlp";
+        public String provider = "";
+        public String qualityLabel = "";
         public String audioFormatId = "";
         public String directUrl = "";
         public String ext = "mp4";
         public String label = "";
         public String videoCodec = "";
         public String audioCodec = "";
+        public boolean noWatermark;
+        public boolean hd;
         public String videoExtractorProfile = "";
         public String audioExtractorProfile = "";
         public int height;
@@ -103,6 +108,11 @@ public final class YtDlpMediaEngine {
 
     public static final class AudioOption {
         public String formatId = "";
+        public String source = "yt_dlp";
+        public String provider = "";
+        public String qualityLabel = "";
+        public boolean noWatermark;
+        public boolean hd;
         public String directUrl = "";
         public String ext = "";
         public String label = "";
@@ -402,7 +412,7 @@ public final class YtDlpMediaEngine {
 
 
     private static final class FormatRow {
-        String id, ext, videoCodec, audioCodec, note, extractorProfile, directUrl;
+        String id, ext, videoCodec, audioCodec, note, extractorProfile, directUrl, provider;
         boolean video, audio;
         int height, width;
         double fps, tbr, abr;
@@ -540,6 +550,8 @@ public final class YtDlpMediaEngine {
                 FormatRow row = new FormatRow();
                 row.id = id;
                 String fallbackType = root.optString("_zyro_fallback", "");
+                row.provider = root.optString("_zyro_provider", "");
+                if (row.provider.isEmpty()) row.provider = fallbackType;
                 row.directUrl = !fallbackType.isEmpty() ? f.optString("url", "") : "";
                 row.ext = ext.isEmpty() ? "mp4" : ext;
                 row.extractorProfile = root.optString("_zyro_extractor_profile", "");
@@ -627,6 +639,9 @@ public final class YtDlpMediaEngine {
             FormatRow row = audioRows.get(i);
             AudioOption option = new AudioOption();
             option.formatId = row.id;
+            option.source = row.directUrl.isEmpty() ? "yt_dlp" : "fallback_adapter";
+            option.provider = row.provider;
+            option.qualityLabel = row.height > 0 ? row.height + "p" : row.note;
             option.directUrl = row.directUrl;
             option.ext = row.ext;
             option.bitrate = row.abr > 0 ? row.abr : row.tbr;
@@ -664,6 +679,9 @@ public final class YtDlpMediaEngine {
         for (FormatRow row : selected) {
             VideoOption option = new VideoOption();
             option.formatId = row.id;
+            option.source = row.directUrl.isEmpty() ? "yt_dlp" : "fallback_adapter";
+            option.provider = row.provider;
+            option.qualityLabel = row.height > 0 ? row.height + "p" : row.note;
             option.directUrl = row.directUrl;
             option.audioFormatId = row.audio ? "" : bestAudioId;
             option.videoExtractorProfile = row.extractorProfile;
@@ -722,6 +740,22 @@ public final class YtDlpMediaEngine {
         try {
             json.put("mode", "video");
             json.put("formatId", option.formatId);
+            JSONObject descriptor = new JSONObject();
+            descriptor.put("source", option.source);
+            descriptor.put("provider", option.provider);
+            descriptor.put("format_id", option.formatId);
+            descriptor.put("media_type", "video");
+            descriptor.put("height", option.height);
+            descriptor.put("width", option.width);
+            descriptor.put("quality_label", option.qualityLabel);
+            descriptor.put("container", option.ext);
+            descriptor.put("vcodec", option.videoCodec);
+            descriptor.put("acodec", option.audioCodec);
+            descriptor.put("bitrate", option.bitrate);
+            descriptor.put("no_watermark", option.noWatermark);
+            descriptor.put("hd", option.hd);
+            descriptor.put("extra_selector", option.audioFormatId.isEmpty() ? option.formatId : option.formatId + "+" + option.audioFormatId);
+            json.put("selectedFormatDescriptor", descriptor);
             json.put("directUrl", option.directUrl == null ? "" : option.directUrl);
             json.put("audioId", option.audioFormatId);
             json.put("ext", option.ext);
@@ -740,6 +774,22 @@ public final class YtDlpMediaEngine {
         try {
             json.put("mode", "audio");
             json.put("formatId", option.formatId);
+            JSONObject descriptor = new JSONObject();
+            descriptor.put("source", option.source);
+            descriptor.put("provider", option.provider);
+            descriptor.put("format_id", option.formatId);
+            descriptor.put("media_type", "audio");
+            descriptor.put("height", 0);
+            descriptor.put("width", 0);
+            descriptor.put("quality_label", option.qualityLabel);
+            descriptor.put("container", option.ext);
+            descriptor.put("vcodec", option.sourceHasVideo ? "present" : "none");
+            descriptor.put("acodec", "present");
+            descriptor.put("bitrate", option.bitrate);
+            descriptor.put("no_watermark", option.noWatermark);
+            descriptor.put("hd", option.hd);
+            descriptor.put("extra_selector", option.formatId);
+            json.put("selectedFormatDescriptor", descriptor);
             json.put("directUrl", option.directUrl == null ? "" : option.directUrl);
             json.put("output", normalizeAudioFormat(outputFormat));
             json.put("sourceExt", option.ext);
