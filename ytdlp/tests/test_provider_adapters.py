@@ -39,6 +39,7 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertIsNotNone(info)
         self.assertEqual(info["formats"][0]["url"], "https://cf-st.sc-cdn.net/spotlight.mp4")
         self.assertEqual(info["id"], "snap-123")
+        self.assertTrue(info["formats"][0]["no_watermark"])
 
     def test_x_syndication_video_and_photo(self):
         info=p.parse_x_syndication({"text":"post","video":{"variants":[{"src":"https://video.twimg.com/v.mp4"}]},"photos":[{"url":"https://pbs.twimg.com/photo.jpg"}]})
