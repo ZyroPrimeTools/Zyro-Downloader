@@ -169,6 +169,27 @@ class RunnerOptionsTest(unittest.TestCase):
         }, "https://www.tiktok.com/")
         self.assertIsNone(info)
 
+
+    def test_tikwm_manual_retry_refreshes_selected_format_url(self):
+        original = ytdlp_runner._tikwm_fallback
+        try:
+            ytdlp_runner._tikwm_fallback = lambda url: {
+                "formats": [
+                    {"format_id": "tikwm-hd", "url": "https://cdn.tiktokcdn.com/fresh.mp4"},
+                    {"format_id": "tikwm-audio", "url": "https://cdn.tiktokcdn.com/fresh.mp3"},
+                ]
+            }
+            self.assertEqual(
+                ytdlp_runner.refresh_tikwm_media_url("https://www.tiktok.com/@user/video/1", "tikwm-audio"),
+                "https://cdn.tiktokcdn.com/fresh.mp3",
+            )
+            self.assertEqual(
+                ytdlp_runner.refresh_tikwm_media_url("https://www.tiktok.com/@user/video/1", "missing"),
+                "",
+            )
+        finally:
+            ytdlp_runner._tikwm_fallback = original
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
