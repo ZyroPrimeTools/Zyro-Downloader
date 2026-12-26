@@ -11,6 +11,13 @@
 - Report requested_request_handler separately from actual_request_handler; the latter is derived from yt-dlp RequestDirector handler validation rather than library-import presence.
 - Keep social-provider transport fail-closed when curl_cffi or the required impersonation target is unavailable.
 
+## Provider fallback adapters
+- Add session-scoped SSSTik HTMX token flow and HTML/slide payload parsing.
+- Add SnapTik packed-response HTML parsing, SaveTT AJAX response parsing, and Facebook FDown/SnapSave/SnapWC HTML parsers.
+- Add structured parsers for Snapchat Next.js/OG metadata, X syndication JSON, Threads embedded JSON/carousels, and Instagram progressive/photo metadata.
+- Keep provider responses fixture-testable without depending on CI runner access to third-party websites; network fallback requests use curl_cffi Chrome 152 and fail independently without exposing tokens or cookies.
+- Provider parsers accept only HTTPS media URLs from the configured media/CDN host allowlist.
+
 ## Python diagnostics
 - Capture sanitized Python traceback frame metadata at the Python exception boundary before exceptions cross Chaquopy.
 - Expose compact sanitized traceback details to the Android diagnostic layer without source lines, locals, cookies, tokens, or authorization headers.
