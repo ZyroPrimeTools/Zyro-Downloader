@@ -2253,6 +2253,16 @@ public class MainActivity extends Activity {
                 limitRow.addView(b, new LinearLayout.LayoutParams(0, dp(36), 1f));
                 if (i < end - 1) limitRow.addView(gap(8));
             }
+            if (rowIndex == 1) {
+                Button custom = ui.ghostButton(this, "Custom");
+                custom.setTextSize(12);
+                custom.setMinWidth(0); custom.setMinimumWidth(0);
+                custom.setMinHeight(dp(48)); custom.setMinimumHeight(dp(48));
+                custom.setPadding(dp(6), dp(2), dp(6), dp(2));
+                custom.setOnClickListener(v -> chooseCustomConcurrency());
+                limitRow.addView(gap(8));
+                limitRow.addView(custom, new LinearLayout.LayoutParams(0, dp(48), 1f));
+            }
             downloads.addView(limitRow);
             if (rowIndex == 0) downloads.addView(ui.spacer(this, 7));
         }
@@ -2338,7 +2348,7 @@ public class MainActivity extends Activity {
             YtDlpMediaEngine.hasPlatformCookies(this) ? "Replace cookies.txt" : "Import cookies.txt");
         importCookies.setMinHeight(dp(48)); importCookies.setMinimumHeight(dp(48));
         importCookies.setOnClickListener(v -> pickPlatformCookies());
-        cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
         if (YtDlpMediaEngine.hasPlatformCookies(this)) {
             cookieActions.addView(gap(8));
             Button clearCookies = ui.ghostButton(this, "Remove");
@@ -2347,7 +2357,8 @@ public class MainActivity extends Activity {
                 .setMessage("Saved cookies will be deleted from this device. You can import a new file later.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Remove", (d, w) -> clearPlatformCookies()).show());
-            cookieActions.addView(clearCookies, new LinearLayout.LayoutParams(0, dp(40), 1f));
+            clearCookies.setMinHeight(dp(48)); clearCookies.setMinimumHeight(dp(48));
+            cookieActions.addView(clearCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
         }
         platformAccess.addView(cookieActions);
         platformAccess.addView(ui.spacer(this, 5));
