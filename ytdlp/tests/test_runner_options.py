@@ -93,6 +93,9 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("android_vr", clients)
         self.assertIn("web_safari", clients)
         self.assertIn("ios", clients)
+        self.assertIn("android_vr", clients)
+        self.assertIn("web_safari", clients)
+        self.assertIn("ios", clients)
 
     def test_netscape_cookie_fallback_parser_reads_values_without_logging(self):
         import tempfile

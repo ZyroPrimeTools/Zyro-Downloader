@@ -991,7 +991,7 @@ public final class YtDlpMediaEngine {
         request.addOption("--extractor-retries", "0");
         if (cleanUrl.toLowerCase(Locale.US).contains("youtube.com/")
                 || cleanUrl.toLowerCase(Locale.US).contains("youtu.be/")) {
-            request.addOption("--extractor-args", "youtube:player_client=default,-android_sdkless");
+            request.addOption("--extractor-args", "youtube:player_client=default,-android_sdkless,android_vr,web_safari,ios");
         }
         if ("X".equalsIgnoreCase(LinkLogic.platformName(cleanUrl))) {
             String twitterApi = "twitter_legacy".equals(extractorProfile)
