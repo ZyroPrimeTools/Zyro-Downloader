@@ -815,7 +815,7 @@ public class DownloadService extends Service {
         it.error = message;
         it.speed = 0;
         Db.get(this).update(it);
-        // The failure alert is sent once, after automatic retries are done.
+        // Failure is terminal here; the user explicitly starts any subsequent retry.
     }
 
     /** Copies the finished file into the custom folder, or Download/Zyro/... via MediaStore. */
