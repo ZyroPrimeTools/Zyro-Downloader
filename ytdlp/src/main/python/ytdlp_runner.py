@@ -419,6 +419,14 @@ def extract_metadata_json(url, options):
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
     _apply_x_api_preference(url, opts)
+    # Snapchat Spotlight frequently rejects the generic yt-dlp page request with
+    # HTTP 403. Run its dedicated Chrome-152/Next.js resolver first so a valid
+    # public video/image URL is not lost to the generic extractor failure.
+    host = (urlparse(str(url)).hostname or "").lower()
+    if host == "snapchat.com" or host.endswith(".snapchat.com"):
+        snapchat_info = _provider_fallback_info(url, opts.get("cookiefile"))
+        if snapchat_info is not None:
+            return json.dumps(_normalize_format_metadata(snapchat_info), sort_keys=True)
     try:
         with _youtube_dl(opts) as ydl:
             info = ydl.extract_info(url, download=False)
