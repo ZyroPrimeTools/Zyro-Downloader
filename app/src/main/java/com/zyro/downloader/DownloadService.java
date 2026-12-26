@@ -72,11 +72,23 @@ public class DownloadService extends Service {
     static boolean idle() { return CONTROLS.isEmpty(); }
 
     public static void start(Context ctx, long id) {
+        if (id <= 0) throw new IllegalArgumentException("A valid persistent download ID is required.");
+        Db db = Db.get(ctx);
+        Db.Item item = db.getItem(id);
+        if (item == null) throw new IllegalStateException("Persistent download record " + id + " was not found.");
         Intent i = new Intent(ctx, DownloadService.class);
         i.setAction(ACTION_START);
         i.putExtra("id", id);
-        if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
-        else ctx.startService(i);
+        try {
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i);
+            else ctx.startService(i);
+        } catch (RuntimeException error) {
+            item.status = Db.FAILED;
+            item.error = "Android could not start the download service: "
+                + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+            db.update(item);
+            throw error;
+        }
     }
 
     public static void pause(Context ctx, long id) {
@@ -135,12 +147,16 @@ public class DownloadService extends Service {
         long id = intent.getLongExtra("id", -1);
         if (ACTION_PAUSE.equals(action)) { pause(this, id); return START_STICKY; }
         if (ACTION_CANCEL.equals(action)) { cancel(this, id); return START_STICKY; }
-        if (id < 0) { stopSelf(); return START_NOT_STICKY; }
+        if (id <= 0) { stopSelf(); return START_NOT_STICKY; }
 
-        Db.Item it = Db.get(this).getItem(id);
-        if (it == null) { stopSelf(); return START_NOT_STICKY; }
-        startForeground(FG_ID, buildNotification(it, "Preparing download"));
+        // Promote immediately, before SQLite reads or queue setup, to satisfy the
+        // Android foreground-service start deadline on API 26+.
+        startForeground(FG_ID, buildStartupNotification());
         foregroundId = id;
+        Db.Item it = Db.get(this).getItem(id);
+        if (it == null) { stopForeground(true); stopSelf(); return START_NOT_STICKY; }
+        NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        manager.notify(FG_ID, buildNotification(it, "Preparing download"));
         if (CONTROLS.containsKey(id)) return START_STICKY;
         Control control = new Control();
         CONTROLS.put(id, control);
@@ -165,6 +181,8 @@ public class DownloadService extends Service {
                 synchronized (slotLock) {
                     Prefs prefs = new Prefs(this);
                     int limit = prefs.concurrentLimit();
+                    // Corrupt/legacy preference values must never create a zero-slot dead queue.
+                    if (limit != Prefs.LIMIT_UNLIMITED && limit < 1) limit = DownloadLimitPolicy.DEFAULT_LIMIT;
                     if (limit == Prefs.LIMIT_UNLIMITED || running.get() < limit) {
                         running.incrementAndGet();
                         slotTaken = true;
@@ -958,6 +976,22 @@ public class DownloadService extends Service {
         i.putExtra("id", id);
         return PendingIntent.getService(this, req, i,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    private Notification buildStartupNotification() {
+        Intent open = new Intent(this, MainActivity.class);
+        open.putExtra("tab", 1);
+        PendingIntent openPi = PendingIntent.getActivity(this, 7, open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        return new Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_zyro)
+            .setContentTitle("Zyro Downloader")
+            .setContentText("Starting queued download…")
+            .setContentIntent(openPi)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(0, 0, true)
+            .build();
     }
 
     private Notification buildNotification(Db.Item it, String title) {

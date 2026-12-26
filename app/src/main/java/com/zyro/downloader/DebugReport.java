@@ -94,7 +94,10 @@ public final class DebugReport {
             report.put("traceback_frames", tracebackFrames(YtDlpMediaEngine.lastTraceback, errorClass));
             report.put("outcome", safe(outcome));
             report.put("redaction", "No cookies, tokens, authorization headers, request headers, or URL query parameters are collected.");
-        } catch (Exception ignored) { }
+        } catch (Exception error) {
+            throw new IllegalStateException("Debug report generation failed: "
+                + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage()), error);
+        }
         return DiagnosticSanitizer.sanitize(report.toString());
     }
 

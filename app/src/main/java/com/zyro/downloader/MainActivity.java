@@ -37,6 +37,7 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.content.FileProvider;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -1247,9 +1248,9 @@ public class MainActivity extends Activity {
         download.setMinHeight(dp(50));
         download.setOnClickListener(v -> {
             if (selectedTab[0] == TAB_VIDEO && !info.videos.isEmpty()) {
-                startYtDlpDownload(info, info.videos.get(selectedVideo[0]), null);
+                startYtDlpDownload(info, info.videos.get(selectedVideo[0]), null, null);
             } else if (selectedTab[0] == TAB_AUDIO && !info.audios.isEmpty()) {
-                startYtDlpDownload(info, null, audioFormats[selectedAudioFormat[0]]);
+                startYtDlpDownload(info, null, info.audios.get(selectedAudio[0]), audioFormats[selectedAudioFormat[0]]);
             } else if (selectedTab[0] == TAB_IMAGE && !info.images.isEmpty()) {
                 startImageDownload(info, info.images.get(selectedImage[0]));
             }
@@ -1314,7 +1315,8 @@ public class MainActivity extends Activity {
     }
 
     private void startYtDlpDownload(YtDlpMediaEngine.Info info,
-                                    YtDlpMediaEngine.VideoOption video, String audioFormat) {
+                                    YtDlpMediaEngine.VideoOption video,
+                                    YtDlpMediaEngine.AudioOption audio, String audioFormat) {
         String extra;
         Db.Item it = new Db.Item();
         it.url = info.url;
@@ -1328,7 +1330,8 @@ public class MainActivity extends Activity {
                 : "webm".equals(ext) ? "video/webm" : "video/x-matroska";
         } else {
             if (info.audios.isEmpty()) { toast("No audio-only format is available for this link."); return; }
-            extra = YtDlpMediaEngine.audioExtra(info.audios.get(0), audioFormat);
+            if (audio == null) { toast("The selected audio format is no longer available. Analyze the link again."); return; }
+            extra = YtDlpMediaEngine.audioExtra(audio, audioFormat);
             String format = audioFormat == null ? "mp3" : audioFormat;
             it.filename = LinkLogic.sanitizeFileName((info.title == null || info.title.trim().isEmpty()
                 ? "Zyro-Downloader-audio" : info.title) + "." + format);
@@ -1336,7 +1339,7 @@ public class MainActivity extends Activity {
             it.mime = "mp3".equals(format) ? "audio/mpeg" : "m4a".equals(format) ? "audio/mp4"
                 : "wav".equals(format) ? "audio/wav" : "audio/ogg";
         }
-        long expectedBytes = video != null ? video.size : (info.audios.isEmpty() ? -1 : info.audios.get(0).size);
+        long expectedBytes = video != null ? video.size : (audio == null ? -1 : audio.size);
         java.io.File tempRoot = getExternalFilesDir(null);
         if (expectedBytes > 0 && tempRoot != null) {
             long free = tempRoot.getUsableSpace();
@@ -1353,10 +1356,45 @@ public class MainActivity extends Activity {
         it.extra = extra;
         it.total = -1;
         it.status = Db.QUEUED;
-        db.insert(it);
-        DownloadService.start(this, it.id);
-        toast("Online download added to queue.");
+        enqueuePlatformDownload(it);
         afterQueued();
+    }
+
+    /** Persist and verify a selected platform format before waking the real service worker. */
+    private void enqueuePlatformDownload(Db.Item item) {
+        long id = -1;
+        try {
+            if (item == null || !YtDlpMediaEngine.isRequest(item.extra)) {
+                throw new IllegalArgumentException("Selected platform format descriptor is missing.");
+            }
+            org.json.JSONObject spec = new org.json.JSONObject(item.extra.substring("ytdlp:".length()));
+            if (spec.optJSONObject("selectedFormatDescriptor") == null) {
+                throw new IllegalArgumentException("Selected format descriptor could not be persisted.");
+            }
+            id = db.insert(item);
+            if (id <= 0) throw new IllegalStateException("SQLite did not create a persistent download record.");
+            Db.Item persisted = db.getItem(id);
+            if (persisted == null || !YtDlpMediaEngine.isRequest(persisted.extra)
+                    || !persisted.extra.equals(item.extra)) {
+                throw new IllegalStateException("Persistent queue verification failed for the selected format.");
+            }
+            DownloadService.start(this, id);
+            toast("Download job #" + id + " added. Starting download…");
+        } catch (Exception error) {
+            if (id > 0) {
+                try {
+                    Db.Item failed = db.getItem(id);
+                    if (failed != null) {
+                        failed.status = Db.FAILED;
+                        failed.error = "Could not start download: " + (error.getMessage() == null
+                            ? error.getClass().getSimpleName() : error.getMessage());
+                        db.update(failed);
+                    }
+                } catch (Exception ignored) { }
+            }
+            String detail = error.getMessage();
+            toast("Could not start download: " + (detail == null ? error.getClass().getSimpleName() : detail));
+        }
     }
 
     /** Queue the single highest-resolution image (first in the sorted list). */
@@ -2480,51 +2518,108 @@ public class MainActivity extends Activity {
     private String pendingDebugReport;
 
     private void showLocalDebugReport() {
-        String attemptUrl = YtDlpMediaEngine.lastAttemptUrl == null || YtDlpMediaEngine.lastAttemptUrl.isEmpty()
-            ? urlText : YtDlpMediaEngine.lastAttemptUrl;
-        String report = DebugReport.create(this, attemptUrl, YtDlpMediaEngine.lastFormatCount,
-            YtDlpMediaEngine.lastFormatSizes, YtDlpMediaEngine.lastDuration,
-            YtDlpMediaEngine.lastHttpStatus, YtDlpMediaEngine.lastErrorClass,
-            YtDlpMediaEngine.lastOutcome, YtDlpMediaEngine.lastActiveHandler,
-            YtDlpMediaEngine.lastPythonVersion, YtDlpMediaEngine.lastYtDlpVersion,
-            YtDlpMediaEngine.lastCurlCffiVersion, YtDlpMediaEngine.lastJsRuntimeStatus);
-        new AlertDialog.Builder(this)
+        final String report;
+        try {
+            String attemptUrl = YtDlpMediaEngine.lastAttemptUrl == null || YtDlpMediaEngine.lastAttemptUrl.isEmpty()
+                ? urlText : YtDlpMediaEngine.lastAttemptUrl;
+            report = DebugReport.create(this, attemptUrl, YtDlpMediaEngine.lastFormatCount,
+                YtDlpMediaEngine.lastFormatSizes, YtDlpMediaEngine.lastDuration,
+                YtDlpMediaEngine.lastHttpStatus, YtDlpMediaEngine.lastErrorClass,
+                YtDlpMediaEngine.lastOutcome, YtDlpMediaEngine.lastActiveHandler,
+                YtDlpMediaEngine.lastPythonVersion, YtDlpMediaEngine.lastYtDlpVersion,
+                YtDlpMediaEngine.lastCurlCffiVersion, YtDlpMediaEngine.lastJsRuntimeStatus);
+            if (report == null || report.trim().isEmpty()) {
+                throw new IllegalStateException("Debug report generator returned an empty JSON document.");
+            }
+        } catch (Exception error) {
+            String detail = error.getMessage();
+            if (detail == null || detail.trim().isEmpty()) detail = error.toString();
+            new AlertDialog.Builder(this).setTitle("Local Debug Report")
+                .setMessage("Could not generate debug report:\\n" + detail)
+                .setPositiveButton("Close", null).show();
+            return;
+        }
+
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(16), dp(8), dp(16), dp(12));
+        TextView description = ui.text(this,
+            "Review this sanitized report before sharing. It remains on this device unless you choose to share it.",
+            12, ui.muted, false);
+        content.addView(description);
+        content.addView(ui.spacer(this, 8));
+        ScrollView previewScroll = new ScrollView(this);
+        previewScroll.setFillViewport(false);
+        TextView preview = ui.text(this, report, 11, ui.text, false);
+        preview.setTextIsSelectable(true);
+        preview.setTypeface(android.graphics.Typeface.MONOSPACE);
+        preview.setPadding(dp(10), dp(10), dp(10), dp(10));
+        preview.setBackground(ui.rounded(ui.surface2, 12, this));
+        previewScroll.addView(preview, new ScrollView.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        content.addView(previewScroll, new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.VERTICAL);
+        Button copy = ui.ghostButton(this, "Copy JSON");
+        Button save = ui.ghostButton(this, "Save JSON");
+        Button share = ui.ghostButton(this, "Share Diagnostics");
+        actions.addView(copy, ui.matchWrap());
+        actions.addView(ui.spacer(this, 5));
+        actions.addView(save, ui.matchWrap());
+        actions.addView(ui.spacer(this, 5));
+        actions.addView(share, ui.matchWrap());
+        content.addView(ui.spacer(this, 10));
+        content.addView(actions);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
             .setTitle("Local Debug Report")
-            .setMessage("Review the report before sharing or saving. It contains locally generated diagnostics only; Zyro does not upload it automatically.")
-            .setItems(new String[]{"Copy JSON", "Share diagnostics", "Save JSON", "Preview JSON", "Close"}, (dialog, which) -> {
-                if (which == 0) {
-                    ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                    if (clipboard != null) {
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
-                        toast("Sanitized debug report copied.");
-                    }
-                } else if (which == 1) {
-                    new AlertDialog.Builder(this)
-                        .setTitle("Review before sharing")
-                        .setMessage(report)
-                        .setPositiveButton("Share", (review, choice) -> shareDebugReport(report))
-                        .setNegativeButton("Cancel", null)
-                        .show();
-                } else if (which == 2) {
-                    saveLocalDebugReport(report);
-                } else if (which == 3) {
-                    new AlertDialog.Builder(this).setTitle("Debug Report JSON")
-                        .setMessage(report).setPositiveButton("Close", null).show();
-                }
-            })
+            .setView(content)
             .setNegativeButton("Close", null)
-            .show();
+            .create();
+        copy.setOnClickListener(v -> {
+            ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (clipboard == null) {
+                toast("Clipboard service is unavailable.");
+                return;
+            }
+            clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
+            toast("Sanitized JSON copied to clipboard.");
+        });
+        save.setOnClickListener(v -> saveLocalDebugReport(report));
+        share.setOnClickListener(v -> shareDebugReport(report));
+        dialog.show();
+        if (dialog.getWindow() != null) {
+            int width = Math.min(dp(560), getResources().getDisplayMetrics().widthPixels - dp(32));
+            dialog.getWindow().setLayout(Math.max(dp(280), width), dp(620));
+        }
     }
 
     private void shareDebugReport(String report) {
         try {
+            File directory = new File(getCacheDir(), "shared-diagnostics");
+            if (!directory.exists() && !directory.mkdirs()) {
+                throw new java.io.IOException("Could not create diagnostics sharing folder.");
+            }
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(new java.util.Date());
+            File file = new File(directory, "zyro-debug-" + stamp + ".json");
+            try (FileOutputStream output = new FileOutputStream(file)) {
+                output.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                output.flush();
+            }
+            Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".fileprovider", file);
             Intent send = new Intent(Intent.ACTION_SEND);
             send.setType("application/json");
             send.putExtra(Intent.EXTRA_SUBJECT, "Zyro Downloader diagnostics");
-            send.putExtra(Intent.EXTRA_TEXT, report);
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newUri(getContentResolver(), "Zyro diagnostics JSON", uri));
             startActivity(Intent.createChooser(send, "Share diagnostics"));
-        } catch (Exception e) {
-            toast("No compatible app is available to share diagnostics.");
+        } catch (Exception error) {
+            String detail = error.getMessage();
+            toast("Could not share diagnostics: " + (detail == null ? error.getClass().getSimpleName() : detail));
         }
     }
 
@@ -2541,7 +2636,9 @@ public class MainActivity extends Activity {
     private void writeLocalDebugReport(String report) {
         try {
             DebugReport.save(this, report);
-            toast("Saved to Download/Zyro/logs.");
+            String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(new java.util.Date());
+            toast("Saved: Download/Zyro/logs/zyro-debug-" + stamp + ".json");
         } catch (Exception e) {
             toast("Could not save report: " + e.getClass().getSimpleName());
         }

@@ -652,5 +652,21 @@ class RunnerOptionsTest(unittest.TestCase):
             ytdlp_runner._provider_fallback_info = original
 
 
+    def test_selected_platform_format_persists_and_starts_real_service(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        service = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertIn("enqueuePlatformDownload(it)", main)
+        self.assertIn('spec.optJSONObject("selectedFormatDescriptor")', main)
+        self.assertIn("id = db.insert(item)", main)
+        self.assertIn("db.getItem(id)", main)
+        self.assertIn("DownloadService.start(this, id)", main)
+        self.assertIn("ctx.startForegroundService(i)", service)
+        self.assertIn("startForeground(FG_ID, buildStartupNotification())", service)
+        self.assertIn("downloadPlatform(it, control)", service)
+        self.assertIn("YtDlpMediaEngine.download(this, it.id, it.url, it.filename, it.extra", service)
+        self.assertIn("result.length() <= 0", service)
+
 if __name__ == "__main__":
     unittest.main()
