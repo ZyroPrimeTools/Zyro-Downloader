@@ -820,7 +820,7 @@ def _open_graph_media_fallback(url, opts):
         print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
         return None
 
-def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=None):
+def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=None, headers_json=None):
     """Download a refreshed provider URL through yt-dlp's CurlCFFIRH RequestDirector."""
     from yt_dlp.networking import Request
     headers = {
@@ -829,6 +829,12 @@ def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=Non
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": str(page_url),
     }
+    if headers_json:
+        try:
+            supplied = json.loads(headers_json) if isinstance(headers_json, str) else dict(headers_json)
+            headers.update({str(k): str(v) for k, v in supplied.items() if k and v is not None})
+        except Exception:
+            raise ValueError("Invalid direct media request headers")
     options = normalize_ytdlp_options({
         "quiet": True, "no_warnings": True, "http_headers": headers,
         "impersonate": DEFAULT_IMPERSONATE_TARGET,
@@ -864,10 +870,10 @@ def _download_direct_media_impl(media_url, output_path, page_url, cookiefile=Non
     return total
 
 
-def download_direct_media(media_url, output_path, page_url, cookiefile=None):
+def download_direct_media(media_url, output_path, page_url, cookiefile=None, headers_json=None):
     """Capture sanitized direct-media failures for Java Debug Report."""
     try:
-        return _download_direct_media_impl(media_url, output_path, page_url, cookiefile)
+        return _download_direct_media_impl(media_url, output_path, page_url, cookiefile, headers_json)
     except Exception as exc:
         _capture_python_exception(exc, "direct_media_download", page_url)
         raise
