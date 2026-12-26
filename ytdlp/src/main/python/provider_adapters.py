@@ -211,10 +211,10 @@ def parse_snapchat(body, page_url):
                 if isinstance(value, str):
                     candidates.append(value)
     for source in (original, decoded):
-        for raw in re.findall(r"""(?is)["'](?:videoUrl|video_url)["']\\s*:\\s*["']([^"']+)""", source):
+        for raw in re.findall(r"""(?is)["'](?:videoUrl|video_url)["']\s*:\s*["']([^"']+)""", source):
             candidates.append(raw)
         if not raw_id:
-            match = re.search(r"""(?is)["']rawSnapId["']\\s*:\\s*["']([^"']+)""", source)
+            match = re.search(r"""(?is)["']rawSnapId["']\s*:\s*["']([^"']+)""", source)
             if match:
                 raw_id = match.group(1)
     for key in ("og:video", "og:video:secure_url", "og:image"):
