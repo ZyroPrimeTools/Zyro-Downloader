@@ -227,6 +227,38 @@ def _open_graph_media_fallback(url, opts):
         print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
         return None
 
+def download_direct_media(media_url, output_path, page_url):
+    """Download a page-derived OG media URL using the same Chrome curl_cffi transport."""
+    from curl_cffi import requests as curl_requests
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+        ),
+        "Accept": "*/*",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Referer": str(page_url),
+    }
+    response = curl_requests.get(
+        str(media_url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
+        timeout=45, allow_redirects=True, stream=True)
+    if response.status_code < 200 or response.status_code >= 300:
+        raise RuntimeError("Direct media HTTP error " + str(response.status_code))
+    content_type = (response.headers.get("content-type") or "").lower()
+    if "text/html" in content_type:
+        raise RuntimeError("Direct media endpoint returned HTML instead of media bytes")
+    total = 0
+    with open(output_path, "wb") as output:
+        for chunk in response.iter_content(chunk_size=1024 * 256):
+            if not chunk:
+                continue
+            output.write(chunk)
+            total += len(chunk)
+    if total <= 0:
+        raise RuntimeError("Direct media endpoint returned an empty file")
+    return total
+
+
 # ---------------------------------------------------------------------------
 # CLI flag → YoutubeDL option mapping
 # ---------------------------------------------------------------------------
