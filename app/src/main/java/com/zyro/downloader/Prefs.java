@@ -36,18 +36,16 @@ public final class Prefs {
      * old cap are now honoured up to {@link #MAX_CUSTOM_LIMIT}.
      */
     public int concurrentLimit() {
-        int value = sp.getInt("concurrent", 2);
-        if (value == LIMIT_UNLIMITED || value == Integer.MAX_VALUE) return MAX_CUSTOM_LIMIT;
-        return Math.max(1, Math.min(MAX_CUSTOM_LIMIT, value));
+        int value = sp.getInt("concurrent", DownloadLimitPolicy.DEFAULT_LIMIT);
+        return DownloadLimitPolicy.migrate(value, LIMIT_UNLIMITED);
     }
     /** Unlimited is retired; old saved values migrate to the finite maximum. */
     public boolean isUnlimited() { return false; }
     public void setConcurrentLimit(int value) {
-        if (value < 1 || value > MAX_CUSTOM_LIMIT) throw new IllegalArgumentException("Download limit must be 1–100");
-        sp.edit().putInt("concurrent", value).apply();
+        sp.edit().putInt("concurrent", DownloadLimitPolicy.validate(value)).apply();
     }
     public void setUnlimited(boolean unlimited) {
-        if (unlimited) setConcurrentLimit(MAX_CUSTOM_LIMIT);
+        if (unlimited) setConcurrentLimit(DownloadLimitPolicy.MAX_LIMIT);
     }
     public String concurrentLimitLabel() { return String.valueOf(concurrentLimit()); }
 
