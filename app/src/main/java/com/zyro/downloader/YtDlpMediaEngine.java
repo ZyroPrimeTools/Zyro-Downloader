@@ -55,7 +55,6 @@ public final class YtDlpMediaEngine {
     public static volatile String lastHttpStatus = "unknown";
     public static volatile String lastErrorClass = "unknown";
     public static volatile String lastTraceback = "";
-        lastPythonDiagnosticsJson = "{}";
     public static volatile String lastPythonDiagnosticsJson = "{}";
     public static volatile String lastRequestedHandler = "curl_cffi";
     public static volatile String lastOutcome = "not captured";
@@ -220,6 +219,7 @@ public final class YtDlpMediaEngine {
     public static Info inspect(Context context, String url) {
         lastAttemptUrl = url == null ? "" : url;
         lastTraceback = "";
+        lastPythonDiagnosticsJson = "{}";
         lastFormatCount = -1;
         lastFormatSizes = "unknown";
         lastDuration = "unknown";
