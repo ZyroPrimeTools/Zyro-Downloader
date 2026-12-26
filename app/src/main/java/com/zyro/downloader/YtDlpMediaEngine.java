@@ -806,9 +806,21 @@ public final class YtDlpMediaEngine {
             String raw = failure.debug.rawStderr == null ? "" : failure.debug.rawStderr.toLowerCase(Locale.US);
             boolean fsError = raw.contains("errno 30") || raw.contains("read-only file system")
                 || raw.contains("read only file system") || raw.contains("permission denied");
-            if (!fsError) throw failure;
-            cleanupPartFiles(dir, prefix);
-            return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, true, listener);
+            if (fsError) {
+                cleanupPartFiles(dir, prefix);
+                return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, true, listener);
+            }
+            // The page URL is re-extracted on each fetchFormatOnce invocation.
+            // Retry a single time for expiring signed CDN URLs / provider 400 or 403,
+            // rather than reusing a stale media URL or entering a multi-retry loop.
+            boolean refreshable = raw.contains("http error 400") || raw.contains("http error 403")
+                || raw.contains("error 400:") || raw.contains("error 403:")
+                || raw.contains("expired") || raw.contains("signature") || raw.contains("forbidden");
+            if (refreshable) {
+                cleanupPartFiles(dir, prefix);
+                return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, false, listener);
+            }
+            throw failure;
         }
     }
 
