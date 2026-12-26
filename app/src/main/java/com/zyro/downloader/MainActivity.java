@@ -2569,7 +2569,7 @@ public class MainActivity extends Activity {
         input.setPadding(pad, dp(10), pad, dp(10));
         new AlertDialog.Builder(this)
             .setTitle("Custom simultaneous downloads")
-            .setMessage("Choose a value from 1 to 100, or type \"unlimited\" to remove the limit completely. Higher values use more memory and network resources.")
+            .setMessage("Choose a positive whole number from 1 to 100. Higher values use more memory and network resources.")
             .setView(input)
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save", (dialog, which) -> {
