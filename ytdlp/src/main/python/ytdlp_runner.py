@@ -259,6 +259,17 @@ def _tikwm_response_to_info(payload, page_url):
             "filesize": int(data.get("hd_size") or data.get("size") or 0) or None,
             "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
         })
+    audio = safe_url(data.get("music") or "")
+    if audio:
+        formats.append({
+            "format_id": "tikwm-audio",
+            "url": audio,
+            "ext": "mp3",
+            "vcodec": "none",
+            "acodec": "mp3",
+            "filesize": int(data.get("music_size") or 0) or None,
+            "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
+        })
     for index, image in enumerate(data.get("images") or []):
         if isinstance(image, dict):
             image = image.get("url") or image.get("url_list") or image.get("image")
