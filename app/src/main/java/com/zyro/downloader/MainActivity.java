@@ -2453,12 +2453,17 @@ public class MainActivity extends Activity {
     private String pendingDebugReport;
 
     private void showLocalDebugReport() {
-        String report = DebugReport.create(this, urlText, -1, "unknown",
-            "unknown", "unknown", "unknown", "not captured by current session",
-            "unknown", "unknown", "unknown", "unknown");
+        String attemptUrl = YtDlpMediaEngine.lastAttemptUrl == null || YtDlpMediaEngine.lastAttemptUrl.isEmpty()
+            ? urlText : YtDlpMediaEngine.lastAttemptUrl;
+        String report = DebugReport.create(this, attemptUrl, YtDlpMediaEngine.lastFormatCount,
+            YtDlpMediaEngine.lastFormatSizes, YtDlpMediaEngine.lastDuration,
+            YtDlpMediaEngine.lastHttpStatus, YtDlpMediaEngine.lastErrorClass,
+            YtDlpMediaEngine.lastOutcome, YtDlpMediaEngine.lastActiveHandler,
+            YtDlpMediaEngine.lastPythonVersion, YtDlpMediaEngine.lastYtDlpVersion,
+            YtDlpMediaEngine.lastCurlCffiVersion, YtDlpMediaEngine.lastJsRuntimeStatus);
         new AlertDialog.Builder(this)
             .setTitle("Local Debug Report")
-            .setMessage("The report contains device/app versions and a sanitized identifier for the URL currently entered. Attempt-specific HTTP status, format sizes and handler details show as unknown unless collected by the downloader runtime. No data is sent anywhere.")
+            .setMessage("The report contains device/app versions and a sanitized identifier for the URL currently entered. The report includes the latest in-app extractor/download attempt captured by the runtime; fields not observed remain marked unknown. No data is sent anywhere.")
             .setNeutralButton("Copy JSON", (d, w) -> {
                 ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
                 if (clipboard != null) {
