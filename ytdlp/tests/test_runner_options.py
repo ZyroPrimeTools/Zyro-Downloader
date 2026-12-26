@@ -207,6 +207,14 @@ class RunnerOptionsTest(unittest.TestCase):
         )
         self.assertEqual(images, [])
 
+
+    def test_android_download_service_has_no_background_retry_loop(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertNotIn("Retrying (", source)
+        self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", source)
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
