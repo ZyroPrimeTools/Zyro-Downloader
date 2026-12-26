@@ -58,8 +58,8 @@ grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" dist/apk-sign
 command -v curl >/dev/null 2>&1 || fail "curl is required to verify the v1.7.1 signing identity."
 BASELINE_APK="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/zyro-v1.7.1-arm64-v8a.apk"
 mkdir -p "$(dirname "$BASELINE_APK")"
-curl --fail --location --silent --show-error --retry 2 --connect-timeout 30 \\
-  "https://github.com/ZyroPrimeTools/Zyro-Downloader/releases/download/v1.7.1/Zyro-Downloader-v1.7.1-arm64-v8a.apk" \\
+curl --fail --location --silent --show-error --retry 2 --connect-timeout 30 \
+  "https://github.com/ZyroPrimeTools/Zyro-Downloader/releases/download/v1.7.1/Zyro-Downloader-v1.7.1-arm64-v8a.apk" \
   --output "$BASELINE_APK"
 [ -s "$BASELINE_APK" ] || fail "Could not download the published v1.7.1 APK for certificate comparison."
 "$BT/apksigner" verify --verbose --print-certs "$BASELINE_APK" > dist/v1.7.1-signature.txt || fail "Published v1.7.1 APK signature verification failed."
@@ -67,7 +67,7 @@ BASELINE_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' dist/v1.7.1-signat
 CURRENT_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' dist/apk-signature.txt | head -1 | tr '[:upper:]' '[:lower:]')"
 [ -n "$BASELINE_CERT" ] && [ -n "$CURRENT_CERT" ] || fail "Could not extract APK signer certificate fingerprints."
 [ "$CURRENT_CERT" = "$BASELINE_CERT" ] || fail "Sideload certificate mismatch: v1.7.1=$BASELINE_CERT current=$CURRENT_CERT"
-printf 'v1.7.1 certificate SHA-256 match: %s\\n' "$CURRENT_CERT" | tee dist/certificate-match.txt
+printf 'v1.7.1 certificate SHA-256 match: %s\n' "$CURRENT_CERT" | tee dist/certificate-match.txt
 BADGING="$("$BT/aapt" dump badging "$ARM64_OUT")"
 printf '%s\n' "$BADGING" | sed -n '1,8p'
 if printf '%s\n' "$BADGING" | grep -q "application-debuggable"; then
