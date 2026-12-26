@@ -388,6 +388,363 @@ public class DownloadService extends Service {
         }
     }
 
+    /** Online platform download: audio-only uses the selected audio source format directly. */
+    private void downloadPlatform(Db.Item it, Control control) throws Exception {
+        Db db = Db.get(this);
+        it.status = Db.DOWNLOADING;
+        it.total = -1;
+        it.downloaded = 0;
+        it.speed = 0;
+        it.error = "Preparing platform stream...";
+        db.update(it);
+        notifyProgress(it, "Connecting to platform", true);
+        final long[] lastUpdate = {0};
+        File result;
+        try {
+            result = YtDlpMediaEngine.download(this, it.id, it.url, it.filename, it.extra,
+                new YtDlpMediaEngine.ProgressListener() {
+                    @Override public void onProgress(int percent, String rawLine) {
+                        if (control.pause || control.cancel) return;
+                        long now = System.currentTimeMillis();
+                        if (now - lastUpdate[0] < 500 && percent < 100) return;
+                        lastUpdate[0] = now;
+                        Db.Item current = db.getItem(it.id);
+                        if (current == null || control.pause || control.cancel) return;
+                        current.status = Db.DOWNLOADING;
+                        current.downloaded = Math.max(0, Math.min(100, percent));
+                        current.total = -1;
+                        current.speed = 0;
+                        current.error = "";
+                        db.update(current);
+                        notifyProgress(current, "Downloading from platform", false);
+                    }
+                    @Override public void onFuture(Future<?> future) {
+                        control.extractionFuture = future;
+                        if (control.pause || control.cancel) {
+                            if (future != null) future.cancel(true);
+                        }
+                    }
+                });
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;
+        } finally {
+            control.extractionFuture = null;
+        }
+        if (control.cancel || control.pause) {
+            if (result != null) result.delete();
+            YtDlpMediaEngine.cleanup(this, it.id);
+            finishStopped(it.id, control);
+            return;
+        }
+        if (result == null || !result.isFile() || result.length() <= 0)
+            throw new java.io.IOException("The platform did not produce a media file.");
+        Db.Item fresh = db.getItem(it.id);
+        if (fresh == null) throw new java.io.IOException("The download record was removed.");
+        fresh.total = result.length();
+        fresh.downloaded = result.length();
+        fresh.speed = 0;
+        fresh.error = "";
+        db.update(fresh);
+        complete(fresh, result);
+        YtDlpMediaEngine.cleanup(this, it.id);
+    }
+
+    /**
+     * Downloads a public unencrypted HLS stream: fetches the media playlist
+     * (choosing the highest-bandwidth variant if given a master playlist),
+     * then appends segments in order. Pause/resume continues from the next
+     * segment using a small sidecar file. Encrypted/live streams are refused.
+     */
+    private void downloadHls(Db.Item it, Control control) {
+        Db db = Db.get(this);
+        File partial = partialFile(this, it.id);
+        File meta = new File(partial.getAbsolutePath() + ".meta");
+        try {
+            String text = Hls.fetchText(it.url);
+            Hls.Master master = Hls.parseMaster(text, it.url);
+            String mediaUrl = it.url;
+            if (master.isMaster && !master.video.isEmpty()) {
+                // Highest genuine quality by default.
+                mediaUrl = master.video.get(0).url;
+                text = Hls.fetchText(mediaUrl);
+            }
+            Hls.MediaPlaylist playlist = Hls.parseMedia(text, mediaUrl);
+            if (playlist.encrypted) {
+                fail(it, "This stream is encrypted. Zyro Downloader cannot download encrypted or DRM streams.", false);
+                return;
+            }
+            if (playlist.live) {
+                fail(it, "This is a live stream. Zyro Downloader downloads finished videos and audio, not live streams.", false);
+                return;
+            }
+            if (playlist.segments.isEmpty()) {
+                fail(it, "This stream has no downloadable parts.", false);
+                return;
+            }
+
+            int startIndex = 0;
+            long completedBytes = 0;
+            if (partial.exists() && meta.exists()) {
+                try {
+                    java.util.Properties props = new java.util.Properties();
+                    try (FileInputStream fis = new FileInputStream(meta)) { props.load(fis); }
+                    startIndex = Integer.parseInt(props.getProperty("index", "0"));
+                    completedBytes = Long.parseLong(props.getProperty("bytes", "0"));
+                    if (startIndex < 0 || startIndex > playlist.segments.size()
+                            || completedBytes > partial.length()) {
+                        startIndex = 0; completedBytes = 0;
+                    }
+                } catch (Exception ignored) { startIndex = 0; completedBytes = 0; }
+            }
+            if (startIndex == 0) {
+                completedBytes = 0;
+                if (partial.exists()) partial.delete();
+            } else {
+                // Drop any half-written segment from a pause.
+                try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(partial, "rw")) {
+                    raf.setLength(completedBytes);
+                }
+            }
+
+            it.status = Db.DOWNLOADING;
+            it.downloaded = completedBytes;
+            db.update(it);
+            notifyProgress(it, "Downloading", true);
+
+            long lastBytes = completedBytes;
+            long lastTime = System.currentTimeMillis();
+            try (FileOutputStream out = new FileOutputStream(partial, true)) {
+                if (startIndex == 0 && playlist.initUrl != null) {
+                    completedBytes += fetchSegment(playlist.initUrl, null, out, control, it, completedBytes);
+                    writeMeta(meta, 0, completedBytes);
+                }
+                for (int i = startIndex; i < playlist.segments.size(); i++) {
+                    if (control.cancel || control.pause) break;
+                    Hls.Segment seg = playlist.segments.get(i);
+                    long segStart = completedBytes;
+                    long written = fetchSegment(seg.url, seg.byteRange, out, control, it, segStart);
+                    if (control.cancel || control.pause) {
+                        // Roll back the partial segment; resume re-fetches it whole.
+                        out.flush();
+                        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(partial, "rw")) {
+                            raf.setLength(segStart);
+                        }
+                        completedBytes = segStart;
+                        writeMeta(meta, i, completedBytes);
+                        break;
+                    }
+                    completedBytes += written;
+                    writeMeta(meta, i + 1, completedBytes);
+                    it.downloaded = completedBytes;
+                    long now = System.currentTimeMillis();
+                    if (now - lastTime >= 700) {
+                        long inst = (completedBytes - lastBytes) * 1000 / Math.max(1, now - lastTime);
+                        it.speed = it.speed == 0 ? inst : (it.speed * 2 + inst) / 3;
+                        lastBytes = completedBytes;
+                        lastTime = now;
+                    }
+                    db.update(it);
+                    notifyProgress(it, "Downloading", false);
+                }
+                out.flush();
+            }
+
+            it.downloaded = completedBytes;
+            it.speed = 0;
+            if (control.cancel) {
+                partial.delete();
+                meta.delete();
+                it.status = Db.CANCELLED;
+                it.downloaded = 0;
+                db.update(it);
+                return;
+            }
+            if (control.pause) {
+                it.status = Db.PAUSED;
+                db.update(it);
+                return;
+            }
+            meta.delete();
+            it.total = completedBytes;
+            complete(it, partial);
+        } catch (Exception e) {
+            if (control.cancel) {
+                partial.delete();
+                meta.delete();
+                it.status = Db.CANCELLED; it.downloaded = 0; it.speed = 0;
+                db.update(it);
+            } else if (control.pause) {
+                it.status = Db.PAUSED; it.speed = 0;
+                db.update(it);
+            } else {
+                fail(it, "Stream download failed. Check your connection and tap Retry.", true);
+            }
+        }
+    }
+
+
+    /**
+     * Downloads a public unencrypted static DASH stream: parses the .mpd,
+     * picks the representation the user chose (stored in Item.extra as
+     * "dash:<representationId>|<quality label>"), then appends the init
+     * segment and media segments in order with segment-level pause/resume.
+     * DRM (ContentProtection) and live/dynamic manifests are refused.
+     * Video and audio representations stay separate, exactly as offered.
+     */
+    private void downloadDash(Db.Item it, Control control) {
+        Db db = Db.get(this);
+        File partial = partialFile(this, it.id);
+        File meta = new File(partial.getAbsolutePath() + ".meta");
+        try {
+            String text = Hls.fetchText(it.url);
+            Dash.Manifest m = Dash.parse(text, it.url);
+            if (m.drm) {
+                fail(it, "This stream is protected (DRM). Zyro Downloader cannot download DRM streams.", false);
+                return;
+            }
+            if (m.dynamic) {
+                fail(it, "This is a live stream. Zyro Downloader downloads finished videos and audio, not live streams.", false);
+                return;
+            }
+            if (m.multiPeriod) {
+                fail(it, "This stream has many parts (multi-period DASH) and is not supported yet.", false);
+                return;
+            }
+            String wantId = "";
+            if (it.extra != null && it.extra.startsWith("dash:")) {
+                String rest = it.extra.substring(5);
+                int bar = rest.indexOf('|');
+                wantId = bar >= 0 ? rest.substring(0, bar) : rest;
+            }
+            java.util.List<Dash.Representation> reps =
+                LinkLogic.AUDIO.equals(it.kind) ? m.audio : m.video;
+            Dash.Representation rep = null;
+            for (Dash.Representation r : reps) {
+                if (!wantId.isEmpty() && wantId.equals(r.id)) { rep = r; break; }
+            }
+            if (rep == null && !reps.isEmpty()) rep = reps.get(0); // highest genuine quality
+            if (rep == null) {
+                fail(it, "This stream has no downloadable quality.", false);
+                return;
+            }
+            if (rep.unsupported) {
+                fail(it, rep.unsupportedReason == null || rep.unsupportedReason.isEmpty()
+                    ? "This stream quality is not supported yet." : rep.unsupportedReason, false);
+                return;
+            }
+            if (rep.segmentUrls.isEmpty()) {
+                fail(it, "This stream has no downloadable parts.", false);
+                return;
+            }
+
+            int startIndex = 0;
+            long completedBytes = 0;
+            if (partial.exists() && meta.exists()) {
+                try {
+                    java.util.Properties props = new java.util.Properties();
+                    try (FileInputStream fis = new FileInputStream(meta)) { props.load(fis); }
+                    startIndex = Integer.parseInt(props.getProperty("index", "0"));
+                    completedBytes = Long.parseLong(props.getProperty("bytes", "0"));
+                    if (startIndex < 0 || startIndex > rep.segmentUrls.size()
+                            || completedBytes > partial.length()) {
+                        startIndex = 0; completedBytes = 0;
+                    }
+                } catch (Exception ignored) { startIndex = 0; completedBytes = 0; }
+            }
+            if (startIndex == 0) {
+                completedBytes = 0;
+                if (partial.exists()) partial.delete();
+            } else {
+                try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(partial, "rw")) {
+                    raf.setLength(completedBytes);
+                }
+            }
+
+            it.status = Db.DOWNLOADING;
+            it.downloaded = completedBytes;
+            if (rep.estimatedSize > 0) it.total = rep.estimatedSize;
+            db.update(it);
+            notifyProgress(it, "Downloading", true);
+
+            long lastBytes = completedBytes;
+            long lastTime = System.currentTimeMillis();
+            try (FileOutputStream out = new FileOutputStream(partial, true)) {
+                if (startIndex == 0 && rep.initUrl != null) {
+                    long initWritten = fetchSegment(rep.initUrl, null, out, control, it, 0);
+                    if (control.cancel || control.pause) {
+                        out.flush();
+                        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(partial, "rw")) {
+                            raf.setLength(0);
+                        }
+                        writeMeta(meta, 0, 0);
+                        completedBytes = 0;
+                    } else {
+                        completedBytes += initWritten;
+                        writeMeta(meta, 0, completedBytes);
+                    }
+                }
+                for (int i = startIndex; i < rep.segmentUrls.size(); i++) {
+                    if (control.cancel || control.pause) break;
+                    long segStart = completedBytes;
+                    long written = fetchSegment(rep.segmentUrls.get(i), null, out, control, it, segStart);
+                    if (control.cancel || control.pause) {
+                        out.flush();
+                        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(partial, "rw")) {
+                            raf.setLength(segStart);
+                        }
+                        completedBytes = segStart;
+                        writeMeta(meta, i, completedBytes);
+                        break;
+                    }
+                    completedBytes += written;
+                    writeMeta(meta, i + 1, completedBytes);
+                    it.downloaded = completedBytes;
+                    long now = System.currentTimeMillis();
+                    if (now - lastTime >= 700) {
+                        long inst = (completedBytes - lastBytes) * 1000 / Math.max(1, now - lastTime);
+                        it.speed = it.speed == 0 ? inst : (it.speed * 2 + inst) / 3;
+                        lastBytes = completedBytes;
+                        lastTime = now;
+                    }
+                    db.update(it);
+                    notifyProgress(it, "Downloading", false);
+                }
+                out.flush();
+            }
+
+            it.downloaded = completedBytes;
+            it.speed = 0;
+            if (control.cancel) {
+                partial.delete();
+                meta.delete();
+                it.status = Db.CANCELLED;
+                it.downloaded = 0;
+                db.update(it);
+                return;
+            }
+            if (control.pause) {
+                it.status = Db.PAUSED;
+                db.update(it);
+                return;
+            }
+            meta.delete();
+            it.total = completedBytes;
+            complete(it, partial);
+        } catch (Exception e) {
+            if (control.cancel) {
+                partial.delete();
+                meta.delete();
+                it.status = Db.CANCELLED; it.downloaded = 0; it.speed = 0;
+                db.update(it);
+            } else if (control.pause) {
+                it.status = Db.PAUSED; it.speed = 0;
+                db.update(it);
+            } else {
+                fail(it, "Stream download failed. Check your connection and tap Retry.", true);
+            }
+        }
+    }
+
     private void writeMeta(File meta, int index, long bytes) {
         try {
             java.util.Properties props = new java.util.Properties();
