@@ -334,5 +334,19 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertEqual(options["extractor_args"], {"twitter": {"api": ["legacy"]}})
 
 
+    def test_python_exception_traceback_is_structural_and_redacted(self):
+        try:
+            raise RuntimeError("403 https://private.example/video?token=secret cookie=private")
+        except RuntimeError as exc:
+            data = ytdlp_runner._capture_python_exception(exc, "metadata_extraction")
+        self.assertEqual(data["extraction_stage"], "metadata_extraction")
+        self.assertEqual(data["python_traceback_frames"][-1]["exception_type"], "RuntimeError")
+        self.assertNotIn("secret", data["final_failure_reason"])
+        self.assertNotIn("private", data["final_failure_reason"])
+        serialized = ytdlp_runner.last_error_traceback()
+        self.assertIn('File "', serialized)
+        self.assertNotIn("https://", serialized)
+
+
 if __name__ == "__main__":
     unittest.main()

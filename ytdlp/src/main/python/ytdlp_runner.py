@@ -151,7 +151,7 @@ def _capture_python_exception(exc, stage, url=""):
     frames = []
     for frame in traceback.extract_tb(exc.__traceback__):
         frames.append({
-            "file": frame.filename.rsplit("/", 1)[-1].rsplit("\\\\", 1)[-1],
+            "file": frame.filename.rsplit("/", 1)[-1].replace("\\\\", "/").rsplit("/", 1)[-1],
             "line": int(frame.lineno),
             "func": frame.name,
             "exception_type": type(exc).__name__,

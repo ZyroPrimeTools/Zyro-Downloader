@@ -185,6 +185,11 @@ jobs:
               with ytdlp_runner._youtube_dl(opts):
                   pass
               print("YoutubeDL constructor PASS:", url)
+
+          diagnostics = ytdlp_runner.runtime_diagnostics()
+          print("Request handler diagnostics:", diagnostics.get("requested_request_handler"),
+                "->", diagnostics.get("actual_request_handler"))
+          assert diagnostics.get("actual_request_handler") == "curl_cffi", diagnostics
           PY
 
       - name: Build release APK
