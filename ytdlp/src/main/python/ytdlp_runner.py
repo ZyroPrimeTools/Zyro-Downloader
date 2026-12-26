@@ -1070,6 +1070,8 @@ def resolve_fresh_download(platform, original_url, selected_format_descriptor_js
         wanted_provider = str(descriptor.get("provider") or "")
         wanted_id = str(descriptor.get("format_id") or "")
         wanted_height = int(descriptor.get("height") or 0)
+        wanted_width = int(descriptor.get("width") or 0)
+        wanted_image_index = descriptor.get("image_index", descriptor.get("slide_index"))
         wanted_quality = str(descriptor.get("quality_label") or "")
         wanted_container = str(descriptor.get("container") or "").lower()
         wanted_watermark = descriptor.get("no_watermark")
@@ -1090,6 +1092,27 @@ def resolve_fresh_download(platform, original_url, selected_format_descriptor_js
                  and (not wanted_provider or provider_of(item) == wanted_provider)]
         if exact:
             chosen = exact[0]
+        elif media_type == "image" and wanted_image_index is not None:
+            indexed = [item for item in formats
+                       if int(item.get("image_index", item.get("slide_index", -1))) == int(wanted_image_index)]
+            if indexed:
+                chosen = sorted(indexed, key=lambda item: (
+                    abs(int(item.get("width") or 0) - wanted_width)
+                    + abs(int(item.get("height") or 0) - wanted_height),
+                    str(item.get("format_id") or "")))[0]
+            else:
+                strict_images = [item for item in formats
+                                 if (not wanted_width or int(item.get("width") or 0) == wanted_width)
+                                 and (not wanted_height or int(item.get("height") or 0) == wanted_height)
+                                 and (not wanted_container or str(item.get("ext") or "").lower() == wanted_container)]
+                if strict_images:
+                    chosen = strict_images[0]
+                elif formats:
+                    return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+                                       "message": "The selected carousel image is no longer available."})
+                else:
+                    return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+                                       "message": "The selected image is no longer available."})
         else:
             strict = [item for item in formats
                       if (not wanted_height or int(item.get("height") or 0) == wanted_height)
