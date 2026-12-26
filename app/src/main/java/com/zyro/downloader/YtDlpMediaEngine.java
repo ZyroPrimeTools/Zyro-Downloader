@@ -525,14 +525,12 @@ public final class YtDlpMediaEngine {
     }
 
     private static long estimatedSize(JSONObject format, long durationSeconds, double bitrateKbps) {
-        long exact = format.optLong("filesize", -1);
-        if (exact > 0) return exact;
-        long approximate = format.optLong("filesize_approx", -1);
-        if (approximate > 0) return approximate;
-        if (durationSeconds <= 0 || bitrateKbps <= 0 || Double.isNaN(bitrateKbps)
-                || Double.isInfinite(bitrateKbps)) return -1;
-        double bytes = durationSeconds * bitrateKbps * 1000.0 / 8.0;
-        return bytes > 0 && bytes < Long.MAX_VALUE ? Math.round(bytes) : -1;
+        return MediaSizeEstimator.estimateBytes(
+            format.optLong("filesize", -1),
+            format.optLong("filesize_approx", -1),
+            durationSeconds,
+            bitrateKbps
+        );
     }
 
     private static String imageLabel(ImageOption img) {
