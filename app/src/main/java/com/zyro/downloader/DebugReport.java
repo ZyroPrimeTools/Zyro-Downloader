@@ -25,8 +25,8 @@ public final class DebugReport {
 
     public static String create(Context context, String url, int formatCount,
             String formatSizes, String duration, String httpStatus, String errorClass,
-            String outcome, String activeHandler, String ytDlpVersion,
-            String curlCffiVersion, String jsRuntimeStatus) {
+            String outcome, String activeHandler, String pythonVersion,
+            String ytDlpVersion, String curlCffiVersion, String jsRuntimeStatus) {
         JSONObject report = new JSONObject();
         try {
             report.put("schema_version", 1);
@@ -40,6 +40,7 @@ public final class DebugReport {
             report.put("yt_dlp_version", safe(ytDlpVersion));
             report.put("curl_cffi_version", safe(curlCffiVersion));
             report.put("active_request_handler", safe(activeHandler));
+            report.put("python_version", safe(pythonVersion));
             report.put("js_runtime_status", safe(jsRuntimeStatus));
             report.put("format_count", formatCount < 0 ? "unknown" : formatCount);
             report.put("format_sizes", safe(formatSizes));
