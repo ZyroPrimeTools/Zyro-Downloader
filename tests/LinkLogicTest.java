@@ -90,6 +90,14 @@ public class LinkLogicTest {
             UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/share/video/12345/"), true);
         check("TikTok short vm route is recognized as media route",
             UrlNormalizer.isTikTokMediaUrl("https://vm.tiktok.com/ZM123/"), true);
+        check("TikTok short vt route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://vt.tiktok.com/ZM123/"), true);
+        check("TikTok mobile m short route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://m.tiktok.com/ZM123/"), true);
+        check("TikTok t subdomain short route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://t.tiktok.com/ZM123/"), true);
+        check("TikTok /t/ short route is recognized as media route",
+            UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/t/ZM123/"), true);
         check("TikTok home redirect is not a media URL",
             UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/?_r=1"), false);
 
