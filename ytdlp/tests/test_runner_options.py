@@ -849,5 +849,14 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("private static void resetAttemptState", engine)
         self.assertGreaterEqual(engine.count("resetAttemptState(url,"), 2)
 
+    def test_java_video_options_prioritize_and_label_clean_formats(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn('row.noWatermark = f.optBoolean("no_watermark", false)', engine)
+        self.assertIn('Boolean.compare(b.noWatermark, a.noWatermark)', engine)
+        self.assertIn('option.noWatermark = row.noWatermark', engine)
+        self.assertIn('No Watermark', engine)
+
 if __name__ == "__main__":
     unittest.main()
