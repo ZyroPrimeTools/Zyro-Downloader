@@ -17,6 +17,7 @@ def runtime_diagnostics():
         "python_version": platform.python_version(),
         "yt_dlp_version": "",
         "curl_cffi_available": False,
+        "curl_cffi_native_loaded": False,
         "curl_cffi_version": "",
         "curl_cffi_error": "",
         "impersonate_api_available": False,
@@ -32,7 +33,9 @@ def runtime_diagnostics():
 
     try:
         import curl_cffi
+        from curl_cffi import requests as curl_requests  # forces _wrapper.abi3.so native load
         result["curl_cffi_available"] = True
+        result["curl_cffi_native_loaded"] = True
         result["curl_cffi_version"] = (
             getattr(curl_cffi, "__version__", "") or
             importlib.metadata.version("curl_cffi")
@@ -50,6 +53,7 @@ def runtime_diagnostics():
         )
         result["active_request_handler"] = (
             "curl_cffi" if result["curl_cffi_available"]
+            and result["curl_cffi_native_loaded"]
             and result["curl_cffi_handler_registered"] else "urllib"
         )
         for target in ("chrome-152", "chrome", "chrome-150", "safari"):
