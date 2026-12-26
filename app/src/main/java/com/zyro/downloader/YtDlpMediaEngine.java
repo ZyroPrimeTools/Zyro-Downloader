@@ -1331,7 +1331,7 @@ public final class YtDlpMediaEngine {
                         lastPythonVersion = runtime.optString("python_version", "unknown");
                         lastYtDlpVersion = runtime.optString("yt_dlp_version", "unknown");
                         lastCurlCffiVersion = runtime.optString("curl_cffi_version", "unknown");
-                        lastJsRuntimeStatus = runtime.optString("js_runtime", "not configured");
+                        lastJsRuntimeStatus = runtime.optString("js_runtime", "not configured") + " • yt-dlp-ejs " + runtime.optString("yt_dlp_ejs_version", "unknown");
                     } catch (Exception diagnosticError) {
                         android.util.Log.w("ZyroYtDlpRuntime",
                             "Runtime diagnostics unavailable: " + diagnosticError.getClass().getSimpleName());
