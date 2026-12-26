@@ -190,6 +190,23 @@ class RunnerOptionsTest(unittest.TestCase):
         finally:
             ytdlp_runner._tikwm_fallback = original
 
+
+    def test_instagram_carousel_embedded_display_urls_are_all_extracted(self):
+        page = (
+            '{"carousel_media":[{"display_url":"https:\\/\\/scontent.cdninstagram.com\\/one.jpg"},'
+            '{"display_url":"https:\\/\\/scontent.cdninstagram.com\\/two.jpg"}]}'
+        )
+        images = ytdlp_runner._extract_instagram_embedded_images(page)
+        self.assertEqual(len(images), 2)
+        self.assertTrue(images[0].endswith("/one.jpg"))
+        self.assertTrue(images[1].endswith("/two.jpg"))
+
+    def test_instagram_embedded_image_host_is_allowlisted(self):
+        images = ytdlp_runner._extract_instagram_embedded_images(
+            '{"display_url":"https://evil.example/fake.jpg"}'
+        )
+        self.assertEqual(images, [])
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
