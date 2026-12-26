@@ -56,7 +56,7 @@ grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" dist/apk-sign
 # Independently compare the sideload certificate with the exact published v1.7.1
 # APK. Never trust the keystore filename or its configured alias as proof of identity.
 command -v curl >/dev/null 2>&1 || fail "curl is required to verify the v1.7.1 signing identity."
-BASELINE_APK="$RUNNER_TEMP/zyro-v1.7.1-arm64-v8a.apk"
+BASELINE_APK="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/zyro-v1.7.1-arm64-v8a.apk"
 mkdir -p "$(dirname "$BASELINE_APK")"
 curl --fail --location --silent --show-error --retry 2 --connect-timeout 30 \\
   "https://github.com/ZyroPrimeTools/Zyro-Downloader/releases/download/v1.7.1/Zyro-Downloader-v1.7.1-arm64-v8a.apk" \\
