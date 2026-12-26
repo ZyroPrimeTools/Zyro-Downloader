@@ -10,6 +10,73 @@ from urllib.parse import urljoin, urlparse
 import yt_dlp
 
 DEFAULT_IMPERSONATE_TARGET = "chrome-152"
+DESKTOP_CHROME_UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
+)
+
+
+def to_impersonate_target(value):
+    """Normalize to the object required by yt-dlp 2026.12.x."""
+    try:
+        from yt_dlp.networking.impersonate import ImpersonateTarget
+    except Exception:
+        return None
+    if isinstance(value, (list, tuple)):
+        value = value[0] if value else None
+    if isinstance(value, ImpersonateTarget):
+        return value
+    candidates = [value.strip().lower()] if isinstance(value, str) and value.strip() else []
+    candidates.extend((DEFAULT_IMPERSONATE_TARGET, "chrome"))
+    for candidate in candidates:
+        try:
+            target = ImpersonateTarget.from_str(candidate)
+            if isinstance(target, ImpersonateTarget):
+                return target
+        except Exception:
+            pass
+    return None
+
+
+def normalize_ytdlp_options(options):
+    """Validate bridge option containers and normalize impersonation."""
+    opts = dict(options or {})
+    for key in ("http_headers", "extractor_args", "js_runtimes"):
+        value = opts.get(key)
+        if value is not None and not isinstance(value, dict):
+            raise TypeError(key + " must be a dict")
+    if isinstance(opts.get("http_headers"), dict):
+        opts["http_headers"] = {str(k): str(v) for k, v in opts["http_headers"].items()
+                                if k is not None and v is not None}
+    if isinstance(opts.get("extractor_args"), dict):
+        normalized = {}
+        for namespace, values in opts["extractor_args"].items():
+            if not isinstance(values, dict):
+                raise TypeError("extractor_args namespace must be a dict")
+            normalized[str(namespace)] = {
+                str(key): (list(value) if isinstance(value, (list, tuple, set)) else [str(value)])
+                for key, value in values.items()
+            }
+        opts["extractor_args"] = normalized
+    if isinstance(opts.get("js_runtimes"), dict):
+        normalized_js = {}
+        for name, config in opts["js_runtimes"].items():
+            if isinstance(config, str):
+                normalized_js[str(name)] = {"path": config}
+            elif isinstance(config, dict):
+                normalized_js[str(name)] = dict(config)
+            else:
+                raise TypeError("js_runtimes entry must be a dict or executable path")
+        opts["js_runtimes"] = normalized_js
+    if opts.get("impersonate") not in (None, False, ""):
+        opts["impersonate"] = to_impersonate_target(opts["impersonate"])
+    return opts
+
+
+def _youtube_dl(options):
+    """Single construction boundary: YoutubeDL never receives a raw target string."""
+    return yt_dlp.YoutubeDL(normalize_ytdlp_options(options))
+
 
 
 def runtime_diagnostics():
@@ -104,11 +171,11 @@ def _apply_youtube_client_fallbacks(url, opts):
 
 def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
-    opts = dict(options or {})
+    opts = normalize_ytdlp_options(options)
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
     try:
-        with yt_dlp.YoutubeDL(opts) as ydl:
+        with _youtube_dl(opts) as ydl:
             info = ydl.extract_info(url, download=False)
             if info is None:
                 return ""
@@ -140,9 +207,7 @@ def _open_graph_media_fallback(url, opts):
     try:
         from curl_cffi import requests as curl_requests
         headers = dict(opts.get("http_headers") or {})
-        headers.setdefault("User-Agent",
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36")
+        headers.setdefault("User-Agent", DESKTOP_CHROME_UA)
         headers.setdefault("Accept", "text/html,application/xhtml+xml")
         response = curl_requests.get(
             str(url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
@@ -231,10 +296,7 @@ def download_direct_media(media_url, output_path, page_url):
     """Download a page-derived OG media URL using the same Chrome curl_cffi transport."""
     from curl_cffi import requests as curl_requests
     headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
-        ),
+        "User-Agent": DESKTOP_CHROME_UA,
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": str(page_url),
@@ -387,7 +449,7 @@ def execute_debug(url, output_template, cli_flags,
     Like execute but forwards ALL yt-dlp log lines to log_callback.
     Use for debugging integration issues.
     """
-    opts = _cli_to_opts(cli_flags or [])
+    opts = normalize_ytdlp_options(_cli_to_opts(cli_flags or []))
     _apply_provider_impersonation(url, opts)
     if output_template:
         opts['outtmpl'] = output_template
@@ -411,7 +473,7 @@ def execute_debug(url, output_template, cli_flags,
                 except Exception:
                     pass
         opts['progress_hooks'] = [_hook]
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with _youtube_dl(opts) as ydl:
         return ydl.download([url])
 
 
@@ -437,18 +499,15 @@ def _apply_provider_impersonation(url, opts):
         from curl_cffi import requests as curl_requests  # noqa: F401
         from yt_dlp.networking._curlcffi import CurlCFFIRH
         from yt_dlp.networking.impersonate import ImpersonateTarget
-        target = ImpersonateTarget.from_str(DEFAULT_IMPERSONATE_TARGET)
-        if not any(
+        target = to_impersonate_target(DEFAULT_IMPERSONATE_TARGET)
+        if target is None or not any(
             target in supported_target
             for supported_target in CurlCFFIRH._SUPPORTED_IMPERSONATE_TARGET_MAP
         ):
             raise RuntimeError("Required curl_cffi target unavailable: " + DEFAULT_IMPERSONATE_TARGET)
-        opts["impersonate"] = [target]
+        opts["impersonate"] = target
         headers = dict(opts.get("http_headers") or {})
-        headers["User-Agent"] = (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
-        )
+        headers["User-Agent"] = DESKTOP_CHROME_UA
         headers.setdefault("Accept-Language", "en-US,en;q=0.9")
         if "instagram.com" in host:
             headers["Referer"] = "https://www.instagram.com/"
@@ -470,6 +529,9 @@ def _run(url, output_template, cli_flags, progress_callback):
     opts = _cli_to_opts(cli_flags or [])
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
+    opts["retries"] = 0
+    opts["fragment_retries"] = 0
+    opts["extractor_retries"] = 0
 
     if output_template:
         opts['outtmpl'] = output_template
@@ -488,5 +550,5 @@ def _run(url, output_template, cli_flags, progress_callback):
                     pass
         opts['progress_hooks'] = [_hook]
 
-    with yt_dlp.YoutubeDL(opts) as ydl:
+    with _youtube_dl(opts) as ydl:
         return ydl.download([url])
