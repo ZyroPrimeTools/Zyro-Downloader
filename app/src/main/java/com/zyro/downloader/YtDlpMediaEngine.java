@@ -94,6 +94,7 @@ public final class YtDlpMediaEngine {
         public int width;
         public double fps;
         public double bitrate;
+        public long durationSeconds;
         public long size = -1;
         public boolean combined;
     }
@@ -667,6 +668,7 @@ public final class YtDlpMediaEngine {
             option.width = row.width;
             option.fps = row.fps;
             option.bitrate = row.tbr;
+            option.durationSeconds = row.durationSeconds;
             long videoSize = row.size;
             long audioSize = row.audio ? 0 : (bestAudio == null ? 0 : bestAudio.size);
             // Re-estimate each DASH component independently when the extractor
