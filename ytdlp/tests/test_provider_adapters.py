@@ -69,7 +69,7 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         with patch.object(p, "_session", return_value=Session()):
             info = p.extract_provider_media("https://x.com/SpaceX/status/2077785645645209727")
         self.assertIsNotNone(info)
-        self.assertEqual(info["extractor"], "x_fxtwitter")
+        self.assertEqual(info["_zyro_fallback"], "x_fxtwitter")
         self.assertTrue(any(f.get("no_watermark") for f in info["formats"] if f["vcodec"] != "none"))
         self.assertTrue(any(f["vcodec"] == "none" for f in info["formats"]))
 
