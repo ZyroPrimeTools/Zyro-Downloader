@@ -4,6 +4,8 @@ Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 import importlib.metadata
 import json
 import platform
+from html.parser import HTMLParser
+from urllib.parse import urljoin, urlparse
 import yt_dlp
 
 DEFAULT_IMPERSONATE_TARGET = "chrome-152"
@@ -83,11 +85,83 @@ def extract_metadata_json(url, options):
         youtube_args["player_client"] = ["default", "-android_sdkless"]
         extractor_args["youtube"] = youtube_args
         opts["extractor_args"] = extractor_args
-    with yt_dlp.YoutubeDL(opts) as ydl:
-        info = ydl.extract_info(url, download=False)
-        if info is None:
-            return ""
-        return json.dumps(ydl.sanitize_info(info), sort_keys=True)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if info is None:
+                return ""
+            return json.dumps(ydl.sanitize_info(info), sort_keys=True)
+    except Exception:
+        fallback = _open_graph_image_fallback(url, opts)
+        if fallback is not None:
+            return json.dumps(fallback, sort_keys=True)
+        raise
+
+
+def _open_graph_image_fallback(url, opts):
+    """curl_cffi-backed OG image fallback for unsupported/403 Threads and Spotlight pages."""
+    host = (urlparse(str(url)).hostname or "").lower()
+    if not any(host == h or host.endswith("." + h)
+               for h in ("threads.net", "threads.com", "snapchat.com")):
+        return None
+    try:
+        from curl_cffi import requests as curl_requests
+        headers = dict(opts.get("http_headers") or {})
+        headers.setdefault("User-Agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36")
+        headers.setdefault("Accept", "text/html,application/xhtml+xml")
+        response = curl_requests.get(
+            str(url), headers=headers, impersonate=DEFAULT_IMPERSONATE_TARGET,
+            timeout=20, allow_redirects=True)
+        if response.status_code < 200 or response.status_code >= 300:
+            return None
+
+        class _MetadataParser(HTMLParser):
+            def __init__(self):
+                super().__init__(convert_charrefs=True)
+                self.values = {}
+            def handle_starttag(self, tag, attrs):
+                if tag.lower() != "meta":
+                    return
+                values = {str(k).lower(): (v or "") for k, v in attrs}
+                key = (values.get("property") or values.get("name") or "").lower()
+                if key in ("og:title", "og:image", "og:video", "og:video:url",
+                           "twitter:image", "twitter:player:stream"):
+                    self.values.setdefault(key, values.get("content", ""))
+
+        parser = _MetadataParser()
+        parser.feed(response.text[:1024 * 1024])
+        image = parser.values.get("og:image") or parser.values.get("twitter:image") or ""
+        if not image:
+            return None
+        image_url = urljoin(response.url, image)
+        media_host = (urlparse(image_url).hostname or "").lower()
+        allowed = ("cdninstagram.com", "fbcdn.net", "sc-cdn.net",
+                   "snapkit.com", "snapchat.com")
+        if not image_url.startswith("https://") or not any(
+                media_host == domain or media_host.endswith("." + domain)
+                for domain in allowed):
+            return None
+        path = urlparse(image_url).path.lower()
+        ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else "jpg"
+        if ext not in ("jpg", "jpeg", "png", "webp", "gif", "avif"):
+            ext = "jpg"
+        return {
+            "title": parser.values.get("og:title") or "Social media image",
+            "thumbnail": image_url,
+            "formats": [{
+                "format_id": "og-image",
+                "url": image_url,
+                "ext": ext,
+                "vcodec": "none",
+                "acodec": "none",
+            }],
+            "_zyro_fallback": "curl_cffi_open_graph_image",
+        }
+    except Exception as fallback_error:
+        print("ZYRO_OG_FALLBACK unavailable: " + type(fallback_error).__name__)
+        return None
 
 # ---------------------------------------------------------------------------
 # CLI flag → YoutubeDL option mapping
