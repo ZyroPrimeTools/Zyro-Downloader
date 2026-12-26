@@ -864,7 +864,7 @@ public final class YtDlpMediaEngine {
     private static void downloadDirectMedia(Context context, String pageUrl, File target,
                                              ProgressListener listener) throws Exception {
         // Re-open the page at tap time and use its newly signed OG media URL.
-        String metadata = extractMetadataJson(context, pageUrl, true, false);
+        String metadata = extractMetadataJson(context, pageUrl, true);
         JSONObject root = lastJsonObject(metadata);
         if (root == null || !"curl_cffi_open_graph_video".equals(root.optString("_zyro_fallback", ""))) {
             throw new IOException("The direct media URL could not be refreshed. Analyze the post again.");
