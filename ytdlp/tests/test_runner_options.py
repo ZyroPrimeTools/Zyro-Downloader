@@ -215,6 +215,24 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertNotIn("Retrying (", source)
         self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", source)
 
+
+    def test_about_branding_uses_only_zak_developer_label(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("Z - A - K", source)
+        self.assertNotIn("Zahid Ali Achakzai", source)
+        self.assertNotIn("Zayed Ali Achakzai", source)
+
+    def test_battery_optimization_state_and_request_intent_are_present(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("onResume()", source)
+        self.assertIn("isIgnoringBatteryOptimizations", source)
+        self.assertIn("ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS", source)
+        self.assertIn("ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS", source)
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
