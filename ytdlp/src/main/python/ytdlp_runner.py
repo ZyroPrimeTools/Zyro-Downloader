@@ -259,7 +259,7 @@ def _tikwm_response_to_info(payload, page_url):
             "url": video,
             "ext": "mp4",
             "vcodec": "unknown",
-            "acodec": "unknown",
+            "acodec": "none",
             "filesize": int(data.get("hd_size") or data.get("size") or 0) or None,
             "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
         })
