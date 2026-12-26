@@ -300,7 +300,7 @@ class RunnerOptionsTest(unittest.TestCase):
     def test_retry_loop_marker_is_absent_from_download_workers(self):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
-        python = (root / "src/main/python/ytdlp_runner.py").read_text(encoding="utf-8")
+        python = (root / "ytdlp/src/main/python/ytdlp_runner.py").read_text(encoding="utf-8")
         service = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
         self.assertNotIn("f.f.f.f", python.lower())
         self.assertNotIn("f.f.f.f", service.lower())
