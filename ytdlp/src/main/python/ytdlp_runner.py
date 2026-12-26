@@ -985,6 +985,148 @@ def _cli_to_opts(cli_flags):
 # Public API (called from Java via Chaquopy)
 # ---------------------------------------------------------------------------
 
+def _format_media_type(item):
+    ext = str(item.get("ext") or "").lower()
+    if ext in ("jpg", "jpeg", "png", "webp", "gif", "avif", "heic"):
+        return "image"
+    video = item.get("vcodec") not in (None, "", "none")
+    audio = item.get("acodec") not in (None, "", "none")
+    if video:
+        return "video"
+    if audio:
+        return "audio"
+    return "image" if item.get("url") else ""
+
+
+def _format_quality_label(item):
+    height = item.get("height")
+    if height:
+        return str(int(height)) + "p"
+    return str(item.get("format_note") or item.get("quality_label") or "")
+
+
+def _provider_fallback_info(original_url, cookiefile=None):
+    from provider_adapters import extract_provider_media
+    fallback = extract_provider_media(original_url, cookiefile)
+    if fallback is None:
+        fallback = _open_graph_media_fallback(original_url, {
+            "http_headers": {"User-Agent": DESKTOP_CHROME_UA},
+            "impersonate": DEFAULT_IMPERSONATE_TARGET,
+            "cookiefile": cookiefile,
+        })
+    host = (urlparse(str(original_url)).hostname or "").lower()
+    if "tiktok.com" in host:
+        tikwm = _tikwm_fallback(original_url)
+        if tikwm is not None:
+            fallback = tikwm
+    if fallback is None:
+        fallback = _microlink_fallback(original_url)
+    return fallback
+
+
+def resolve_fresh_download(platform, original_url, selected_format_descriptor_json):
+    """Resolve the user's exact selected fallback format again at tap/retry time.
+
+    Returns a JSON string so Chaquopy callers receive a stable bridge value.
+    yt-dlp-backed formats deliberately return a selector directive instead of
+    resolving a direct URL here.
+    """
+    try:
+        descriptor = (json.loads(selected_format_descriptor_json)
+                      if isinstance(selected_format_descriptor_json, str)
+                      else dict(selected_format_descriptor_json or {}))
+        source = str(descriptor.get("source") or "yt_dlp")
+        media_type = str(descriptor.get("media_type") or "")
+        if media_type not in ("video", "audio", "image"):
+            raise ValueError("selected format media_type is invalid")
+        if source == "yt_dlp":
+            selector = str(descriptor.get("extra_selector") or descriptor.get("format_id") or "best")
+            return json.dumps({
+                "ok": True, "source": "yt_dlp", "directive": "yt_dlp",
+                "format_selector": selector, "merge_output_format": (
+                    "m4a" if media_type == "audio" else "mp4"),
+                "ffmpeg_required": "+" in selector or media_type == "audio",
+                "actual_request_handler": "yt_dlp_request_director",
+                "matched_format_id": str(descriptor.get("format_id") or ""),
+                "media_type": media_type,
+                "container": str(descriptor.get("container") or ("m4a" if media_type == "audio" else "mp4")),
+            }, sort_keys=True)
+        if source != "fallback_adapter":
+            raise ValueError("selected format source is invalid")
+
+        fallback = _provider_fallback_info(original_url)
+        if not isinstance(fallback, dict):
+            return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+                               "message": "The selected provider no longer exposes this format."})
+        formats = [item for item in (fallback.get("formats") or [])
+                   if isinstance(item, dict) and item.get("url")
+                   and _format_media_type(item) == media_type]
+        wanted_provider = str(descriptor.get("provider") or "")
+        wanted_id = str(descriptor.get("format_id") or "")
+        wanted_height = int(descriptor.get("height") or 0)
+        wanted_quality = str(descriptor.get("quality_label") or "")
+        wanted_container = str(descriptor.get("container") or "").lower()
+        wanted_watermark = descriptor.get("no_watermark")
+        wanted_hd = descriptor.get("hd")
+
+        def provider_of(item):
+            return str(item.get("provider") or fallback.get("_zyro_provider")
+                       or fallback.get("id") or fallback.get("_zyro_fallback") or "")
+
+        def same_flags(item):
+            for key, wanted in (("no_watermark", wanted_watermark), ("hd", wanted_hd)):
+                if wanted is not None and item.get(key) is not None and bool(item.get(key)) != bool(wanted):
+                    return False
+            return True
+
+        exact = [item for item in formats
+                 if wanted_id and str(item.get("format_id") or "") == wanted_id
+                 and (not wanted_provider or provider_of(item) == wanted_provider)]
+        if exact:
+            chosen = exact[0]
+        else:
+            strict = [item for item in formats
+                      if (not wanted_height or int(item.get("height") or 0) == wanted_height)
+                      and (not wanted_quality or _format_quality_label(item) == wanted_quality)
+                      and (not wanted_container or str(item.get("ext") or "").lower() == wanted_container)
+                      and same_flags(item)]
+            if strict:
+                chosen = strict[0]
+            else:
+                candidates = [item for item in formats if same_flags(item)]
+                if not candidates:
+                    return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+                                       "message": "No safe format match remains for the selected media type."})
+                def distance(item):
+                    height = int(item.get("height") or 0)
+                    height_delta = abs(height - wanted_height) if wanted_height and height else (0 if not wanted_height else 10**9)
+                    quality_penalty = 0 if not wanted_quality or _format_quality_label(item) == wanted_quality else 1
+                    container_penalty = 0 if not wanted_container or str(item.get("ext") or "").lower() == wanted_container else 1
+                    return (quality_penalty, height_delta, container_penalty, str(item.get("format_id") or ""))
+                chosen = sorted(candidates, key=distance)[0]
+
+        fresh_url = str(chosen.get("url") or "")
+        parsed = urlparse(fresh_url)
+        if parsed.scheme != "https" or not parsed.hostname:
+            return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+                               "message": "The provider returned an invalid media URL."})
+        headers = dict(chosen.get("http_headers") or {})
+        headers["User-Agent"] = DESKTOP_CHROME_UA
+        headers.setdefault("Referer", str(original_url))
+        return json.dumps({
+            "ok": True, "source": "fallback_adapter", "fresh_url": fresh_url,
+            "headers": headers, "matched_format_id": str(chosen.get("format_id") or ""),
+            "media_type": media_type, "container": str(chosen.get("ext") or descriptor.get("container") or ""),
+            "actual_request_handler": "curl_cffi",
+            "estimated_bytes": int(chosen.get("filesize") or chosen.get("filesize_approx") or 0),
+            "provider": provider_of(chosen),
+        }, sort_keys=True)
+    except Exception as exc:
+        _capture_python_exception(exc, "fresh_url_resolution", original_url)
+        return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+                           "message": _sanitize_exception_message(exc)}, sort_keys=True)
+
+
 def execute(url, output_template, cli_flags, progress_callback=None):
     """
     Execute a yt-dlp download.
