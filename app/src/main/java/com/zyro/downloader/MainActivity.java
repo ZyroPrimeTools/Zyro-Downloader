@@ -2445,7 +2445,7 @@ public class MainActivity extends Activity {
     private void showLocalDebugReport() {
         String report = DebugReport.create(this, urlText, -1, "unknown",
             "unknown", "unknown", "unknown", "not captured by current session",
-            "unknown", "unknown", "unknown");
+            "unknown", "unknown", "unknown", "unknown");
         new AlertDialog.Builder(this)
             .setTitle("Local Debug Report")
             .setMessage("The report contains device/app versions and a sanitized identifier for the URL currently entered. Attempt-specific HTTP status, format sizes and handler details show as unknown unless collected by the downloader runtime. No data is sent anywhere.")
