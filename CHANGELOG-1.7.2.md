@@ -6,7 +6,7 @@
 - Enable core-library desugaring for Android 7.x compatibility.
 - Always sign the GitHub sideload APK with the exact v1.7.1 sideload certificate so existing users can update in place. This repository staging key is not a Google Play production key.
 - Sign the AAB with the v1.7.1 sideload key when production credentials are absent, or with the protected production key when all four CI secrets are supplied. Partial production-key configuration fails closed.
-- Build ARM64 APK and AAB artifacts and verify APK alignment, APK v2/v3 signatures, AAB signature and SHA-256 checksums.
+- Build ARM64 APK and AAB artifacts and verify APK alignment, mandatory APK v2 signature (v3 optional), AAB signature and SHA-256 checksums.
 - Explicitly mark release builds non-debuggable and non-test-only.
 
 ## Extractor transport and reliability
