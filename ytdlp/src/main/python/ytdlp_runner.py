@@ -112,6 +112,16 @@ def extract_metadata_json(url, options):
             info = ydl.extract_info(url, download=False)
             if info is None:
                 return ""
+            formats = info.get("formats") or []
+            has_playable = any(
+                (item.get("url") and
+                 (item.get("vcodec") not in (None, "none") or item.get("acodec") not in (None, "none")))
+                for item in formats if isinstance(item, dict)
+            )
+            if not has_playable:
+                fallback = _open_graph_media_fallback(url, opts)
+                if fallback is not None:
+                    return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
     except Exception:
         fallback = _open_graph_media_fallback(url, opts)
@@ -124,7 +134,8 @@ def _open_graph_media_fallback(url, opts):
     """curl_cffi-backed OG video/image fallback for Threads and Snapchat Spotlight."""
     host = (urlparse(str(url)).hostname or "").lower()
     if not any(host == h or host.endswith("." + h)
-               for h in ("threads.net", "threads.com", "snapchat.com")):
+               for h in ("threads.net", "threads.com", "snapchat.com",
+                         "facebook.com", "fb.watch")):
         return None
     try:
         from curl_cffi import requests as curl_requests
@@ -149,13 +160,13 @@ def _open_graph_media_fallback(url, opts):
                 values = {str(k).lower(): (v or "") for k, v in attrs}
                 key = (values.get("property") or values.get("name") or "").lower()
                 if key in ("og:title", "og:image", "og:video", "og:video:url",
-                           "twitter:image", "twitter:player:stream"):
+                           "og:video:secure_url", "twitter:image", "twitter:player:stream"):
                     self.values.setdefault(key, values.get("content", ""))
 
         parser = _MetadataParser()
         parser.feed(response.text[:1024 * 1024])
         allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
-                         "fbcdn.net", "cdninstagram.com")
+                         "fbcdn.net", "cdninstagram.com", "fbsbx.com")
         allowed_image = allowed_video
         video = (parser.values.get("og:video:secure_url")
                  or parser.values.get("og:video")
