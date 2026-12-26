@@ -46,6 +46,8 @@ class RunnerOptionsTest(unittest.TestCase):
         options = ytdlp_runner.normalize_ytdlp_options({"impersonate": "CHROME-152"})
         self.assertIsInstance(options["impersonate"], FakeImpersonateTarget)
         self.assertEqual(options["impersonate"].value, "chrome-152")
+        # Restore the explicit stub in case another fixture patched the shared module.
+        ytdlp_runner.yt_dlp.YoutubeDL = FakeYoutubeDL
         ydl = ytdlp_runner._youtube_dl({"impersonate": "chrome-152"})
         self.assertIsInstance(ydl.options["impersonate"], FakeImpersonateTarget)
 
