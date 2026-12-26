@@ -28,7 +28,16 @@ BT="$SDK/build-tools/35.0.0"
 [ -f "signing/zyro-debug.keystore" ] || fail "Sideload signing keystore is missing: signing/zyro-debug.keystore."
 
 "${GRADLE[@]}" --version | grep -qE 'Gradle 8\.(9|[1-9][0-9])|Gradle 9\.' || fail "Gradle 8.9 or newer is required."
-"${GRADLE[@]}" --no-daemon --stacktrace clean :app:assembleRelease :app:bundleRelease
+if [ -n "${ZYRO_RELEASE_KEYSTORE_PATH:-}" ]; then
+  # Keep the GitHub sideload APK on the v1.7.1 certificate for in-place updates.
+  # Only the AAB uses the optional Play Store production signing key.
+  env -u ZYRO_RELEASE_KEYSTORE_PATH -u ZYRO_RELEASE_STORE_PASSWORD \
+      -u ZYRO_RELEASE_KEY_ALIAS -u ZYRO_RELEASE_KEY_PASSWORD \
+      "${GRADLE[@]}" --no-daemon --stacktrace clean :app:assembleRelease
+  "${GRADLE[@]}" --no-daemon --stacktrace :app:bundleRelease
+else
+  "${GRADLE[@]}" --no-daemon --stacktrace clean :app:assembleRelease :app:bundleRelease
+fi
 
 ARM64_APK="$(find app/build/outputs/apk/release -maxdepth 1 -type f -name "*arm64-v8a*.apk" -print -quit)"
 [ -n "$ARM64_APK" ] && [ -s "$ARM64_APK" ] || fail "arm64-v8a release APK was not created."
@@ -57,9 +66,11 @@ command -v jarsigner >/dev/null 2>&1 || fail "jarsigner is required to verify th
 jarsigner -verify "$AAB_OUT" >/dev/null || fail "AAB signature verification failed."
 
 if [ -z "${ZYRO_RELEASE_KEYSTORE_PATH:-}" ]; then
-  printf '%s\n' "SIDELOAD ONLY / NOT FOR PLAY STORE" > dist/SIGNING-NOTICE.txt
+  echo "APK: SIDELOAD ONLY / NOT FOR PLAY STORE" > dist/SIGNING-NOTICE.txt
+  echo "AAB: SIDELOAD ONLY / NOT FOR PLAY STORE" >> dist/SIGNING-NOTICE.txt
 else
-  printf '%s\n' "Production signing key selected by protected CI configuration." > dist/SIGNING-NOTICE.txt
+  echo "APK: v1.7.1-compatible sideload signing identity (not Play Store production)." > dist/SIGNING-NOTICE.txt
+  echo "AAB: protected Play Store production signing identity." >> dist/SIGNING-NOTICE.txt
 fi
 
 (cd dist && sha256sum *.apk *.aab > checksums.txt)
