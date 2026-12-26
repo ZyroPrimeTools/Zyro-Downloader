@@ -210,15 +210,19 @@ def extract_metadata_json(url, options):
             )
             if not has_playable:
                 fallback = _open_graph_media_fallback(url, opts)
-                if fallback is None and "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
-                    fallback = _tikwm_fallback(url)
+                if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
+                    tikwm = _tikwm_fallback(url)
+                    if tikwm is not None:
+                        fallback = tikwm
                 if fallback is not None:
                     return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
     except Exception:
         fallback = _open_graph_media_fallback(url, opts)
-        if fallback is None and "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
-            fallback = _tikwm_fallback(url)
+        if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
+            tikwm = _tikwm_fallback(url)
+            if tikwm is not None:
+                fallback = tikwm
         if fallback is not None:
             return json.dumps(fallback, sort_keys=True)
         raise
