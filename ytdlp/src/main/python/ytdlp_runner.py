@@ -237,7 +237,8 @@ def runtime_diagnostics():
         from yt_dlp.networking._curlcffi import CurlCFFIRH
         result["impersonate_api_available"] = True
         result["curl_cffi_handler_registered"] = (
-            "curl_cffi" in _REQUEST_HANDLERS and CurlCFFIRH.RH_NAME == "curl_cffi"
+            CurlCFFIRH.RH_NAME == "curl_cffi"
+            and any(handler is CurlCFFIRH for handler in _REQUEST_HANDLERS.values())
         )
         if result["curl_cffi_available"] and result["curl_cffi_native_loaded"] and result["curl_cffi_handler_registered"]:
             try:
