@@ -357,6 +357,26 @@ def _load_netscape_cookies(cookiefile, target_url=None):
 
 
 
+
+def _extract_instagram_embedded_images(page_html):
+    """Collect every public display_url from Instagram post/carousel hydration JSON."""
+    found = []
+    for raw in re.findall(r'"display_url"\s*:\s*"((?:\\.|[^"\\])*)"', page_html or ""):
+        try:
+            value = json.loads('"' + raw + '"')
+        except Exception:
+            value = html_lib.unescape(raw).replace("\\/", "/")
+        absolute = urljoin("https://www.instagram.com/", value)
+        parsed = urlparse(absolute)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme == "https" and (
+            host == "cdninstagram.com" or host.endswith(".cdninstagram.com")
+            or host == "fbcdn.net" or host.endswith(".fbcdn.net")
+        ) and absolute not in found:
+            found.append(absolute)
+    return found
+
+
 def _extract_tiktok_embedded_media(page_html, page_url, allowed_hosts):
     """Extract public TikTok carousel/video URLs from hydration JSON, with CDN allowlisting."""
     match = re.search(
@@ -469,6 +489,22 @@ def _open_graph_media_fallback(url, opts):
         parser = _MetadataParser()
         page_html = response.text[:2 * 1024 * 1024]
         parser.feed(page_html)
+        # Instagram carousel slide URLs are repeated in public post hydration JSON.
+        if "instagram.com" in host:
+            slide_urls = _extract_instagram_embedded_images(page_html)
+            if slide_urls:
+                return {
+                    "title": parser.values.get("og:title") or "Instagram media",
+                    "thumbnail": slide_urls[0],
+                    "formats": [{
+                        "format_id": "instagram-slide-" + str(index + 1),
+                        "url": image_url,
+                        "ext": "jpeg",
+                        "vcodec": "none",
+                        "acodec": "none",
+                    } for index, image_url in enumerate(slide_urls)],
+                    "_zyro_fallback": "curl_cffi_open_graph_image",
+                }
         # TikTok image carousels and video URLs may be present in public hydration JSON.
         if "tiktok.com" in host:
             embedded = _extract_tiktok_embedded_media(page_html, response.url, allowed_hosts=(
