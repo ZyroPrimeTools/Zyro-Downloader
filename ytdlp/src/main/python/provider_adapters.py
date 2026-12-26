@@ -240,7 +240,7 @@ def parse_snapchat(body, page_url):
                     audio_candidates.extend(v for v in value if isinstance(v, str))
     for source in (original, decoded):
         audio_candidates.extend(re.findall(
-            r"""(?is)["'](?:audioUrl|audio_url|audioSrc|audio_src)["']\\s*:\\s*["']([^"']+)""",
+            r"""(?is)["'](?:audioUrl|audio_url|audioSrc|audio_src)["']\s*:\s*["']([^"']+)""",
             source,
         ))
         for raw in re.findall(r"""(?is)["'](?:videoUrl|video_url)["']\s*:\s*["']([^"']+)""", source):

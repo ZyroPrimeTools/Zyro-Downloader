@@ -41,6 +41,13 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertEqual(info["id"], "snap-123")
         self.assertTrue(info["formats"][0]["no_watermark"])
 
+    def test_snapchat_next_flight_extracts_audio_and_raw_video_urls(self):
+        body = r'<script>self.__next_f.push([1, "{\\"props\\":{\\"pageProps\\":{\\"rawSnapId\\":\\"snap-audio\\",\\"videoUrl\\":\\"https://cf-st.sc-cdn.net/raw.mp4\\",\\"audioUrl\\":\\"https://cf-st.sc-cdn.net/audio.m4a\\"}}}"])</script>'
+        info = p.parse_snapchat(body, "https://www.snapchat.com/spotlight/snap-audio")
+        self.assertIsNotNone(info)
+        self.assertTrue(any(x.get("no_watermark") for x in info["formats"] if x["format_id"] == "snapchat-spotlight"))
+        self.assertTrue(any(x["format_id"].startswith("snapchat-audio-") and x["ext"] == "m4a" for x in info["formats"]))
+
     def test_x_syndication_video_and_photo(self):
         info=p.parse_x_syndication({"text":"post","video":{"variants":[{"src":"https://video.twimg.com/v.mp4"}]},"photos":[{"url":"https://pbs.twimg.com/photo.jpg"}]})
         self.assertEqual(len(info["formats"]),2)
