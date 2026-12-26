@@ -31,12 +31,18 @@ public final class DebugReport {
             String ytDlpVersion, String curlCffiVersion, String jsRuntimeStatus) {
         JSONObject report = new JSONObject();
         try {
-            report.put("schema_version", 1);
-            report.put("created_utc", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date()));
-            report.put("app_version", context.getPackageManager().getPackageInfo(context.getPackageName(), 0).versionName);
+            report.put("schema_version", 2);
+            String timestamp = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date());
+            report.put("timestamp", timestamp);
+            report.put("created_utc", timestamp);
+            android.content.pm.PackageInfo packageInfo = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            report.put("app_version", packageInfo.versionName);
+            report.put("versionCode", Build.VERSION.SDK_INT >= 28 ? packageInfo.getLongVersionCode() : packageInfo.versionCode);
+            report.put("device_model", safe(Build.MANUFACTURER) + " " + safe(Build.MODEL));
+            report.put("device", safe(Build.DEVICE));
+            report.put("abi", Build.SUPPORTED_ABIS.length == 0 ? "unknown" : Build.SUPPORTED_ABIS[0]);
             report.put("android_api", Build.VERSION.SDK_INT);
             report.put("android_release", Build.VERSION.RELEASE == null ? "unknown" : Build.VERSION.RELEASE);
-            report.put("abi", Build.SUPPORTED_ABIS.length == 0 ? "unknown" : Build.SUPPORTED_ABIS[0]);
             report.put("platform", platform(url));
             report.put("sanitized_url", sanitizeUrl(url));
             report.put("yt_dlp_version", safe(ytDlpVersion));
@@ -49,8 +55,20 @@ public final class DebugReport {
             report.put("selected_format_descriptor", new JSONObject(YtDlpMediaEngine.lastSelectedFormatDescriptorJson));
             report.put("matched_format_id", safe(YtDlpMediaEngine.lastMatchedFormatId));
             report.put("fresh_url_resolved", YtDlpMediaEngine.lastFreshUrlResolved);
+            report.put("extraction_stage", "unknown");
             report.put("download_stage", safe(outcome));
+            report.put("selected_format", selectedFormat());
+            report.put("selected_format_descriptor", "redacted");
+            report.put("sanitized_exact_error", safe(errorClass));
+            report.put("error_class", safe(errorClass));
+            report.put("output_filename", "redacted");
+            report.put("output_extension", "unknown");
+            report.put("downloaded_bytes", YtDlpMediaEngine.lastBytesWritten);
             report.put("bytes_written", YtDlpMediaEngine.lastBytesWritten);
+            report.put("save_location", "Download/Zyro/" + ("audio".equalsIgnoreCase(YtDlpMediaEngine.lastOutcome) ? "Audio" : "Video"));
+            report.put("final_file_status", finalFileStatus(outcome));
+            report.put("file_exists", false);
+            report.put("file_size", YtDlpMediaEngine.lastBytesWritten);
             report.put("java_traceback_frames", tracebackFrames(YtDlpMediaEngine.lastTraceback, errorClass));
             report.put("provider_http_status", safe(httpStatus));
             report.put("fallback_attempts", new JSONArray());
@@ -77,6 +95,28 @@ public final class DebugReport {
             report.put("redaction", "No cookies, tokens, authorization headers, request headers, or URL query parameters are collected.");
         } catch (Exception ignored) { }
         return report.toString();
+    }
+
+    private static JSONObject selectedFormat() {
+        JSONObject selected = new JSONObject();
+        try {
+            JSONObject source = new JSONObject(YtDlpMediaEngine.lastSelectedFormatDescriptorJson);
+            String[] keys = {"format_id", "container", "ext", "resolution", "quality", "height", "width",
+                "vcodec", "acodec", "codec", "media_type"};
+            for (String key : keys) {
+                if (source.has(key)) selected.put(key, safe(source.optString(key, "unknown")));
+            }
+        } catch (Exception ignored) { }
+        try { selected.put("format_id", safe(YtDlpMediaEngine.lastMatchedFormatId)); } catch (Exception ignored) { }
+        return selected;
+    }
+
+    private static String finalFileStatus(String outcome) {
+        String value = outcome == null ? "" : outcome.toLowerCase(Locale.US);
+        if (value.contains("cancel")) return "cancelled";
+        if (value.contains("success") || value.contains("saved")) return "saved";
+        if (value.contains("fail") || value.contains("error")) return "failed";
+        return "unknown";
     }
 
     private static String safe(String value) {
