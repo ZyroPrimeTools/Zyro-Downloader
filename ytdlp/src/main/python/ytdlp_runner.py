@@ -70,6 +70,9 @@ def normalize_ytdlp_options(options):
         opts["js_runtimes"] = normalized_js
     if opts.get("impersonate") not in (None, False, ""):
         opts["impersonate"] = to_impersonate_target(opts["impersonate"])
+    opts.setdefault("retries", 0)
+    opts.setdefault("fragment_retries", 0)
+    opts.setdefault("extractor_retries", 0)
     return opts
 
 
@@ -403,6 +406,13 @@ def _cli_to_opts(cli_flags):
                     if not name or not eq or not raw_value:
                         raise ValueError('Invalid extractor argument: ' + argument)
                     namespace_opts[name] = [raw_value]
+            elif key in ("retries", "fragment_retries", "extractor_retries"):
+                try:
+                    opts[key] = int(val)
+                except (TypeError, ValueError):
+                    raise ValueError("Retry options must be non-negative integers")
+                if opts[key] < 0:
+                    raise ValueError("Retry options must be non-negative integers")
             else:
                 opts[key] = val
             i += 2
