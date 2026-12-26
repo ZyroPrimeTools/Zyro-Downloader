@@ -206,6 +206,7 @@ def parse_snapchat(body, page_url):
     formats = []
     candidates = []
     raw_clean_candidates = set()
+    audio_candidates = []
     raw_id = ""
     original = html.unescape(body or "")
     decoded = original
@@ -224,7 +225,17 @@ def parse_snapchat(body, page_url):
                 if isinstance(value, str):
                     candidates.append(value)
                     raw_clean_candidates.add(value)
+            for key in ("audioUrl", "audio_url", "audioSrc", "audio_src"):
+                value = item.get(key)
+                if isinstance(value, str):
+                    audio_candidates.append(value)
+                elif isinstance(value, list):
+                    audio_candidates.extend(v for v in value if isinstance(v, str))
     for source in (original, decoded):
+        audio_candidates.extend(re.findall(
+            r"""(?is)["'](?:audioUrl|audio_url|audioSrc|audio_src)["']\\s*:\\s*["']([^"']+)""",
+            source,
+        ))
         for raw in re.findall(r"""(?is)["'](?:videoUrl|video_url)["']\s*:\s*["']([^"']+)""", source):
             candidates.append(raw)
             raw_clean_candidates.add(raw)
@@ -251,6 +262,20 @@ def parse_snapchat(body, page_url):
             if raw in raw_clean_candidates:
                 fmt["no_watermark"] = True
             formats.insert(0, fmt)
+    audio_seen = set()
+    for raw in audio_candidates:
+        u = _safe_url(raw, page_url)
+        if not u or u in audio_seen:
+            continue
+        audio_seen.add(u)
+        path_ext = urlparse(u).path.rsplit(".", 1)
+        ext = path_ext[-1].lower() if len(path_ext) == 2 else "m4a"
+        if ext not in {"m4a", "mp3", "aac", "ogg", "opus", "wav"}:
+            ext = "m4a"
+        audio = _format(u, "snapchat-audio-" + str(len(audio_seen)), ext,
+                        False, True, REFERERS["snapchat"])
+        audio["no_watermark"] = True
+        formats.append(audio)
     info = _info(title, formats, "snapchat_next_data")
     if info and raw_id:
         info["id"] = raw_id
@@ -321,10 +346,13 @@ def parse_threads(body, page_url):
             if u:
                 formats.append(_format(u, "threads-video-embedded", "mp4", False, False, REFERERS["threads"]))
             candidates = (item.get("image_versions2") or {}).get("candidates") or []
-            for i, v in enumerate(candidates):
-                u = _safe_url(v.get("url") or "", page_url)
+            image_values = [item.get("display_url"), item.get("image_url")]
+            image_values.extend(v.get("url") for v in candidates if isinstance(v, dict))
+            for i, raw_image in enumerate(image_values):
+                u = _safe_url(raw_image or "", page_url)
                 if u:
-                    formats.append(_format(u, "threads-image-" + str(i + 1), "jpg", True, False, REFERERS["threads"]))
+                    formats.append(_format(u, "threads-image-" + str(len(formats) + i + 1),
+                                           "jpg", True, False, REFERERS["threads"]))
     for meta in p.meta:
         key = (meta.get("property") or meta.get("name") or "").lower()
         raw = meta.get("content") or ""
@@ -485,7 +513,7 @@ def extract_provider_media(url,cookiefile=None):
         "instagram":("instagram.com",),
         "x":("x.com","twitter.com"),
     }.items() if any(host==d or host.endswith("."+d) for d in domains)),None)
-    if provider not in ("tiktok","facebook","snapchat","threads","instagram"): return None
+    if provider not in ("tiktok","facebook","snapchat","threads","instagram","x"): return None
     try:
         s=_session()
         headers={"User-Agent":UA,"Referer":REFERERS[provider]}

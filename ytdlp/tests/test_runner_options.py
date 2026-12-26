@@ -255,6 +255,57 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn('yt_dlp_version', sanitizer)
         self.assertIn('value = value.replace("__ZYRO_VERSION_"', sanitizer)
 
+    def test_retry_options_are_forced_to_manual_retry_only(self):
+        options = ytdlp_runner.normalize_ytdlp_options({
+            "retries": 5, "fragment_retries": 9, "extractor_retries": 3
+        })
+        self.assertEqual(options["retries"], 0)
+        self.assertEqual(options["fragment_retries"], 0)
+        self.assertEqual(options["extractor_retries"], 0)
+
+    def test_snapchat_next_flight_audio_and_raw_video_urls_are_extracted(self):
+        from provider_adapters import parse_snapchat
+        page = r'''<script>self.__next_f.push([1, "{\"videoUrl\":\"https://cf-st.sc-cdn.net/raw.mp4\",\"audioUrl\":\"https://cf-st.sc-cdn.net/audio.m4a\"}"]);</script>'''
+        info = parse_snapchat(page, "https://www.snapchat.com/spotlight/example")
+        self.assertTrue(info)
+        self.assertTrue(any(f["no_watermark"] and f["vcodec"] != "none" for f in info["formats"]))
+        audio = [f for f in info["formats"] if f["format_id"].startswith("snapchat-audio")]
+        self.assertEqual(len(audio), 1)
+        self.assertEqual(audio[0]["ext"], "m4a")
+        self.assertEqual(audio[0]["vcodec"], "none")
+
+    def test_x_public_syndication_fallback_is_reachable_without_cookies(self):
+        from unittest.mock import patch
+        import provider_adapters
+        expected = {"formats": [{"format_id": "x-video-1", "url": "https://video.twimg.com/video.mp4"}]}
+        with patch.object(provider_adapters, "_session", return_value=object()), \
+             patch.object(provider_adapters, "_x_syndication", return_value=expected) as syndication:
+            result = provider_adapters.extract_provider_media("https://x.com/user/status/123")
+        self.assertEqual(result, expected)
+        syndication.assert_called_once()
+
+    def test_threads_image_and_carousel_candidates_are_extracted(self):
+        from provider_adapters import parse_threads
+        page = (
+            '<script id="__NEXT_DATA__" type="application/json">'
+            '{"props":{"post":{"carousel_media":['
+            '{"image_versions2":{"candidates":[{"url":"https://cdn.threads.net/one.jpg"}]}},'
+            '{"display_url":"https://cdn.threads.net/two.jpg"}'
+            ']}}}</script>'
+        )
+        info = parse_threads(page, "https://www.threads.com/@user/post/1")
+        images = [f for f in info["formats"] if f["vcodec"] == "none"]
+        self.assertEqual(len(images), 2)
+
+    def test_retry_loop_marker_is_absent_from_download_workers(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        python = (root / "src/main/python/ytdlp_runner.py").read_text(encoding="utf-8")
+        service = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertNotIn("f.f.f.f", python.lower())
+        self.assertNotIn("f.f.f.f", service.lower())
+        self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", service)
+
     def test_microlink_response_rejects_non_https_and_missing_media(self):
         self.assertIsNone(ytdlp_runner._microlink_response_to_info({
             "status": "success", "data": {"video": {"url": "http://cdn.example/v.mp4"}}

@@ -87,9 +87,11 @@ def normalize_ytdlp_options(options):
         opts["js_runtimes"] = normalized_js
     if opts.get("impersonate") not in (None, False, ""):
         opts["impersonate"] = to_impersonate_target(opts["impersonate"])
-    opts.setdefault("retries", 0)
-    opts.setdefault("fragment_retries", 0)
-    opts.setdefault("extractor_retries", 0)
+    # Zyro exposes manual Retry in the queue; never let yt-dlp spin in an
+    # invisible automatic retry loop after a provider failure.
+    opts["retries"] = 0
+    opts["fragment_retries"] = 0
+    opts["extractor_retries"] = 0
     return opts
 
 
