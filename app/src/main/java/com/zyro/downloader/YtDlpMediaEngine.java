@@ -813,7 +813,7 @@ public final class YtDlpMediaEngine {
                 String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
                 File target = new File(root, safeBase + "." + output);
                 boolean sourceHasVideo = spec.optBoolean("sourceHasVideo", false);
-                if ("m4a".equals(output) && "m4a".equals(sourceExt) && !sourceHasVideo) {
+                if (output.equals(sourceExt) && !sourceHasVideo) {
                     moveOrCopy(source, target); // preserve original audio without a needless generation loss
                 } else {
                     transcodeAudio(source, target, output);
