@@ -42,7 +42,7 @@ jobs:
         run: |
           chmod +x run-tests.sh build-apk.sh gradlew
           ./run-tests.sh
-          python -m py_compile ytdlp/src/main/python/ytdlp_runner.py
+          python -m py_compile ytdlp/src/main/python/ytdlp_runner.py ytdlp/src/main/python/provider_adapters.py
           python -m unittest discover -s ytdlp/tests -v
 
       - name: Install FFmpeg for live media verification
@@ -100,6 +100,37 @@ jobs:
           print("Request handler diagnostics:", diagnostics.get("requested_request_handler"),
                 "->", diagnostics.get("actual_request_handler"))
           assert diagnostics.get("actual_request_handler") == "curl_cffi", diagnostics
+          PY
+
+      - name: Verify CurlCFFIRH metadata and media request selection for all platforms
+        if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+        run: |
+          python - <<'PY'
+          import sys
+          sys.path.insert(0, "ytdlp/src/main/python")
+          import ytdlp_runner
+          from yt_dlp.networking.impersonate import ImpersonateTarget
+          providers = {
+              "Snapchat": ("https://www.snapchat.com/spotlight/123", "https://cf-st.sc-cdn.net/video.mp4"),
+              "TikTok": ("https://www.tiktok.com/@user/video/1", "https://v16.tiktokcdn.com/video.mp4"),
+              "Instagram": ("https://www.instagram.com/p/abc/", "https://scontent.cdninstagram.com/video.mp4"),
+              "Facebook": ("https://www.facebook.com/watch/", "https://video.xx.fbcdn.net/video.mp4"),
+              "X": ("https://x.com/user/status/1", "https://video.twimg.com/video.mp4"),
+              "Threads": ("https://www.threads.net/@user/post/1", "https://cdn.threads.net/video.mp4"),
+              "YouTube": ("https://www.youtube.com/watch?v=abc", "https://rr1---sn.googlevideo.com/videoplayback"),
+          }
+          for provider, (metadata_url, media_url) in providers.items():
+              opts = ytdlp_runner.normalize_ytdlp_options({
+                  "quiet": True, "no_warnings": True,
+                  "http_headers": {"User-Agent": ytdlp_runner.DESKTOP_CHROME_UA},
+                  "impersonate": ImpersonateTarget.from_str("chrome-152"),
+              })
+              ytdlp_runner._apply_provider_impersonation(metadata_url, opts)
+              assert isinstance(opts["impersonate"], ImpersonateTarget)
+              assert opts["http_headers"]["User-Agent"] == ytdlp_runner.DESKTOP_CHROME_UA
+              assert ytdlp_runner._select_request_handler(metadata_url, opts) == "curl_cffi", provider + " metadata"
+              assert ytdlp_runner._select_request_handler(media_url, opts) == "curl_cffi", provider + " media"
+              print("CurlCFFIRH metadata + media PASS:", provider)
           PY
 
       - name: Live public-link smoke test for Facebook, Instagram, TikTok and X
