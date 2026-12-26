@@ -55,6 +55,9 @@ public final class YtDlpMediaEngine {
     public static volatile String lastHttpStatus = "unknown";
     public static volatile String lastErrorClass = "unknown";
     public static volatile String lastTraceback = "";
+        lastPythonDiagnosticsJson = "{}";
+    public static volatile String lastPythonDiagnosticsJson = "{}";
+    public static volatile String lastRequestedHandler = "curl_cffi";
     public static volatile String lastOutcome = "not captured";
     public static volatile String lastActiveHandler = "unknown";
     public static volatile String lastPythonVersion = "unknown";
@@ -1334,7 +1337,8 @@ public final class YtDlpMediaEngine {
                         String diagnostics = YtDlp.runtimeDiagnostics();
                         android.util.Log.i("ZyroYtDlpRuntime", diagnostics);
                         JSONObject runtime = new JSONObject(diagnostics);
-                        lastActiveHandler = runtime.optString("active_request_handler", "unknown");
+                        lastActiveHandler = runtime.optString("actual_request_handler", runtime.optString("active_request_handler", "unknown"));
+                        lastRequestedHandler = runtime.optString("requested_request_handler", "curl_cffi");
                         lastPythonVersion = runtime.optString("python_version", "unknown");
                         lastYtDlpVersion = runtime.optString("yt_dlp_version", "unknown");
                         lastCurlCffiVersion = runtime.optString("curl_cffi_version", "unknown");
@@ -1384,6 +1388,11 @@ public final class YtDlpMediaEngine {
             return result == null ? "" : result.toJava(String.class);
         } catch (Exception extractionError) {
             try {
+                PyObject pythonJson = runner.callAttr("last_error_diagnostics_json");
+                String diagnosticsJson = pythonJson == null ? "{}" : pythonJson.toJava(String.class);
+                if (diagnosticsJson != null && !diagnosticsJson.trim().isEmpty()) {
+                    lastPythonDiagnosticsJson = diagnosticsJson;
+                }
                 PyObject pythonTrace = runner.callAttr("last_error_traceback");
                 String sanitized = pythonTrace == null ? "" : pythonTrace.toJava(String.class);
                 if (sanitized != null && !sanitized.trim().isEmpty()) lastTraceback = sanitized;

@@ -41,7 +41,21 @@ public final class DebugReport {
             report.put("sanitized_url", sanitizeUrl(url));
             report.put("yt_dlp_version", safe(ytDlpVersion));
             report.put("curl_cffi_version", safe(curlCffiVersion));
+            report.put("requested_request_handler", safe(YtDlpMediaEngine.lastRequestedHandler));
+            report.put("actual_request_handler", safe(activeHandler));
             report.put("active_request_handler", safe(activeHandler));
+            report.put("provider_name", platform(url));
+            report.put("provider_http_status", safe(httpStatus));
+            report.put("fallback_attempts", new JSONArray());
+            try {
+                JSONObject pythonDiagnostics = new JSONObject(YtDlpMediaEngine.lastPythonDiagnosticsJson);
+                report.put("extraction_stage", pythonDiagnostics.optString("extraction_stage", "unknown"));
+                report.put("final_failure_reason", safe(pythonDiagnostics.optString("final_failure_reason", "")));
+                JSONArray pythonFrames = pythonDiagnostics.optJSONArray("python_traceback_frames");
+                report.put("python_traceback_frames", pythonFrames == null ? new JSONArray() : pythonFrames);
+            } catch (Exception ignored) {
+                report.put("python_traceback_frames", new JSONArray());
+            }
             report.put("python_version", safe(pythonVersion));
             report.put("js_runtime_status", safe(jsRuntimeStatus));
             report.put("format_count", formatCount < 0 ? "unknown" : formatCount);
