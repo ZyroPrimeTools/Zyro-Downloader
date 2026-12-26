@@ -62,7 +62,7 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
             result = p.extract_provider_media("https://short.example/SpaceX/status/123", provider_hint="x")
         self.assertIsNone(result)
         diag = p.last_provider_diagnostics()
-        self.assertEqual(diag["provider"], "x")
+        self.assertEqual(diag["provider"], "x_fxtwitter")
         self.assertEqual(diag["host"], "short.example")
         self.assertEqual(diag["http_status"], 403)
 

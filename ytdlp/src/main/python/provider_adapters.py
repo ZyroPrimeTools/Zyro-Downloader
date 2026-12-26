@@ -571,8 +571,10 @@ _LAST_PROVIDER_DIAGNOSTICS = {"provider": "unknown", "http_status": "unknown", "
 
 def _record_provider_response(response, provider):
     global _LAST_PROVIDER_DIAGNOSTICS
+    previous_host = _LAST_PROVIDER_DIAGNOSTICS.get("host", "")
     _LAST_PROVIDER_DIAGNOSTICS = {
         "provider": str(provider or "unknown"),
+        "host": previous_host,
         "http_status": int(getattr(response, "status_code", 0) or 0) or "unknown",
         "outcome": "http_" + str(getattr(response, "status_code", "unknown")),
         "error": "",
