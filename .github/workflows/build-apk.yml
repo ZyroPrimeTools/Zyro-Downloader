@@ -120,6 +120,35 @@ jobs:
           test -n "$APP_VERSION"
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Configure release signing (protected production key or v1.7.1 sideload identity)
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          values=("$RELEASE_KEYSTORE_BASE64" "$RELEASE_STORE_PASSWORD" "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD")
+          present=0
+          for value in "${values[@]}"; do [ -n "$value" ] && present=$((present + 1)); done
+          if [ "$present" -ne 0 ] && [ "$present" -ne 4 ]; then
+            echo "Production signing secrets are partially configured; refusing to build."
+            exit 1
+          fi
+          if [ "$present" -eq 4 ]; then
+            mkdir -p "$RUNNER_TEMP/zyro-signing"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/zyro-signing/release.jks"
+            test -s "$RUNNER_TEMP/zyro-signing/release.jks"
+            {
+              echo "ZYRO_RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/zyro-signing/release.jks"
+              echo "ZYRO_RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD"
+              echo "ZYRO_RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS"
+              echo "ZYRO_RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Production release signing selected."
+          else
+            echo "Using the v1.7.1-compatible sideload-only signing identity."
+          fi
       - name: Build release APK
         id: apk_build
         if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success'
