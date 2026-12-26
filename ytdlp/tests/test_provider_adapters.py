@@ -33,6 +33,13 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         body='<meta property="og:image" content="https://cf-st.sc-cdn.net/thumb.jpg"><script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{"rawSnapId":"abc","videoUrl":"https://cf-st.sc-cdn.net/v.mp4"}}}</script>'
         info=p.parse_snapchat(body,"https://www.snapchat.com/spotlight/abc")
         self.assertEqual(info["formats"][0]["ext"],"mp4")
+    def test_snapchat_next_flight_streamed_video_url(self):
+        body = r'<script>self.__next_f.push([1, "{\\"props\\":{\\"pageProps\\":{\\"rawSnapId\\":\\"snap-123\\",\\"videoUrl\\":\\"https://cf-st.sc-cdn.net/spotlight.mp4\\"}}}"])</script>'
+        info = p.parse_snapchat(body, "https://www.snapchat.com/spotlight/snap-123")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["formats"][0]["url"], "https://cf-st.sc-cdn.net/spotlight.mp4")
+        self.assertEqual(info["id"], "snap-123")
+
     def test_x_syndication_video_and_photo(self):
         info=p.parse_x_syndication({"text":"post","video":{"variants":[{"src":"https://video.twimg.com/v.mp4"}]},"photos":[{"url":"https://pbs.twimg.com/photo.jpg"}]})
         self.assertEqual(len(info["formats"]),2)

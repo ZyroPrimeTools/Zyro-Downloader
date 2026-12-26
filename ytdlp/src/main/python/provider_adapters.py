@@ -193,7 +193,9 @@ def parse_snapchat(body, page_url):
     title = "Snapchat Spotlight"
     formats = []
     candidates = []
-    for obj in _json_blobs(body or ""):
+    # Next.js streamed flight payloads encode JSON inside escaped strings.
+    streamed = (body or "").replace(r'\\"', '"').replace(r"\\u0026", "&")
+    for obj in _json_blobs(body or "") + _json_blobs(streamed):
         for item in _walk(obj):
             for key in ("videoUrl","video_url"):
                 if item.get(key): candidates.append(item[key])
