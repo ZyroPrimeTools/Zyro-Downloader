@@ -11,7 +11,7 @@ public final class Prefs {
     /** Sentinel for "no limit": every queued download may run at once. */
     public static final int LIMIT_UNLIMITED = -1;
     /** Highest numeric custom value accepted by the dialog. */
-    public static final int MAX_CUSTOM_LIMIT = 100;
+    public static final int MAX_CUSTOM_LIMIT = DownloadLimitPolicy.MAX_LIMIT;
 
     private final SharedPreferences sp;
 
