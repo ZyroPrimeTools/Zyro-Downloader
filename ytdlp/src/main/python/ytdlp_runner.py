@@ -4,6 +4,7 @@ Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 import importlib.metadata
 import json
 import platform
+import shutil
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlparse
 import yt_dlp
@@ -15,6 +16,7 @@ def runtime_diagnostics():
     """Return safe, non-secret runtime/package/impersonation diagnostics."""
     result = {
         "python_version": platform.python_version(),
+        "js_runtime": "unavailable",
         "yt_dlp_version": "",
         "curl_cffi_available": False,
         "curl_cffi_native_loaded": False,
@@ -25,6 +27,13 @@ def runtime_diagnostics():
         "curl_cffi_handler_registered": False,
         "active_request_handler": "urllib",
     }
+    try:
+        import quickjs  # noqa: F401
+        result["js_runtime"] = "quickjs"
+    except Exception:
+        available = [name for name in ("deno", "node", "qjs", "quickjs") if shutil.which(name)]
+        result["js_runtime"] = available[0] if available else "unavailable"
+
     try:
         from yt_dlp.version import __version__ as ytdlp_version
         result["yt_dlp_version"] = ytdlp_version
