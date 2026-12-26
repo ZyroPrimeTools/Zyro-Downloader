@@ -43,7 +43,6 @@ cp "$ARM64_APK" "$ARM64_OUT"
 "$BT/apksigner" verify --verbose --print-certs "$ARM64_OUT" | tee dist/apk-signature.txt
 grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" dist/apk-signature.txt || fail "APK v2 signature is missing."
 grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" dist/apk-signature.txt || fail "APK v3 signature is missing."
-"$BT/apksigner" verify --print-certs "$ARM64_OUT" | tee dist/apk-signature.txt
 BADGING="$("$BT/aapt" dump badging "$ARM64_OUT")"
 printf '%s\n' "$BADGING" | sed -n '1,8p'
 if printf '%s\n' "$BADGING" | grep -q "application-debuggable"; then
