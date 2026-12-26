@@ -668,5 +668,20 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("YtDlpMediaEngine.download(this, it.id, it.url, it.filename, it.extra", service)
         self.assertIn("result.length() <= 0", service)
 
+    def test_debug_report_dialog_has_preview_copy_save_share_and_visible_failure(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        report = (root / "app/src/main/java/com/zyro/downloader/DebugReport.java").read_text(encoding="utf-8")
+        self.assertIn('TextView preview = ui.text(this, report', main)
+        self.assertIn('new ScrollView(this)', main)
+        self.assertIn('"Copy JSON"', main)
+        self.assertIn('"Save JSON"', main)
+        self.assertIn('"Share Diagnostics"', main)
+        self.assertIn('Intent.ACTION_SEND', main)
+        self.assertIn('Intent.EXTRA_STREAM', main)
+        self.assertIn('Could not generate debug report:', main)
+        self.assertIn('throw new IllegalStateException("Debug report generation failed:', report)
+
 if __name__ == "__main__":
     unittest.main()

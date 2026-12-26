@@ -2535,7 +2535,7 @@ public class MainActivity extends Activity {
             String detail = error.getMessage();
             if (detail == null || detail.trim().isEmpty()) detail = error.toString();
             new AlertDialog.Builder(this).setTitle("Local Debug Report")
-                .setMessage("Could not generate debug report:\\n" + detail)
+                .setMessage("Could not generate debug report:\n" + detail)
                 .setPositiveButton("Close", null).show();
             return;
         }
@@ -2635,10 +2635,20 @@ public class MainActivity extends Activity {
 
     private void writeLocalDebugReport(String report) {
         try {
-            DebugReport.save(this, report);
-            String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
-                .format(new java.util.Date());
-            toast("Saved: Download/Zyro/logs/zyro-debug-" + stamp + ".json");
+            Uri savedUri = DebugReport.save(this, report);
+            String savedName = "zyro-debug-" + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                .format(new java.util.Date()) + ".json";
+            if (savedUri != null && "content".equals(savedUri.getScheme())) {
+                try (android.database.Cursor cursor = getContentResolver().query(savedUri,
+                        new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                    if (cursor != null && cursor.moveToFirst() && cursor.getString(0) != null) {
+                        savedName = cursor.getString(0);
+                    }
+                }
+                toast("Saved: Download/Zyro/logs/" + savedName);
+            } else {
+                toast("Saved: " + (savedUri == null ? savedName : savedUri.getPath()));
+            }
         } catch (Exception e) {
             toast("Could not save report: " + e.getClass().getSimpleName());
         }

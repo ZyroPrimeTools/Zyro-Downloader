@@ -151,7 +151,25 @@ public class DownloadService extends Service {
 
         // Promote immediately, before SQLite reads or queue setup, to satisfy the
         // Android foreground-service start deadline on API 26+.
-        startForeground(FG_ID, buildStartupNotification());
+        try {
+            Notification startup = buildStartupNotification();
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(FG_ID, startup, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
+            } else {
+                startForeground(FG_ID, startup);
+            }
+        } catch (RuntimeException error) {
+            Db db = Db.get(this);
+            Db.Item failed = db.getItem(id);
+            if (failed != null) {
+                failed.status = Db.FAILED;
+                failed.error = "Android could not promote the download service to foreground: "
+                    + (error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+                db.update(failed);
+            }
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         foregroundId = id;
         Db.Item it = Db.get(this).getItem(id);
         if (it == null) { stopForeground(true); stopSelf(); return START_NOT_STICKY; }
