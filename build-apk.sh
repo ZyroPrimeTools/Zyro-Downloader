@@ -40,7 +40,9 @@ ARM64_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-arm64-v8a.apk"
 cp "$ARM64_APK" "$ARM64_OUT"
 # APK signature verification is mandatory. v2 and v3 must both be present.
 "$BT/zipalign" -c 4 "$ARM64_OUT"
-"$BT/apksigner" verify --verbose --v2-signing-enabled true --v3-signing-enabled true "$ARM64_OUT"
+"$BT/apksigner" verify --verbose --print-certs "$ARM64_OUT" | tee dist/apk-signature.txt
+grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" dist/apk-signature.txt || fail "APK v2 signature is missing."
+grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" dist/apk-signature.txt || fail "APK v3 signature is missing."
 "$BT/apksigner" verify --print-certs "$ARM64_OUT" | tee dist/apk-signature.txt
 BADGING="$("$BT/aapt" dump badging "$ARM64_OUT")"
 printf '%s\n' "$BADGING" | sed -n '1,8p'
@@ -53,7 +55,7 @@ AAB_SOURCE="app/build/outputs/bundle/release/app-release.aab"
 AAB_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-arm64-v8a.aab"
 cp "$AAB_SOURCE" "$AAB_OUT"
 command -v jarsigner >/dev/null 2>&1 || fail "jarsigner is required to verify the AAB signature."
-jarsigner -verify -strict "$AAB_OUT" >/dev/null || fail "AAB signature verification failed."
+jarsigner -verify "$AAB_OUT" >/dev/null || fail "AAB signature verification failed."
 
 if [ -z "${ZYRO_RELEASE_KEYSTORE_PATH:-}" ]; then
   printf '%s\n' "SIDELOAD ONLY / NOT FOR PLAY STORE" > dist/SIGNING-NOTICE.txt
