@@ -30,7 +30,7 @@ public final class Ui {
             muted = Color.parseColor("#9DB4A9");
             accent = Color.parseColor("#00875A");
             accentDeep = Color.parseColor("#007A4D");
-            onAccent = Color.parseColor("#04120C");
+            onAccent = Color.parseColor("#B7EAD0");
             liquidTop = Color.parseColor("#007A4D");
             liquidBottom = Color.parseColor("#00875A");
             border = Color.parseColor("#1E3A2E");
@@ -43,7 +43,7 @@ public final class Ui {
             muted = Color.parseColor("#5C7267");
             accent = Color.parseColor("#00875A");
             accentDeep = Color.parseColor("#047857");
-            onAccent = Color.parseColor("#FFFFFF");
+            onAccent = Color.parseColor("#007A4D");
             liquidTop = Color.parseColor("#007A4D");
             liquidBottom = Color.parseColor("#00875A");
             border = Color.parseColor("#D9E8DF");
@@ -72,11 +72,10 @@ public final class Ui {
         return g;
     }
 
+    /** Selected/secondary emphasis uses a soft-mint tonal surface; the primary CTA stays emerald. */
     public GradientDrawable accentBg(Context c) {
-        GradientDrawable g = new GradientDrawable(
-            GradientDrawable.Orientation.LEFT_RIGHT,
-            new int[]{accentDeep, accentDeep});
-        g.setCornerRadius(dp(c, 14));
+        GradientDrawable g = rounded(surface2, 14, c);
+        g.setStroke(dp(c, 1), border);
         return g;
     }
 
