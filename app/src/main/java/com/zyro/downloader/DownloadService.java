@@ -812,6 +812,8 @@ public class DownloadService extends Service {
         Control c = CURRENT.get();
         if (c != null) c.retryable = retryable;
         it.status = Db.FAILED;
+        YtDlpMediaEngine.lastFileStatus = "failed";
+        YtDlpMediaEngine.lastFileExists = false;
         it.error = message;
         it.speed = 0;
         Db.get(this).update(it);
@@ -843,6 +845,7 @@ public class DownloadService extends Service {
             if (shown != null && !shown.isEmpty()) it.filename = shown;
             partial.delete();
             it.uri = custom.toString();
+            recordFinalFile(custom, it.filename, "Custom folder");
             it.status = Db.COMPLETED;
             it.downloaded = it.total;
             it.speed = 0;
@@ -891,6 +894,7 @@ public class DownloadService extends Service {
 
         it.filename = finalName;
         it.uri = uri.toString();
+        recordFinalFile(uri, finalName, folder);
         it.status = Db.COMPLETED;
         it.downloaded = it.total;
         it.speed = 0;
@@ -900,6 +904,30 @@ public class DownloadService extends Service {
             : note;
         Db.get(this).update(it);
         alert(it, "Download complete", finalName);
+    }
+
+    private void recordFinalFile(Uri uri, String fallbackName, String fallbackFolder) {
+        YtDlpMediaEngine.lastFileStatus = "saved";
+        YtDlpMediaEngine.lastOutputFilename = fallbackName == null ? "unknown" : fallbackName;
+        YtDlpMediaEngine.lastSaveLocation = fallbackFolder == null ? "unknown" : fallbackFolder;
+        YtDlpMediaEngine.lastFileExists = false;
+        YtDlpMediaEngine.lastFileSize = 0;
+        try (android.database.Cursor cursor = getContentResolver().query(uri,
+                new String[]{MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+                    MediaStore.MediaColumns.RELATIVE_PATH}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String name = cursor.getString(0);
+                if (name != null && !name.isEmpty()) YtDlpMediaEngine.lastOutputFilename = name;
+                YtDlpMediaEngine.lastFileSize = cursor.getLong(1);
+                String path = cursor.getString(2);
+                if (path != null && !path.isEmpty()) YtDlpMediaEngine.lastSaveLocation = path.replaceAll("/$", "");
+                YtDlpMediaEngine.lastFileExists = YtDlpMediaEngine.lastFileSize > 0;
+            }
+        } catch (Exception ignored) { }
+        int dot = YtDlpMediaEngine.lastOutputFilename.lastIndexOf('.');
+        YtDlpMediaEngine.lastOutputExtension = dot >= 0
+            ? YtDlpMediaEngine.lastOutputFilename.substring(dot).toLowerCase(Locale.US) : "unknown";
+        YtDlpMediaEngine.lastBytesWritten = YtDlpMediaEngine.lastFileSize;
     }
 
     private boolean isOnWifi() {
