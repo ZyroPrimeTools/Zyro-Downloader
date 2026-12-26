@@ -103,6 +103,7 @@ public final class YtDlpMediaEngine {
 
     public static final class AudioOption {
         public String formatId = "";
+        public String directUrl = "";
         public String ext = "";
         public String label = "";
         public String extractorProfile = "";
@@ -539,8 +540,7 @@ public final class YtDlpMediaEngine {
                 FormatRow row = new FormatRow();
                 row.id = id;
                 String fallbackType = root.optString("_zyro_fallback", "");
-                row.directUrl = ("curl_cffi_open_graph_video".equals(fallbackType) || "tikwm_api".equals(fallbackType))
-                    ? f.optString("url", "") : "";
+                row.directUrl = !fallbackType.isEmpty() ? f.optString("url", "") : "";
                 row.ext = ext.isEmpty() ? "mp4" : ext;
                 row.extractorProfile = root.optString("_zyro_extractor_profile", "");
                 row.video = video;
@@ -627,6 +627,7 @@ public final class YtDlpMediaEngine {
             FormatRow row = audioRows.get(i);
             AudioOption option = new AudioOption();
             option.formatId = row.id;
+            option.directUrl = row.directUrl;
             option.ext = row.ext;
             option.bitrate = row.abr > 0 ? row.abr : row.tbr;
             option.durationSeconds = row.durationSeconds;
@@ -739,6 +740,7 @@ public final class YtDlpMediaEngine {
         try {
             json.put("mode", "audio");
             json.put("formatId", option.formatId);
+            json.put("directUrl", option.directUrl == null ? "" : option.directUrl);
             json.put("output", normalizeAudioFormat(outputFormat));
             json.put("sourceExt", option.ext);
             json.put("sourceHasVideo", option.sourceHasVideo);
@@ -913,7 +915,7 @@ public final class YtDlpMediaEngine {
             String metadata = extractMetadataJson(context, pageUrl, true);
             JSONObject root = lastJsonObject(metadata);
             String fallbackType = root == null ? "" : root.optString("_zyro_fallback", "");
-            if (root != null && "curl_cffi_open_graph_video".equals(fallbackType)) {
+            if (root != null && !fallbackType.isEmpty()) {
                 JSONArray formats = root.optJSONArray("formats");
                 JSONObject selected = null;
                 if (formats != null) {

@@ -817,29 +817,44 @@ def _open_graph_media_fallback(url, opts):
         return None
 
 def download_direct_media(media_url, output_path, page_url, cookiefile=None):
-    """Download a page-derived OG media URL using the same Chrome curl_cffi transport."""
-    from curl_cffi import requests as curl_requests
+    """Download a refreshed provider URL through yt-dlp's CurlCFFIRH RequestDirector."""
+    from yt_dlp.networking import Request
     headers = {
         "User-Agent": DESKTOP_CHROME_UA,
         "Accept": "*/*",
         "Accept-Language": "en-US,en;q=0.9",
         "Referer": str(page_url),
     }
-    response = curl_requests.get(
-        str(media_url), headers=headers, cookies=_load_netscape_cookies(cookiefile, str(media_url)),
-        impersonate=DEFAULT_IMPERSONATE_TARGET, timeout=45, allow_redirects=True, stream=True)
-    if response.status_code < 200 or response.status_code >= 300:
-        raise RuntimeError("Direct media HTTP error " + str(response.status_code))
-    content_type = (response.headers.get("content-type") or "").lower()
-    if "text/html" in content_type:
-        raise RuntimeError("Direct media endpoint returned HTML instead of media bytes")
+    options = normalize_ytdlp_options({
+        "quiet": True, "no_warnings": True, "http_headers": headers,
+        "impersonate": DEFAULT_IMPERSONATE_TARGET,
+        "cookiefile": cookiefile if cookiefile else None,
+        "retries": 0, "fragment_retries": 0, "extractor_retries": 0,
+    })
+    target = options.get("impersonate")
+    request = Request(str(media_url), headers=headers, extensions={"impersonate": target})
+    selected_handler = _select_request_handler(str(media_url), options)
+    if selected_handler != "curl_cffi":
+        raise RuntimeError("Required media request handler unavailable: " + str(selected_handler))
     total = 0
-    with open(output_path, "wb") as output:
-        for chunk in response.iter_content(chunk_size=1024 * 256):
-            if not chunk:
-                continue
-            output.write(chunk)
-            total += len(chunk)
+    with _youtube_dl(options) as ydl:
+        response = ydl.urlopen(request)
+        status = getattr(response, "status", 0)
+        if status < 200 or status >= 300:
+            raise RuntimeError("Direct media HTTP error " + str(status))
+        content_type = (response.headers.get("content-type") or "").lower()
+        if "text/html" in content_type:
+            raise RuntimeError("Direct media endpoint returned HTML instead of media bytes")
+        try:
+            with open(output_path, "wb") as output:
+                while True:
+                    chunk = response.read(1024 * 256)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+                    total += len(chunk)
+        finally:
+            response.close()
     if total <= 0:
         raise RuntimeError("Direct media endpoint returned an empty file")
     return total
