@@ -54,6 +54,7 @@ public final class YtDlpMediaEngine {
     public static volatile String lastDuration = "unknown";
     public static volatile String lastHttpStatus = "unknown";
     public static volatile String lastErrorClass = "unknown";
+    public static volatile String lastTraceback = "";
     public static volatile String lastOutcome = "not captured";
     public static volatile String lastActiveHandler = "unknown";
     public static volatile String lastPythonVersion = "unknown";
@@ -310,6 +311,7 @@ public final class YtDlpMediaEngine {
             return info;
         } catch (Exception e) {
             lastErrorClass = e.getClass().getSimpleName();
+            lastTraceback = android.util.Log.getStackTraceString(e);
             lastHttpStatus = httpStatusFrom(e.getMessage());
             lastOutcome = "metadata_failed";
             addImageOnlyFallback(url, UrlNormalizer.normalizeForExtractor(url), new JSONObject(), info.images);
@@ -845,6 +847,7 @@ public final class YtDlpMediaEngine {
             return requireOutput(target);
         } catch (Exception e) {
             lastErrorClass = e.getClass().getSimpleName();
+            lastTraceback = android.util.Log.getStackTraceString(e);
             if (e instanceof DownloadFailure && ((DownloadFailure) e).debug != null
                     && !((DownloadFailure) e).debug.httpStatus.isEmpty()) {
                 lastHttpStatus = ((DownloadFailure) e).debug.httpStatus;
