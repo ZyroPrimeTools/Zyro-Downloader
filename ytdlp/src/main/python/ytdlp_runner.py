@@ -164,7 +164,7 @@ def _apply_youtube_client_fallbacks(url, opts):
     extractor_args = dict(opts.get("extractor_args") or {})
     youtube_args = dict(extractor_args.get("youtube") or {})
     # Keep Android SDK-less excluded; web_safari and iOS are alternate player APIs.
-    youtube_args["player_client"] = ["default", "-android_sdkless", "web_safari", "ios"]
+    youtube_args["player_client"] = ["default", "-android_sdkless", "android_vr", "web_safari", "ios"]
     extractor_args["youtube"] = youtube_args
     opts["extractor_args"] = extractor_args
 
@@ -451,6 +451,10 @@ def execute_debug(url, output_template, cli_flags,
     """
     opts = normalize_ytdlp_options(_cli_to_opts(cli_flags or []))
     _apply_provider_impersonation(url, opts)
+    _apply_youtube_client_fallbacks(url, opts)
+    opts["retries"] = 0
+    opts["fragment_retries"] = 0
+    opts["extractor_retries"] = 0
     if output_template:
         opts['outtmpl'] = output_template
     if log_callback is not None:
@@ -514,6 +518,16 @@ def _apply_provider_impersonation(url, opts):
             headers["Origin"] = "https://www.instagram.com"
         elif any(domain in host for domain in ("youtube.com", "youtu.be", "googlevideo.com")):
             headers.setdefault("Referer", "https://www.youtube.com/")
+        elif "tiktok.com" in host:
+            headers.setdefault("Referer", "https://www.tiktok.com/")
+        elif "facebook.com" in host or "fb.watch" in host:
+            headers.setdefault("Referer", "https://www.facebook.com/")
+        elif "threads" in host:
+            headers.setdefault("Referer", "https://www.threads.com/")
+        elif "snapchat.com" in host:
+            headers.setdefault("Referer", "https://www.snapchat.com/")
+        elif "x.com" in host or "twitter.com" in host:
+            headers.setdefault("Referer", "https://x.com/")
         opts["http_headers"] = headers
         print(
             "ZYRO_IMPERSONATION active_request_handler=curl_cffi "
