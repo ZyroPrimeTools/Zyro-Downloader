@@ -1180,7 +1180,7 @@ public class MainActivity extends Activity {
             if (tab == TAB_VIDEO && !info.videos.isEmpty()) {
                 YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
                 String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
                 download.setText("Download Video · " + quality + " · " + size);
             } else if (tab == TAB_AUDIO && !info.audios.isEmpty()) {
                 YtDlpMediaEngine.AudioOption chosen = info.audios.get(selectedAudio[0]);
@@ -1249,7 +1249,7 @@ public class MainActivity extends Activity {
         textColumn.addView(ui.spacer(this, 2));
         textColumn.addView(ui.text(this, note, 11, ui.muted, false));
         row.addView(textColumn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        String sizeText = size > 0 ? LinkLogic.formatSize(size) : "Size varies";
+        String sizeText = size > 0 ? "~" + LinkLogic.formatSize(size) : "Size unavailable";
         row.addView(ui.text(this, sizeText, 12, selected ? ui.accent : ui.muted, true));
         row.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = ui.matchWrap();
