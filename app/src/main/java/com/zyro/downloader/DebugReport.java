@@ -117,9 +117,8 @@ public final class DebugReport {
             resolver.update(uri, values, null, null);
             return uri;
         }
-        File base = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-        if (base == null) throw new IllegalStateException("External app storage is unavailable.");
-        File dir = new File(new File(base, "Zyro"), "logs");
+        File downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+        File dir = new File(new File(downloads, "Zyro"), "logs");
         if (!dir.exists() && !dir.mkdirs()) throw new IllegalStateException("Could not create private logs folder.");
         File file = new File(dir, name);
         try (FileOutputStream out = new FileOutputStream(file)) {
