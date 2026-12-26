@@ -152,6 +152,9 @@ def parse_savett(payload):
     if info: info["title"] = title if title != "TikTok media" else info["title"]
     return info
 
+def parse_musicdown(body):
+    return parse_html_links(body, "https://musicaldown.com/download", "musicdown_html", REFERERS["tiktok"])
+
 def parse_fdown(body):
     return parse_html_links(body, "https://fdown.net/download.php", "fdown_html", REFERERS["facebook"])
 
@@ -222,14 +225,43 @@ def parse_x_syndication(payload):
             u=_safe_url(var.get("src") or var.get("url") or "")
             if u: formats.append(_format(u,"x-video-"+str(i+1),"mp4",False,False,REFERERS["x"]))
     photos=payload.get("photos") or []
+    media_details=payload.get("mediaDetails") or (payload.get("extended_entities") or {}).get("media") or []
+    for item in media_details:
+        video_info=item.get("video_info") or {}
+        for index, variant in enumerate(video_info.get("variants") or []):
+            u=_safe_url(variant.get("url") or "")
+            if u: formats.append(_format(u,"x-video-"+str(index+1),"mp4",False,False,REFERERS["x"]))
+        photo_url=item.get("media_url_https") or item.get("media_url")
+        if photo_url:
+            u=_safe_url(photo_url)
+            if u: formats.append(_format(u,"x-photo-"+str(len(formats)+1),"jpg",True,False,REFERERS["x"]))
     for i,item in enumerate(photos):
         u=_safe_url(item.get("url") or item.get("src") or "")
         if u: formats.append(_format(u,"x-photo-"+str(i+1),"jpg",True,False,REFERERS["x"]))
     if not formats:
         card=payload.get("card") or {}
         for index, item in enumerate(_walk(card)):
-            u=_safe_url(item.get("image_value") or item.get("media_url_https") or "")
+            raw=item.get("image_value") or item.get("media_url_https") or ""
+            if isinstance(raw,str) and raw.startswith("{"):
+                try:
+                    raw=json.loads(raw).get("url") or json.loads(raw).get("media_url_https") or ""
+                except Exception: pass
+            u=_safe_url(raw)
             if u: formats.append(_format(u,"x-card-image-"+str(index+1),"jpg",True,False,REFERERS["x"]))
+        for item in _walk(card):
+            raw=item.get("unified_card") or item.get("unified_card_value")
+            if isinstance(raw,str):
+                try: raw=json.loads(raw)
+                except Exception: continue
+            if isinstance(raw,dict):
+                for media in (raw.get("media_entities") or {}).values() if isinstance(raw.get("media_entities"),dict) else (raw.get("media_entities") or []):
+                    if not isinstance(media,dict): continue
+                    for variant in (media.get("video_info") or {}).get("variants") or []:
+                        u=_safe_url(variant.get("url") or "")
+                        if u: formats.append(_format(u,"x-unified-video-"+str(len(formats)+1),"mp4",False,False,REFERERS["x"]))
+                    raw_image=media.get("media_url_https") or media.get("url")
+                    u=_safe_url(raw_image or "")
+                    if u: formats.append(_format(u,"x-unified-image-"+str(len(formats)+1),"jpg",True,False,REFERERS["x"]))
     return _info(payload.get("text") or payload.get("full_text") or "X post",formats,"x_syndication")
 
 def parse_threads(body, page_url):
@@ -266,6 +298,28 @@ def parse_instagram(body, page_url):
     ordered=sorted(unique.values(),key=lambda x: 0 if x["format_id"]=="instagram-progressive" else 1)
     return _info("Instagram media",ordered,"instagram_fresh_page")
 
+def _tweet_id(url):
+    m=re.search(r'/(?:status|statuses)/(\d+)',str(url))
+    return m.group(1) if m else ""
+
+def _x_syndication(session,url):
+    tweet_id=_tweet_id(url)
+    if not tweet_id: return None
+    try:
+        from yt_dlp.extractor.twitter import TwitterBaseIE
+        token=TwitterBaseIE(None)._generate_syndication_token(tweet_id)
+        response=session.get("https://cdn.syndication.twimg.com/tweet-result",
+            params={"id":tweet_id,"token":token},
+            headers={"User-Agent":UA,"Referer":REFERERS["x"],"Accept":"application/json"},
+            timeout=20)
+        if response.status_code==403:
+            raise RuntimeError("AUTH_REQUIRED_OR_SESSION_REJECTED")
+        if response.status_code!=200: return None
+        return parse_x_syndication(response.json())
+    except Exception as exc:
+        if "AUTH_REQUIRED_OR_SESSION_REJECTED" in str(exc): raise
+        return None
+
 def _session():
     from curl_cffi import requests
     return requests.Session(impersonate="chrome-152")
@@ -287,7 +341,7 @@ def extract_provider_media(url,cookiefile=None):
         "facebook":("facebook.com","fb.watch"),
         "snapchat":("snapchat.com","shortt.snapchat.com"),
         "threads":("threads.net","threads.com"),
-        "instagram":("instagram.com",),
+        "instagram":("instagram.com",),\n        "x":("x.com","twitter.com"),
     }.items() if any(host==d or host.endswith("."+d) for d in domains)),None)
     if provider not in ("tiktok","facebook","snapchat","threads","instagram"): return None
     try:
@@ -308,6 +362,18 @@ def extract_provider_media(url,cookiefile=None):
                 _request_page(s,"https://snaptik.app/en3","https://snaptik.app/")
                 r=s.post("https://snaptik.app/abc2.php",data={"url":str(url)},headers=dict(headers,**{"Referer":"https://snaptik.app/","Origin":"https://snaptik.app"}),timeout=25)
                 parsed=parse_snaptik(r.text)
+                if parsed:return parsed
+            except Exception: pass
+            # MusicalDown uses a server-rendered hidden-field form rather than ajaxSearch.
+            try:
+                page=_request_page(s,"https://musicaldown.com/en","https://musicaldown.com/en")
+                form=_HTML(); form.feed(page.text)
+                fields={}
+                for item in form.inputs:
+                    name=item.get("name")
+                    if name: fields[name]=str(url) if item.get("id")=="link_url" else item.get("value","")
+                r=s.post("https://musicaldown.com/download",data=fields,headers={"User-Agent":UA,"Referer":"https://musicaldown.com/en","Origin":"https://musicaldown.com"},timeout=25,allow_redirects=True)
+                parsed=parse_musicdown(r.text)
                 if parsed:return parsed
             except Exception: pass
             for root in ("https://savett.cc/en1/","https://savett.cc/en/"):
@@ -348,6 +414,10 @@ def extract_provider_media(url,cookiefile=None):
             parsed=parse_snapchat(r.text,page_url)
             if parsed:return parsed
             if r.status_code==403: raise RuntimeError("Snapchat HTTP 403")
+        elif provider=="x":
+            if not cookiefile:
+                parsed=_x_syndication(s,str(url))
+                if parsed:return parsed
         elif provider=="threads":
             r=_request_page(s,str(url),REFERERS["threads"])
             parsed=parse_threads(r.text,r.url)

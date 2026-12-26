@@ -33,6 +33,13 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
     def test_x_syndication_video_and_photo(self):
         info=p.parse_x_syndication({"text":"post","video":{"variants":[{"src":"https://video.twimg.com/v.mp4"}]},"photos":[{"url":"https://pbs.twimg.com/photo.jpg"}]})
         self.assertEqual(len(info["formats"]),2)
+    def test_x_syndication_media_details_and_unified_card(self):
+        payload={"text":"post","mediaDetails":[{"media_url_https":"https://pbs.twimg.com/photo.jpg","video_info":{"variants":[{"url":"https://video.twimg.com/v.mp4"}]}}]}
+        info=p.parse_x_syndication(payload)
+        self.assertEqual(len(info["formats"]),2)
+    def test_musicdown_hidden_form_fields_and_links(self):
+        info=p.parse_musicdown('<a href="https://tikcdn.io/ssstik/hd.mp4">HD MP4</a><a href="https://tikcdn.io/ssstik/audio.mp3">MP3</a>')
+        self.assertEqual(len(info["formats"]),2)
     def test_threads_embedded_json_and_carousel(self):
         body='<script id="__NEXT_DATA__" type="application/json">{"props":{"post":{"video_versions":[{"url":"https://cdn.threads.net/v.mp4"}],"image_versions2":{"candidates":[{"url":"https://cdn.threads.net/a.jpg"},{"url":"https://cdn.threads.net/b.jpg"}]}}}}</script>'
         info=p.parse_threads(body,"https://www.threads.net/@u/post/1")
