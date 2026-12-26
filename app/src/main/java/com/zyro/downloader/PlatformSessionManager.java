@@ -11,6 +11,7 @@ import android.webkit.CookieManager;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebChromeClient;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -110,6 +111,23 @@ public final class PlatformSessionManager {
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         if (Build.VERSION.SDK_INT >= 21) cookies.setAcceptThirdPartyCookies(web, true);
+        LinearLayout navigation = new LinearLayout(activity);
+        navigation.setOrientation(LinearLayout.HORIZONTAL);
+        Button back = new Button(activity);
+        back.setText("Back");
+        Button forward = new Button(activity);
+        forward.setText("Forward");
+        Button reload = new Button(activity);
+        reload.setText("Reload");
+        Button close = new Button(activity);
+        close.setText("Close");
+        for (Button control : new Button[]{back, forward, reload, close}) {
+            control.setTextSize(11);
+            control.setMinHeight(Ui.dp(activity, 38));
+            control.setPadding(Ui.dp(activity, 2), 0, Ui.dp(activity, 2), 0);
+            navigation.addView(control, new LinearLayout.LayoutParams(0, Ui.dp(activity, 40), 1f));
+        }
+        root.addView(navigation, new LinearLayout.LayoutParams(-1, Ui.dp(activity, 42)));
         root.addView(web, new LinearLayout.LayoutParams(-1, Ui.dp(activity, 440)));
 
         AlertDialog dialog = new AlertDialog.Builder(activity)
@@ -119,8 +137,26 @@ public final class PlatformSessionManager {
             .setPositiveButton("Save session", null)
             .create();
 
+        back.setOnClickListener(v -> { if (web.canGoBack()) web.goBack(); });
+        forward.setOnClickListener(v -> { if (web.canGoForward()) web.goForward(); });
+        reload.setOnClickListener(v -> web.reload());
+        close.setOnClickListener(v -> dialog.dismiss());
+        back.setEnabled(false);
+        forward.setEnabled(false);
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public void onProgressChanged(WebView view, int progress) {
+                if (progress < 100) status.setText("Loading sign-in page… " + progress + "%");
+            }
+        });
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                status.setText("Loading sign-in page…");
+                back.setEnabled(view.canGoBack());
+                forward.setEnabled(view.canGoForward());
+            }
             @Override public void onPageFinished(WebView view, String url) {
+                back.setEnabled(view.canGoBack());
+                forward.setEnabled(view.canGoForward());
                 try {
                     cookies.flush();
                     if (capture(activity, provider, view.getSettings().getUserAgentString(), true)) {
