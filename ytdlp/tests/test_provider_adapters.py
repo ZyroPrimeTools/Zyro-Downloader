@@ -14,7 +14,7 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertEqual(len(info["formats"]),3)
         self.assertEqual(info["formats"][-1]["format_id"],"ssstik-slide-2")
     def test_dean_edwards_packer_unpacks_link_html_without_eval(self):
-        packed = "eval(function(p,a,c,k,e,d){return p;}('0',62,1,'<a href=\\"https://snaptik.app/get?id=1\\">MP4</a>'.split('|'),0,{}))"
+        packed = """eval(function(p,a,c,k,e,d){return p;}('0',62,1,'<a href="https://snaptik.app/get?id=1">MP4</a>'.split('|'),0,{}))"""
         self.assertIn("snaptik.app/get", p.unpack_dean_edwards(packed))
     def test_snaptik_packed_response_fallback_html(self):
         body='<a href="https://snaptik.app/get?id=abc">Download MP4</a><a href="https://tikcdn.io/ssstik/audio.mp3">Download Audio</a>'
