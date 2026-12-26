@@ -2252,41 +2252,15 @@ public class MainActivity extends Activity {
                 limitRow.addView(b, new LinearLayout.LayoutParams(0, dp(36), 1f));
                 if (i < end - 1) limitRow.addView(gap(8));
             }
-            if (rowIndex == 1) {
-                boolean unlimitedSel = selectedLimit == Prefs.LIMIT_UNLIMITED;
-                Button unlimited = unlimitedSel
-                    ? ui.primaryButton(this, "Unlimited")
-                    : ui.ghostButton(this, "Unlimited");
-                unlimited.setTextSize(12);
-                unlimited.setMinWidth(0); unlimited.setMinimumWidth(0);
-                unlimited.setMinHeight(dp(36)); unlimited.setMinimumHeight(dp(36));
-                unlimited.setPadding(dp(6), dp(2), dp(6), dp(2));
-                unlimited.setOnClickListener(v -> {
-                    prefs.setUnlimited(true);
-                    show(SETTINGS);
-                    toast("Unlimited simultaneous downloads enabled.");
-                });
-                limitRow.addView(unlimited, new LinearLayout.LayoutParams(0, dp(36), 1f));
-                limitRow.addView(gap(8));
-                Button custom = ui.ghostButton(this, "Custom");
-                custom.setTextSize(12);
-                custom.setMinWidth(0); custom.setMinimumWidth(0);
-                custom.setMinHeight(dp(36)); custom.setMinimumHeight(dp(36));
-                custom.setPadding(dp(6), dp(2), dp(6), dp(2));
-                custom.setOnClickListener(v -> chooseCustomConcurrency());
-                limitRow.addView(custom, new LinearLayout.LayoutParams(0, dp(36), 1f));
-            }
             downloads.addView(limitRow);
             if (rowIndex == 0) downloads.addView(ui.spacer(this, 7));
         }
         downloads.addView(ui.spacer(this, 6));
         downloads.addView(ui.text(this,
-            prefs.isUnlimited()
-                ? "Limit: Unlimited — all queued downloads can run at once."
-                : "Limit: " + prefs.concurrentLimitLabel() + " simultaneous download(s).",
+            "Limit: " + prefs.concurrentLimitLabel() + " simultaneous download(s).",
             12, ui.muted, false));
         downloads.addView(ui.spacer(this, 10));
-        downloads.addView(ui.text(this, "Up to 3 automatic retries", 12, ui.muted, false));
+        downloads.addView(ui.text(this, "Manual retry only — failed downloads do not restart automatically", 12, ui.muted, false));
         downloads.addView(ui.spacer(this, 12));
         downloads.addView(switchRow("Wi-Fi only", "Wait for Wi-Fi before downloading",
             prefs.wifiOnly(), v -> prefs.setWifiOnly(v)));
@@ -2424,7 +2398,7 @@ public class MainActivity extends Activity {
         about.addView(ui.spacer(this, 6));
         about.addView(ui.text(this,
             "Zyro Downloader\nVersion " + versionName() + "\nEverything. One Tap.\n\n"
-                + "Dev : Zahid Ali Achakzai\n\n"
+                + "Z - A - K\n\n"
                 + "Free to use. No login. No subscription.",
             14, ui.muted, false));
         about.addView(ui.spacer(this, 12));
@@ -2587,9 +2561,9 @@ public class MainActivity extends Activity {
     private void chooseCustomConcurrency() {
         EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        input.setHint("1–100, or type: unlimited");
-        input.setText(prefs.isUnlimited() ? "unlimited" : String.valueOf(prefs.concurrentLimit()));
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);
+        input.setHint("Enter a number from 1 to 100");
+        input.setText(String.valueOf(prefs.concurrentLimit()));
         input.setSelectAllOnFocus(true);
         int pad = dp(18);
         input.setPadding(pad, dp(10), pad, dp(10));
@@ -2600,19 +2574,10 @@ public class MainActivity extends Activity {
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save", (dialog, which) -> {
                 String raw = input.getText() == null ? "" : input.getText().toString().trim();
-                String lowered = raw.toLowerCase(java.util.Locale.US);
-                if (lowered.equals("unlimited") || lowered.equals("no limit")
-                        || lowered.equals("none") || lowered.equals("0")
-                        || lowered.equals("-1") || lowered.equals("∞")) {
-                    prefs.setUnlimited(true);
-                    show(SETTINGS);
-                    toast("Unlimited simultaneous downloads enabled.");
-                    return;
-                }
                 try {
                     int value = Integer.parseInt(raw);
                     if (value < 1 || value > Prefs.MAX_CUSTOM_LIMIT) {
-                        toast("Enter a value from 1 to 100, or type: unlimited.");
+                        toast("Enter a whole number from 1 to 100.");
                         return;
                     }
                     prefs.setConcurrentLimit(value);
