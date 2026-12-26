@@ -210,15 +210,97 @@ def extract_metadata_json(url, options):
             )
             if not has_playable:
                 fallback = _open_graph_media_fallback(url, opts)
+                if fallback is None and "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
+                    fallback = _tikwm_fallback(url)
                 if fallback is not None:
                     return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
     except Exception:
         fallback = _open_graph_media_fallback(url, opts)
+        if fallback is None and "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
+            fallback = _tikwm_fallback(url)
         if fallback is not None:
             return json.dumps(fallback, sort_keys=True)
         raise
 
+
+
+
+def _tikwm_response_to_info(payload, page_url):
+    """Convert TikWM JSON to yt-dlp-compatible video/image formats without trusting arbitrary hosts."""
+    if not isinstance(payload, dict) or payload.get("code") != 0:
+        return None
+    data = payload.get("data")
+    if not isinstance(data, dict):
+        return None
+    allowed = ("tikwm.com", "tiktokcdn.com", "tiktokcdn-us.com",
+               "byteoversea.com", "ibytedtos.com", "muscdn.com")
+    def safe_url(value):
+        if not isinstance(value, str) or not value:
+            return ""
+        absolute = urljoin("https://www.tikwm.com/", value)
+        parsed = urlparse(absolute)
+        host = (parsed.hostname or "").lower()
+        if parsed.scheme != "https" or not any(
+            host == domain or host.endswith("." + domain) for domain in allowed
+        ):
+            return ""
+        return absolute
+
+    formats = []
+    video = safe_url(data.get("hdplay") or data.get("play") or "")
+    if video:
+        formats.append({
+            "format_id": "tikwm-hd",
+            "url": video,
+            "ext": "mp4",
+            "vcodec": "unknown",
+            "acodec": "unknown",
+            "filesize": int(data.get("hd_size") or data.get("size") or 0) or None,
+            "http_headers": {"Referer": "https://www.tiktok.com/", "User-Agent": DESKTOP_CHROME_UA},
+        })
+    for index, image in enumerate(data.get("images") or []):
+        if isinstance(image, dict):
+            image = image.get("url") or image.get("url_list") or image.get("image")
+            if isinstance(image, list):
+                image = image[0] if image else ""
+        image_url = safe_url(image)
+        if image_url:
+            formats.append({
+                "format_id": "tikwm-slide-" + str(index + 1),
+                "url": image_url,
+                "ext": "jpeg",
+                "vcodec": "none",
+                "acodec": "none",
+            })
+    if not formats:
+        return None
+    return {
+        "id": str(data.get("id") or ""),
+        "title": str(data.get("title") or "TikTok media"),
+        "duration": data.get("duration") or 0,
+        "thumbnail": safe_url(data.get("cover") or ""),
+        "formats": formats,
+        "_zyro_fallback": "tikwm_api",
+    }
+
+
+def _tikwm_fallback(url):
+    """Single-request public TikWM fallback; never forwards imported user cookies."""
+    try:
+        from curl_cffi import requests as curl_requests
+        response = curl_requests.get(
+            "https://www.tikwm.com/api/",
+            params={"url": str(url), "hd": "1"},
+            headers={"User-Agent": DESKTOP_CHROME_UA, "Referer": "https://www.tiktok.com/"},
+            impersonate=DEFAULT_IMPERSONATE_TARGET,
+            timeout=18,
+        )
+        if response.status_code != 200:
+            return None
+        return _tikwm_response_to_info(response.json(), str(url))
+    except Exception:
+        return None
 
 
 def _load_netscape_cookies(cookiefile):
