@@ -41,7 +41,7 @@ public final class DebugReport {
             report.put("curl_cffi_version", safe(curlCffiVersion));
             report.put("active_request_handler", safe(activeHandler));
             report.put("js_runtime_status", safe(jsRuntimeStatus));
-            report.put("format_count", Math.max(0, formatCount));
+            report.put("format_count", formatCount < 0 ? "unknown" : formatCount);
             report.put("format_sizes", safe(formatSizes));
             report.put("duration_seconds", safe(duration));
             report.put("download_http_status", safe(httpStatus));
