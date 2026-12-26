@@ -140,8 +140,8 @@ def _youtube_dl(options):
 
 def _sanitize_exception_message(value):
     message = str(value or "")
-    message = re.sub(r"(?i)(cookie|authorization|token|session|csrf|signature|sig|key)(\\s*[:=]\\s*)[^\\s,;]+", r"\\1\\2[REDACTED]", message)
-    message = re.sub(r"https?://[^\\s]+", "[URL_REDACTED]", message)
+    message = re.sub(r"(?i)(cookie|authorization|token|session|csrf|signature|sig|key)(\s*[:=]\s*)[^\s,;]+", r"\1\2[REDACTED]", message)
+    message = re.sub(r"https?://[^\s]+", "[URL_REDACTED]", message)
     return message[:500]
 
 
@@ -151,7 +151,7 @@ def _capture_python_exception(exc, stage, url=""):
     frames = []
     for frame in traceback.extract_tb(exc.__traceback__):
         frames.append({
-            "file": frame.filename.rsplit("/", 1)[-1].replace("\\\\", "/").rsplit("/", 1)[-1],
+            "file": frame.filename.rsplit("/", 1)[-1].replace("\\", "/").rsplit("/", 1)[-1],
             "line": int(frame.lineno),
             "func": frame.name,
             "exception_type": type(exc).__name__,
@@ -174,7 +174,7 @@ def last_error_traceback():
                      + str(frame.get("line", 0)) + ", in " + frame.get("func", "unknown"))
     if data.get("final_failure_reason"):
         lines.append(data.get("final_failure_reason"))
-    return "\\n".join(lines)
+    return "\n".join(lines)
 
 
 def last_error_diagnostics_json():
