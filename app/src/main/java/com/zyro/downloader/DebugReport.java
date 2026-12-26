@@ -55,9 +55,10 @@ public final class DebugReport {
             // Export only the allow-listed format fields below.
             report.put("matched_format_id", safe(YtDlpMediaEngine.lastMatchedFormatId));
             report.put("fresh_url_resolved", YtDlpMediaEngine.lastFreshUrlResolved);
-            report.put("extraction_stage", "unknown");
+            report.put("extraction_stage", safe(YtDlpMediaEngine.lastExtractionStage));
             report.put("download_stage", safe(outcome));
             report.put("selected_format", selectedFormat());
+            report.put("media_type", safe(YtDlpMediaEngine.lastMediaType));
             report.put("selected_format_descriptor", "redacted");
             report.put("sanitized_exact_error", safe(errorClass));
             report.put("error_class", safe(errorClass));
@@ -74,7 +75,7 @@ public final class DebugReport {
             report.put("fallback_attempts", new JSONArray());
             try {
                 JSONObject pythonDiagnostics = new JSONObject(YtDlpMediaEngine.lastPythonDiagnosticsJson);
-                report.put("extraction_stage", pythonDiagnostics.optString("extraction_stage", "unknown"));
+                report.put("extraction_stage", pythonDiagnostics.optString("extraction_stage", YtDlpMediaEngine.lastExtractionStage));
                 report.put("final_failure_reason", safe(pythonDiagnostics.optString("final_failure_reason", "")));
                 JSONArray attempts = pythonDiagnostics.optJSONArray("fallback_attempts");
                 if (attempts != null) report.put("fallback_attempts", attempts);
