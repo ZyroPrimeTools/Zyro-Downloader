@@ -58,6 +58,17 @@ def normalize_ytdlp_options(options):
                 for key, value in values.items()
             }
         opts["extractor_args"] = normalized
+    if "js_runtimes" not in opts:
+        runtime_path = shutil.which("qjs")
+        runtime_name = "quickjs"
+        if not runtime_path:
+            runtime_path = shutil.which("deno")
+            runtime_name = "deno"
+        if not runtime_path:
+            runtime_path = shutil.which("node")
+            runtime_name = "node"
+        if runtime_path:
+            opts["js_runtimes"] = {runtime_name: {"path": runtime_path}}
     if isinstance(opts.get("js_runtimes"), dict):
         normalized_js = {}
         for name, config in opts["js_runtimes"].items():
@@ -97,12 +108,19 @@ def runtime_diagnostics():
         "curl_cffi_handler_registered": False,
         "active_request_handler": "urllib",
     }
+    # yt-dlp EJS expects an executable runtime (qjs/deno/node), not merely
+    # the unrelated Python quickjs module.
+    runtime_paths = {
+        "quickjs": shutil.which("qjs"),
+        "deno": shutil.which("deno"),
+        "node": shutil.which("node"),
+    }
+    result["js_runtime"] = next((name for name, path in runtime_paths.items() if path), "unavailable")
+    result["js_runtime_path"] = next((path for path in runtime_paths.values() if path), "")
     try:
-        import quickjs  # noqa: F401
-        result["js_runtime"] = "quickjs"
+        result["yt_dlp_ejs_version"] = importlib.metadata.version("yt-dlp-ejs")
     except Exception:
-        available = [name for name in ("deno", "node", "qjs", "quickjs") if shutil.which(name)]
-        result["js_runtime"] = available[0] if available else "unavailable"
+        result["yt_dlp_ejs_version"] = "unavailable"
 
     try:
         from yt_dlp.version import __version__ as ytdlp_version
