@@ -365,7 +365,11 @@ def _open_graph_media_fallback(url, opts):
                     "title": parser.values.get("og:title") or "TikTok media",
                     "thumbnail": "",
                     "formats": embedded,
-                    "_zyro_fallback": "curl_cffi_tiktok_embedded",
+                    "_zyro_fallback": (
+                        "curl_cffi_open_graph_video"
+                        if any(item.get("vcodec") != "none" for item in embedded)
+                        else "curl_cffi_open_graph_image"
+                    ),
                 }
         allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
                          "fbcdn.net", "cdninstagram.com", "fbsbx.com",
