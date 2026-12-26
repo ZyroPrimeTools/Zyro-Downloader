@@ -3,6 +3,8 @@ Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 """
 import importlib.metadata
 import json
+import re
+import html as html_lib
 import platform
 import shutil
 from html.parser import HTMLParser
@@ -240,12 +242,91 @@ def _load_netscape_cookies(cookiefile):
     return cookies or None
 
 
+
+def _extract_tiktok_embedded_media(page_html, page_url, allowed_hosts):
+    """Extract public TikTok carousel/video URLs from hydration JSON, with CDN allowlisting."""
+    match = re.search(
+        r'(?is)<script[^>]+id=["\\\']__UNIVERSAL_DATA_FOR_REHYDRATION__["\\\'][^>]*>(.*?)</script>',
+        page_html or "",
+    )
+    if not match:
+        return []
+    try:
+        root = json.loads(html_lib.unescape(match.group(1)))
+    except Exception:
+        return []
+
+    def media_url(value):
+        if isinstance(value, str):
+            candidates = [value]
+        elif isinstance(value, dict):
+            candidates = value.get("urlList") or value.get("url_list") or value.get("UrlList") or []
+            if isinstance(candidates, str):
+                candidates = [candidates]
+        else:
+            candidates = []
+        for candidate in candidates:
+            absolute = urljoin(page_url, str(candidate))
+            parsed = urlparse(absolute)
+            host = (parsed.hostname or "").lower()
+            if parsed.scheme == "https" and any(
+                host == domain or host.endswith("." + domain) for domain in allowed_hosts
+            ):
+                return absolute
+        return ""
+
+    images = []
+    videos = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            image_post = node.get("imagePost")
+            if isinstance(image_post, dict):
+                for item in image_post.get("images") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    image = item.get("imageURL") or item.get("image_url") or item.get("display_url")
+                    candidate = media_url(image)
+                    if candidate and candidate not in images:
+                        images.append(candidate)
+            for key in ("download_no_watermark_addr", "downloadAddr", "play_addr", "playAddr"):
+                candidate = media_url(node.get(key))
+                if candidate and candidate not in videos:
+                    videos.append(candidate)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(root)
+    formats = []
+    if videos:
+        formats.append({
+            "format_id": "tiktok-embedded-video",
+            "url": videos[0],
+            "ext": "mp4",
+            "vcodec": "unknown",
+            "acodec": "unknown",
+            "http_headers": {"Referer": page_url, "User-Agent": DESKTOP_CHROME_UA},
+        })
+    for index, image in enumerate(images):
+        formats.append({
+            "format_id": "tiktok-slide-" + str(index + 1),
+            "url": image,
+            "ext": "jpeg",
+            "vcodec": "none",
+            "acodec": "none",
+        })
+    return formats
+
+
 def _open_graph_media_fallback(url, opts):
     """curl_cffi-backed OG video/image fallback for Threads and Snapchat Spotlight."""
     host = (urlparse(str(url)).hostname or "").lower()
     if not any(host == h or host.endswith("." + h)
                for h in ("threads.net", "threads.com", "snapchat.com",
-                         "facebook.com", "fb.watch")):
+                         "facebook.com", "fb.watch", "tiktok.com", "instagram.com")):
         return None
     try:
         from curl_cffi import requests as curl_requests
@@ -272,9 +353,24 @@ def _open_graph_media_fallback(url, opts):
                     self.values.setdefault(key, values.get("content", ""))
 
         parser = _MetadataParser()
-        parser.feed(response.text[:1024 * 1024])
+        page_html = response.text[:2 * 1024 * 1024]
+        parser.feed(page_html)
+        # TikTok image carousels and video URLs may be present in public hydration JSON.
+        if "tiktok.com" in host:
+            embedded = _extract_tiktok_embedded_media(page_html, response.url, allowed_hosts=(
+                "tiktokcdn.com", "tiktokcdn-us.com", "byteoversea.com",
+                "ibytedtos.com", "muscdn.com"))
+            if embedded:
+                return {
+                    "title": parser.values.get("og:title") or "TikTok media",
+                    "thumbnail": "",
+                    "formats": embedded,
+                    "_zyro_fallback": "curl_cffi_tiktok_embedded",
+                }
         allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
-                         "fbcdn.net", "cdninstagram.com", "fbsbx.com")
+                         "fbcdn.net", "cdninstagram.com", "fbsbx.com",
+                         "tiktokcdn.com", "tiktokcdn-us.com", "byteoversea.com",
+                         "ibytedtos.com", "muscdn.com")
         allowed_image = allowed_video
         video = (parser.values.get("og:video:secure_url")
                  or parser.values.get("og:video")
