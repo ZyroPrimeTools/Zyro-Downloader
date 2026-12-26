@@ -154,6 +154,7 @@ public class MainActivity extends Activity {
         ui = new Ui(prefs.isDark(this));
         db = Db.get(this);
         if (saved == null) db.recoverInterruptedIfIdle(this);
+        RuntimeSelfCheck.runAtStartup(getApplicationContext());
         getWindow().setStatusBarColor(ui.bg);
         getWindow().setNavigationBarColor(ui.bg);
         if (!ui.dark) {
@@ -2385,18 +2386,45 @@ public class MainActivity extends Activity {
         engine.addView(extractorRow);
         engine.addView(ui.spacer(this, 4));
         engine.addView(ui.text(this, "Bundled with the app. Updates arrive with app updates.", 12, ui.muted, false));
+        engine.addView(ui.spacer(this, 8));
+        TextView runtimeStatus = ui.text(this, RuntimeSelfCheck.summary(), 12, ui.muted, false);
+        engine.addView(runtimeStatus);
+        engine.addView(ui.spacer(this, 6));
+        Button runRuntimeCheck = ui.ghostButton(this, "Run runtime self-check");
+        runRuntimeCheck.setMinHeight(dp(40)); runRuntimeCheck.setMinimumHeight(dp(40));
+        runRuntimeCheck.setOnClickListener(v -> {
+            runtimeStatus.setText("Checking Python, yt-dlp, transport, media tools and storage…");
+            RuntimeSelfCheck.runAsync(getApplicationContext(), result ->
+                runtimeStatus.setText(RuntimeSelfCheck.summaryText(result)));
+        });
+        engine.addView(runRuntimeCheck, ui.matchWrap());
         page.addView(engine);
 
         LinearLayout platformAccess = ui.card(this);
         platformAccess.addView(ui.text(this, "Platform access (optional)", 17, ui.text, true));
         platformAccess.addView(ui.spacer(this, 6));
         platformAccess.addView(ui.text(this,
-            "Some Facebook and Instagram posts require an account session. Import your own Netscape-format cookies.txt file from a browser where you are signed in. Cookies are stored only in this app's private storage and are used for extraction and downloads. Never share this file.",
+            "Public links work without signing in. For private or login-gated posts, sign in once inside Zyro. Session snapshots are encrypted with Android Keystore and passed privately to extraction/downloads. Manual cookies.txt import remains optional legacy support.",
             12, ui.muted, false));
         platformAccess.addView(ui.spacer(this, 10));
+        Button webSignIn = ui.primaryButton(this, "Sign in inside Zyro");
+        webSignIn.setMinHeight(dp(46)); webSignIn.setMinimumHeight(dp(46));
+        webSignIn.setOnClickListener(v -> {
+            String[] labels = PlatformSessionManager.providerLabels();
+            String[] ids = PlatformSessionManager.providerIds();
+            new AlertDialog.Builder(this).setTitle("Choose platform")
+                .setItems(labels, (dialog, which) -> PlatformSessionManager.showLoginDialog(
+                    this, ids[which], () -> {
+                        toast("Platform session saved securely.");
+                        show(SETTINGS);
+                    })).show();
+        });
+        platformAccess.addView(webSignIn, ui.matchWrap());
+        platformAccess.addView(ui.spacer(this, 8));
         LinearLayout cookieActions = ui.row(this);
-        Button importCookies = ui.primaryButton(this,
-            YtDlpMediaEngine.hasPlatformCookies(this) ? "Replace cookies.txt" : "Import cookies.txt");
+        Button importCookies = ui.ghostButton(this,
+            new java.io.File(getFilesDir(), "platform-cookies.txt").isFile()
+                ? "Replace cookies.txt (optional)" : "Import cookies.txt (optional)");
         importCookies.setMinHeight(dp(48)); importCookies.setMinimumHeight(dp(48));
         importCookies.setOnClickListener(v -> pickPlatformCookies());
         cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(48), 1f));
@@ -2404,8 +2432,8 @@ public class MainActivity extends Activity {
             cookieActions.addView(gap(8));
             Button clearCookies = ui.ghostButton(this, "Remove");
             clearCookies.setOnClickListener(v -> new AlertDialog.Builder(this)
-                .setTitle("Remove platform cookies?")
-                .setMessage("Saved cookies will be deleted from this device. You can import a new file later.")
+                .setTitle("Remove platform sessions?")
+                .setMessage("Encrypted WebView sessions and optional imported cookies will be deleted from this device.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Remove", (d, w) -> clearPlatformCookies()).show());
             clearCookies.setMinHeight(dp(48)); clearCookies.setMinimumHeight(dp(48));
@@ -2413,10 +2441,12 @@ public class MainActivity extends Activity {
         }
         platformAccess.addView(cookieActions);
         platformAccess.addView(ui.spacer(this, 5));
+        boolean webSessionReady = PlatformSessionManager.hasAnySession(this);
+        boolean legacyCookiesReady = new java.io.File(getFilesDir(), "platform-cookies.txt").isFile();
         TextView cookieStatus = ui.text(this,
-            YtDlpMediaEngine.hasPlatformCookies(this)
-                ? "  SESSION READY  •  Clear  "
-                : "  NO COOKIES IMPORTED  ",
+            webSessionReady ? "  WEBVIEW SESSION READY  "
+                : legacyCookiesReady ? "  IMPORTED COOKIES READY  "
+                : "  ANONYMOUS PUBLIC MODE  ",
             11, ui.dark ? 0xFF8DE5D4 : 0xFF087F70, true);
         GradientDrawable cookieChip = new GradientDrawable();
         cookieChip.setColor(ui.dark ? 0x3320BFA5 : 0x1A0B9B84);

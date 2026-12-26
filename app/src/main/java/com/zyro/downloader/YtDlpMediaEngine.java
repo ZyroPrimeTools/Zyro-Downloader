@@ -1727,7 +1727,14 @@ public final class YtDlpMediaEngine {
         if (initialized) return;
         synchronized (INIT_LOCK) {
             if (!initialized) {
+                File qjs = PlatformRuntimeAssets.installQuickJs(context.getApplicationContext());
                 YtDlp.init(context.getApplicationContext());
+                if (qjs != null) {
+                    try {
+                        Python.getInstance().getModule("ytdlp_runner")
+                            .callAttr("configure_runtime_paths", qjs.getAbsolutePath());
+                    } catch (Exception ignored) { }
+                }
                 initialized = true;
             }
         }

@@ -32,6 +32,7 @@ public final class DebugReport {
         JSONObject report = new JSONObject();
         try {
             report.put("schema_version", 2);
+            report.put("runtime_self_check", RuntimeSelfCheck.collect(context));
             String timestamp = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).format(new Date());
             report.put("timestamp", timestamp);
             report.put("created_utc", timestamp);

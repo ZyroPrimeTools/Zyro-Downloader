@@ -465,6 +465,43 @@ def _x_syndication(session,url):
         if "AUTH_REQUIRED_OR_SESSION_REJECTED" in str(exc): raise
         return None
 
+def _load_cookiefile(session, cookiefile, request_url):
+    """Load only host-matching Netscape cookies into the private CurlCFFI session."""
+    if not cookiefile:
+        return 0
+    host = (urlparse(str(request_url)).hostname or "").lower()
+    if not host:
+        return 0
+    loaded = 0
+    try:
+        with open(cookiefile, "r", encoding="utf-8", errors="replace") as source:
+            for raw in source:
+                line = raw.rstrip("\r\n")
+                if not line:
+                    continue
+                if line.startswith("#HttpOnly_"):
+                    line = line[len("#HttpOnly_"):]
+                elif line.startswith("#"):
+                    continue
+                fields = line.split("\t")
+                if len(fields) < 7:
+                    continue
+                domain, include_subdomains, path, secure, expires, name, value = fields[:7]
+                domain = domain.lstrip(".").lower()
+                if not domain or not name or "\n" in value or "\r" in value:
+                    continue
+                if host != domain and not (include_subdomains.upper() == "TRUE" and host.endswith("." + domain)):
+                    continue
+                try:
+                    session.cookies.set(name, value, domain=domain, path=path or "/")
+                    loaded += 1
+                except Exception:
+                    continue
+    except (OSError, UnicodeError):
+        return loaded
+    return loaded
+
+
 def _session():
     from curl_cffi import requests
     return requests.Session(impersonate="chrome-152")
@@ -516,6 +553,7 @@ def extract_provider_media(url,cookiefile=None):
     if provider not in ("tiktok","facebook","snapchat","threads","instagram","x"): return None
     try:
         s=_session()
+        _load_cookiefile(s, cookiefile, url)
         headers={"User-Agent":UA,"Referer":REFERERS[provider]}
         if provider=="tiktok":
             # SSSTik first; its token is single-use and scoped to the session.

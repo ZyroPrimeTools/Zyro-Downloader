@@ -3,6 +3,7 @@ Zyro Downloader embedded yt-dlp runner (Chaquopy / Python 3.14).
 """
 import importlib.metadata
 import json
+import os
 import re
 import html as html_lib
 import platform
@@ -239,7 +240,7 @@ def runtime_diagnostics():
     # yt-dlp EJS expects an executable runtime (qjs/deno/node), not merely
     # the unrelated Python quickjs module.
     runtime_paths = {
-        "quickjs": shutil.which("qjs"),
+        "quickjs": shutil.which("qjs") or os.environ.get("ZYRO_QJS_PATH"),
         "deno": shutil.which("deno"),
         "node": shutil.which("node"),
     }
@@ -306,7 +307,44 @@ def runtime_diagnostics():
                 )
     except Exception as exc:
         result["impersonate_error"] = type(exc).__name__ + ": " + str(exc)[:240]
+    binary_paths = {
+        "qjs": runtime_paths.get("quickjs") or "",
+        "ffmpeg": shutil.which("ffmpeg") or "",
+        "ffprobe": shutil.which("ffprobe") or "",
+        "aria2c": shutil.which("aria2c") or "",
+    }
+    curl_ok = bool(result.get("curl_cffi_available") and result.get("curl_cffi_native_loaded")
+                   and result.get("curl_cffi_handler_registered"))
+    result["qjs_path"] = binary_paths["qjs"]
+    result["ffmpeg_path"] = binary_paths["ffmpeg"]
+    result["ffprobe_path"] = binary_paths["ffprobe"]
+    result["aria2c_path"] = binary_paths["aria2c"]
+    result["runtime_components"] = {
+        "python": {"status": "PASS", "version": result["python_version"]},
+        "yt_dlp": {"status": "PASS" if result["yt_dlp_version"] and not result["yt_dlp_version"].startswith("unavailable") else "FAIL",
+                   "version": result["yt_dlp_version"]},
+        "curl_cffi": {"status": "PASS" if curl_ok else "FAIL", "version": result["curl_cffi_version"]},
+        "qjs": {"status": "PASS" if binary_paths["qjs"] and os.path.isfile(binary_paths["qjs"]) and os.access(binary_paths["qjs"], os.X_OK) else "FAIL",
+                "path": binary_paths["qjs"]},
+        "ffmpeg": {"status": "PASS" if binary_paths["ffmpeg"] else "NOT_ON_PATH", "path": binary_paths["ffmpeg"]},
+        "ffprobe": {"status": "PASS" if binary_paths["ffprobe"] else "NOT_ON_PATH", "path": binary_paths["ffprobe"]},
+        "aria2c": {"status": "PASS" if binary_paths["aria2c"] else "NOT_USED", "path": binary_paths["aria2c"]},
+    }
     return result
+
+
+def configure_runtime_paths(qjs_path=""):
+    """Register the bundled Android qjs executable for yt-dlp EJS subprocess discovery."""
+    path = str(qjs_path or "")
+    if path and os.path.isfile(path) and os.access(path, os.X_OK):
+        os.environ["ZYRO_QJS_PATH"] = path
+        parent = os.path.dirname(path)
+        current = os.environ.get("PATH", "")
+        if parent and parent not in current.split(os.pathsep):
+            os.environ["PATH"] = parent + os.pathsep + current
+        return {"status": "PASS", "qjs_path": path}
+    os.environ.pop("ZYRO_QJS_PATH", None)
+    return {"status": "FAIL", "qjs_path": ""}
 
 
 def runtime_diagnostics_json():

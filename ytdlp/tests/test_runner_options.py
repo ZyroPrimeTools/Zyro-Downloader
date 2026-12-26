@@ -306,6 +306,119 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertNotIn("f.f.f.f", service.lower())
         self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", service)
 
+    def test_qjs_runtime_path_configuration_uses_executable_private_binary(self):
+        import os
+        import tempfile
+        previous = os.environ.get("ZYRO_QJS_PATH")
+        with tempfile.NamedTemporaryFile("w", delete=False) as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+            qjs_path = handle.name
+        try:
+            os.chmod(qjs_path, 0o700)
+            configured = ytdlp_runner.configure_runtime_paths(qjs_path)
+            self.assertEqual(configured["status"], "PASS")
+            report = ytdlp_runner.runtime_diagnostics()
+            self.assertEqual(report["qjs_path"], qjs_path)
+            self.assertEqual(report["runtime_components"]["qjs"]["status"], "PASS")
+        finally:
+            if previous is None:
+                os.environ.pop("ZYRO_QJS_PATH", None)
+            else:
+                os.environ["ZYRO_QJS_PATH"] = previous
+            Path(qjs_path).unlink(missing_ok=True)
+
+    def test_runtime_diagnostics_has_explicit_component_status_and_paths(self):
+        report = ytdlp_runner.runtime_diagnostics()
+        components = report["runtime_components"]
+        for key in ("python", "yt_dlp", "curl_cffi", "qjs", "ffmpeg", "ffprobe", "aria2c"):
+            self.assertIn(key, components)
+            self.assertIn("status", components[key])
+        self.assertEqual(components["python"]["status"], "PASS")
+        self.assertIn("qjs_path", report)
+        self.assertIn("ffmpeg_path", report)
+        self.assertIn("ffprobe_path", report)
+        self.assertIn("aria2c_path", report)
+
+    def test_provider_adapter_applies_only_domain_scoped_cookiefile_entries(self):
+        import tempfile
+        import provider_adapters
+        class Jar:
+            def __init__(self):
+                self.items = []
+            def set(self, name, value, domain=None, path=None):
+                self.items.append((name, value, domain, path))
+        class Session:
+            def __init__(self):
+                self.cookies = Jar()
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as handle:
+            handle.write(
+                "# Netscape HTTP Cookie File\n"
+                ".instagram.com\tTRUE\t/\tTRUE\t0\tsessionid\tprivate-session\n"
+                ".facebook.com\tTRUE\t/\tTRUE\t0\tc_user\twrong-domain\n"
+            )
+            cookie_path = handle.name
+        try:
+            session = Session()
+            count = provider_adapters._load_cookiefile(
+                session, cookie_path, "https://www.instagram.com/reel/example/"
+            )
+            self.assertEqual(count, 1)
+            self.assertEqual(session.cookies.items, [
+                ("sessionid", "private-session", "instagram.com", "/")
+            ])
+        finally:
+            Path(cookie_path).unlink(missing_ok=True)
+
+    def test_webview_session_manager_encrypts_and_feeds_private_cookie_jar(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        manager = (root / "app/src/main/java/com/zyro/downloader/PlatformSessionManager.java").read_text(encoding="utf-8")
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        adapters = (root / "ytdlp/src/main/python/provider_adapters.py").read_text(encoding="utf-8")
+        self.assertIn("AndroidKeyStore", manager)
+        self.assertIn("AES/GCM/NoPadding", manager)
+        self.assertIn("STORE + \".tmp\"", manager)
+        self.assertIn("CookieManager.getCookie", manager)
+        self.assertIn("materializeCookieFile", manager)
+        self.assertIn("PlatformSessionManager.materializeCookieFile", engine)
+        self.assertIn("PlatformSessionManager.clear(context)", engine)
+        self.assertIn("_load_cookiefile(s, cookiefile, url)", adapters)
+        runtime_assets = (root / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text(encoding="utf-8")
+        workflow = (root / ".github/workflows/build-apk.yml").read_text(encoding="utf-8")
+        self.assertIn("runtime/arm64-v8a/qjs", runtime_assets)
+        self.assertIn("Build pinned Android ARM64 QuickJS qjs runtime", workflow)
+        self.assertIn("b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a", workflow)
+        self.assertIn("Sign in inside Zyro", main)
+        self.assertIn("Import cookies.txt (optional)", main)
+
+    def test_runtime_self_check_is_run_at_startup_and_included_in_debug_report(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        check = (root / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text(encoding="utf-8")
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        report = (root / "app/src/main/java/com/zyro/downloader/DebugReport.java").read_text(encoding="utf-8")
+        for component in ('"python"', '"yt_dlp"', '"curl_cffi"', '"qjs"', '"ffmpeg"', '"ffprobe"', '"aria2c"', '"storage"', '"cookies_session"'):
+            self.assertIn(component, check)
+        self.assertIn("RuntimeSelfCheck.runAtStartup(getApplicationContext())", main)
+        self.assertIn('report.put("runtime_self_check", RuntimeSelfCheck.collect(context))', report)
+
+    def test_sqlite_queue_keeps_manual_controls_and_no_automatic_retry(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        db = (root / "app/src/main/java/com/zyro/downloader/Db.java").read_text(encoding="utf-8")
+        main = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        service = (root / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text(encoding="utf-8")
+        self.assertIn("extends SQLiteOpenHelper", db)
+        self.assertIn("CREATE TABLE downloads", db)
+        self.assertIn("private void pauseItem", main)
+        self.assertIn("private void resumeItem", main)
+        self.assertIn("private void retryItem", main)
+        self.assertIn('sheetRow(box, "Cancel download"', main)
+        self.assertIn('sheetRow(box, "Delete"', main)
+        self.assertIn("Failure is terminal here; the user explicitly starts any subsequent retry.", service)
+        self.assertNotIn("runDownloadAttempt(id, control, attempt + 1", service)
+
     def test_microlink_response_rejects_non_https_and_missing_media(self):
         self.assertIsNone(ytdlp_runner._microlink_response_to_info({
             "status": "success", "data": {"video": {"url": "http://cdn.example/v.mp4"}}
