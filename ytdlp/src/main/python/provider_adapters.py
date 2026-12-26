@@ -193,34 +193,44 @@ def parse_snapchat(body, page_url):
     title = "Snapchat Spotlight"
     formats = []
     candidates = []
-    # Next.js streamed flight payloads encode JSON inside escaped strings.
-    streamed = (body or "").replace(r'\\"', '"').replace(r"\\u0026", "&")
-    for obj in _json_blobs(body or "") + _json_blobs(streamed):
-        for item in _walk(obj):
-            for key in ("videoUrl","video_url"):
-                if item.get(key): candidates.append(item[key])
     raw_id = ""
-    for obj in _json_blobs(body or ""):
+    original = html.unescape(body or "")
+    decoded = original
+    # Next.js Flight chunks are JSON strings that may themselves contain escaped JSON.
+    for _ in range(4):
+        decoded = decoded.replace('\\\\"', '"').replace('\\"', '"').replace(r"\\u0026", "&")
+    blobs = _json_blobs(original) + _json_blobs(decoded)
+    for obj in blobs:
         for item in _walk(obj):
-            if item.get("rawSnapId"):
-                raw_id = str(item.get("rawSnapId")); break
-        if raw_id: break
-    for key in ("og:video","og:video:secure_url","og:image"):
-        m = re.search(r'(?is)<meta[^>]+(?:property|name)=["\']'+re.escape(key)+r'["\'][^>]+content=["\']([^"\']+)', body or "")
+            if not isinstance(item, dict):
+                continue
+            if item.get("rawSnapId") and not raw_id:
+                raw_id = str(item.get("rawSnapId"))
+            for key in ("videoUrl", "video_url"):
+                value = item.get(key)
+                if isinstance(value, str):
+                    candidates.append(value)
+    for source in (original, decoded):
+        for raw in re.findall(r'(?is)["\\'](?:videoUrl|video_url)["\\']\\s*:\\s*["\\']([^"\\']+)', source):
+            candidates.append(raw)
+    for key in ("og:video", "og:video:secure_url", "og:image"):
+        m = re.search(r'(?is)<meta[^>]+(?:property|name)=["\\']'+re.escape(key)+r'["\\'][^>]+content=["\\']([^"\\']+)', original)
         if m:
-            if key.startswith("og:video"): candidates.insert(0,m.group(1))
+            if key.startswith("og:video"):
+                candidates.insert(0, m.group(1))
             else:
                 u = _safe_url(m.group(1), page_url)
-                if u: formats.append(_format(u,"snapchat-og-image","jpg",True,False,REFERERS["snapchat"]))
-    for raw in re.findall(r'(?is)["\']videoUrl["\']\s*:\s*["\']([^"\']+)', body or ""):
-        candidates.append(raw)
-    seen=set()
+                if u:
+                    formats.append(_format(u, "snapchat-og-image", "jpg", True, False, REFERERS["snapchat"]))
+    seen = set()
     for raw in candidates:
-        u=_safe_url(raw,page_url)
+        u = _safe_url(raw, page_url)
         if u and u not in seen:
-            seen.add(u); formats.insert(0,_format(u,"snapchat-spotlight","mp4",False,False,REFERERS["snapchat"]))
-    info = _info(title,formats,"snapchat_next_data")
-    if info and raw_id: info["id"] = raw_id
+            seen.add(u)
+            formats.insert(0, _format(u, "snapchat-spotlight", "mp4", False, False, REFERERS["snapchat"]))
+    info = _info(title, formats, "snapchat_next_data")
+    if info and raw_id:
+        info["id"] = raw_id
     return info
 
 def parse_x_syndication(payload):

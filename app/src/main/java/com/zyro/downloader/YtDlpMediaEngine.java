@@ -840,8 +840,19 @@ public final class YtDlpMediaEngine {
             }
             String videoProfile = spec.optString("videoExtractorProfile", "");
             String audioProfile = spec.optString("audioExtractorProfile", videoProfile);
+            // Let yt-dlp own DASH pairing and FFmpeg merging in one worker job.
+            if (!audioId.isEmpty()) {
+                String combinedFormat = videoId + "+" + audioId;
+                File merged = fetchFormat(context, url, combinedFormat, videoProfile,
+                    root, temp, "merged", listener);
+                String actualExt = extensionOfFile(merged);
+                String mergedExt = "mp4".equalsIgnoreCase(actualExt) ? "mp4" : sourceExt;
+                File mergedTarget = new File(root, safeBase + "." + mergedExt);
+                if (!merged.equals(mergedTarget)) moveOrCopy(merged, mergedTarget);
+                lastOutcome = "download_success_ytdlp_merged";
+                return requireOutput(mergedTarget);
+            }
             File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
-            if (audioId.isEmpty()) {
                 File target = new File(root, safeBase + "." + sourceExt);
                 String actualExt = extensionOfFile(video);
                 if (sourceExt.equals(actualExt)) moveOrCopy(video, target);
@@ -988,6 +999,7 @@ public final class YtDlpMediaEngine {
             request.addOption("--extractor-args", "twitter:api=" + twitterApi);
         }
         request.addOption("-f", formatId);
+        if (formatId.contains("+")) request.addOption("--merge-output-format", "mp4");
         YtDlpOptionPolicy.validate(request.getOptions());
         StringBuilder errorLog = new StringBuilder();
         Future<YtDlpResponse> future = YtDlp.executeDebug(request, (level, message) -> {

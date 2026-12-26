@@ -76,6 +76,14 @@ class RunnerOptionsTest(unittest.TestCase):
             ytdlp_runner._cli_to_opts(["--retries", "-1"])
 
 
+    def test_dash_video_audio_ids_are_one_ytdlp_merge_job(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn('String combinedFormat = videoId + "+" + audioId', source)
+        self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
+        self.assertIn('"merged", listener', source)
+
     def test_youtube_clients_exclude_android_sdkless(self):
         options = {}
         ytdlp_runner._apply_youtube_client_fallbacks("https://youtu.be/example", options)
