@@ -326,10 +326,16 @@ def _apply_youtube_client_fallbacks(url, opts):
     opts["extractor_args"] = extractor_args
 
 
+def _reset_attempt_state():
+    """Clear mutable diagnostics before starting a new extraction/download attempt."""
+    global _LAST_ERROR_DIAGNOSTICS, _LAST_FALLBACK_ATTEMPTS
+    _LAST_ERROR_DIAGNOSTICS = {}
+    _LAST_FALLBACK_ATTEMPTS = []
+
+
 def extract_metadata_json(url, options):
     """Extract and sanitize metadata using the same transport policy as downloads."""
-    global _LAST_FALLBACK_ATTEMPTS
-    _LAST_FALLBACK_ATTEMPTS = []
+    _reset_attempt_state()
     opts = normalize_ytdlp_options(options)
     _apply_provider_impersonation(url, opts)
     _apply_youtube_client_fallbacks(url, opts)
@@ -1076,9 +1082,7 @@ def _fresh_resolution_failure(message, original_url, provider_status=None):
 
 def resolve_fresh_download(platform, original_url, selected_format_descriptor_json):
     """Refresh the selected provider stream; audio may be extracted from a muxed video."""
-    global _LAST_ERROR_DIAGNOSTICS, _LAST_FALLBACK_ATTEMPTS
-    _LAST_ERROR_DIAGNOSTICS = {}
-    _LAST_FALLBACK_ATTEMPTS = []
+    _reset_attempt_state()
     try:
         descriptor = (json.loads(selected_format_descriptor_json)
                       if isinstance(selected_format_descriptor_json, str)

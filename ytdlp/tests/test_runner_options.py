@@ -34,6 +34,14 @@ import ytdlp_runner
 
 class RunnerOptionsTest(unittest.TestCase):
 
+    def test_attempt_diagnostics_reset_clears_previous_provider_and_fallbacks(self):
+        ytdlp_runner._LAST_ERROR_DIAGNOSTICS = {"provider_name": "Snapchat", "bytes_written": 2888013}
+        ytdlp_runner._LAST_FALLBACK_ATTEMPTS = [{"provider": "microlink", "http_status": 429}]
+        ytdlp_runner._reset_attempt_state()
+        self.assertEqual(ytdlp_runner._LAST_ERROR_DIAGNOSTICS, {})
+        self.assertEqual(ytdlp_runner._LAST_FALLBACK_ATTEMPTS, [])
+
+
     def test_impersonate_string_is_converted_to_object_before_youtubedl(self):
         options = ytdlp_runner.normalize_ytdlp_options({"impersonate": "CHROME-152"})
         self.assertIsInstance(options["impersonate"], FakeImpersonateTarget)
