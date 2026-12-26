@@ -292,6 +292,23 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertNotIn("Unlimited", activity)
         self.assertNotIn("unlimited", activity)
 
+    def test_x_api_uses_syndication_without_cookies_and_graphql_with_cookies(self):
+        public_options = {}
+        ytdlp_runner._apply_x_api_preference("https://x.com/user/status/123", public_options)
+        self.assertEqual(public_options["extractor_args"]["twitter"]["api"], ["syndication"])
+        cookie_options = {"cookiefile": "/tmp/cookies.txt"}
+        ytdlp_runner._apply_x_api_preference("https://twitter.com/user/status/123", cookie_options)
+        self.assertEqual(cookie_options["extractor_args"]["twitter"]["api"], ["graphql"])
+
+    def test_x_http_403_is_classified_as_auth_or_session_rejected(self):
+        try:
+            raise RuntimeError("HTTP Error 403: Forbidden")
+        except RuntimeError as exc:
+            data = ytdlp_runner._capture_python_exception(exc, "metadata_extraction", "https://x.com/user/status/123")
+        self.assertEqual(data["provider_name"], "X")
+        self.assertEqual(data["provider_http_status"], 403)
+        self.assertEqual(data["final_failure_reason"], "AUTH_REQUIRED_OR_SESSION_REJECTED")
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
