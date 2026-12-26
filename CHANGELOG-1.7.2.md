@@ -4,8 +4,8 @@
 
 - Set Android minimum SDK to 24 (Android 7.0), target SDK 35 and compile SDK 35.
 - Enable core-library desugaring for Android 7.x compatibility.
-- Preserve the exact v1.7.1 sideload signing identity for beta APK/AAB updates. This repository staging key is for direct sideload testing only and is not a Google Play production signing key.
-- Support protected production signing credentials when all four CI secrets are supplied; partial configuration fails closed.
+- Always sign the GitHub sideload APK with the exact v1.7.1 sideload certificate so existing users can update in place. This repository staging key is not a Google Play production key.
+- Sign the AAB with the v1.7.1 sideload key when production credentials are absent, or with the protected production key when all four CI secrets are supplied. Partial production-key configuration fails closed.
 - Build ARM64 APK and AAB artifacts and verify APK alignment, APK v2/v3 signatures, AAB signature and SHA-256 checksums.
 - Explicitly mark release builds non-debuggable and non-test-only.
 
