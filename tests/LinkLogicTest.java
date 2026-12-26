@@ -100,6 +100,14 @@ public class LinkLogicTest {
             UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/t/ZM123/"), true);
         check("TikTok home redirect is not a media URL",
             UrlNormalizer.isTikTokMediaUrl("https://www.tiktok.com/?_r=1"), false);
+        check("Snapchat platform recognized",
+            LinkLogic.platformName("https://www.snapchat.com/spotlight/abc"), "Snapchat");
+        check("Snapchat short links require redirect resolution",
+            UrlNormalizer.needsRedirectResolution("https://shortt.snapchat.com/abc"), true);
+        check("Snapchat redirect stays on Snapchat",
+            UrlNormalizer.isSamePlatformRedirect(
+                "https://shortt.snapchat.com/abc",
+                "https://www.snapchat.com/spotlight/abc"), true);
 
         DownloadErrorMapper.Mapped facebookBlocked = DownloadErrorMapper.map(
             "ERROR: [facebook] 123: No video found. This post may require logging in.");
