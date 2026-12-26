@@ -1,4 +1,5 @@
 import sys
+import json
 import types
 import unittest
 from pathlib import Path
@@ -362,7 +363,9 @@ class RunnerOptionsTest(unittest.TestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
-        self.assertIn("downloadDirectMedia(context, directUrl, url, target, videoId, listener)", source)
+        self.assertIn("resolveFreshDirectMedia(url, descriptor)", source)
+        self.assertIn('descriptor.optString("source", "yt_dlp")', source)
+        self.assertIn('"fallback_adapter".equals(sourceKind)', source)
         self.assertIn("String freshUrl = directUrl == null ? \"\" : directUrl.trim()", source)
         self.assertNotIn("extractMetadataJson(context, pageUrl, true)", source)
 
