@@ -1199,7 +1199,7 @@ public class MainActivity extends Activity {
                 YtDlpMediaEngine.ImageOption chosen = info.images.get(selectedImage[0]);
                 String quality = chosen.width > 0 && chosen.height > 0
                     ? chosen.width + " × " + chosen.height : "Best image";
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "size varies";
+                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
                 download.setText("Download Image · " + quality + " · " + size);
             } else {
                 download.setText("Download");
