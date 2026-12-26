@@ -94,8 +94,8 @@ jobs:
           APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
           VERSION_CODE="$(awk '/^[[:space:]]*versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)"
 
-          if [ "$VERSION_CODE" != "34" ]; then
-            echo "This workflow only publishes versionCode 34; found $VERSION_CODE"
+          if [ "$VERSION_CODE" != "35" ]; then
+            echo "This workflow only publishes versionCode 35; found $VERSION_CODE"
             exit 1
           fi
 
@@ -105,8 +105,8 @@ jobs:
           fi
 
           test -n "$APP_VERSION"
-          if [ "$APP_VERSION" != "1.7.1" ]; then
-            echo "This workflow only publishes the approved v1.7.1 release; found $APP_VERSION"
+          if [ "$APP_VERSION" != "1.7.2" ]; then
+            echo "This workflow only publishes the approved v1.7.2 release; found $APP_VERSION"
             exit 1
           fi
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
@@ -136,6 +136,35 @@ jobs:
             exit 1
           fi
 
+      - name: Configure release signing (protected production key or v1.7.1 sideload identity)
+        shell: bash
+        env:
+          RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          values=("$RELEASE_KEYSTORE_BASE64" "$RELEASE_STORE_PASSWORD" "$RELEASE_KEY_ALIAS" "$RELEASE_KEY_PASSWORD")
+          present=0
+          for value in "${values[@]}"; do [ -n "$value" ] && present=$((present + 1)); done
+          if [ "$present" -ne 0 ] && [ "$present" -ne 4 ]; then
+            echo "Production signing secrets are partially configured; refusing to build."
+            exit 1
+          fi
+          if [ "$present" -eq 4 ]; then
+            mkdir -p "$RUNNER_TEMP/zyro-signing"
+            printf '%s' "$RELEASE_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/zyro-signing/release.jks"
+            test -s "$RUNNER_TEMP/zyro-signing/release.jks"
+            {
+              echo "ZYRO_RELEASE_KEYSTORE_PATH=$RUNNER_TEMP/zyro-signing/release.jks"
+              echo "ZYRO_RELEASE_STORE_PASSWORD=$RELEASE_STORE_PASSWORD"
+              echo "ZYRO_RELEASE_KEY_ALIAS=$RELEASE_KEY_ALIAS"
+              echo "ZYRO_RELEASE_KEY_PASSWORD=$RELEASE_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            echo "Production release signing selected."
+          else
+            echo "Using the v1.7.1-compatible sideload-only signing identity."
+          fi
       - name: Build release APK
         run: ./build-apk.sh
 
@@ -190,6 +219,7 @@ jobs:
         run: |
           test -f "CHANGELOG-${APP_VERSION}.md"
           compgen -G "dist/*.apk" >/dev/null
+          compgen -G "dist/*.aab" >/dev/null
           test -f dist/checksums.txt
 
       - name: Publish GitHub Release
@@ -201,7 +231,9 @@ jobs:
           body_path: CHANGELOG-${{ needs.build.outputs.app_version }}.md
           files: |
             dist/*.apk
+            dist/*.aab
             dist/checksums.txt
+            dist/SIGNING-NOTICE.txt
             CHANGELOG-${{ needs.build.outputs.app_version }}.md
           fail_on_unmatched_files: true
           generate_release_notes: false
