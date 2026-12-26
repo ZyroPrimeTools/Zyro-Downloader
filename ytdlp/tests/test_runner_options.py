@@ -552,5 +552,59 @@ class RunnerOptionsTest(unittest.TestCase):
 
 
 
+    def test_direct_media_download_writes_nonzero_bytes_with_mocked_http_200(self):
+        import tempfile
+        from unittest.mock import patch
+        class FakeResponse:
+            status = 200
+            headers = {"content-type": "video/mp4"}
+            def __init__(self): self.chunks = [b"zyro-video-bytes", b""]
+            def read(self, size): return self.chunks.pop(0)
+            def close(self): pass
+        class FakeYdl:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def urlopen(self, request): return FakeResponse()
+        networking = types.ModuleType("yt_dlp.networking")
+        class FakeRequest:
+            def __init__(self, url, headers=None, extensions=None):
+                self.url, self.headers, self.extensions = url, headers, extensions
+        networking.Request = FakeRequest
+        with tempfile.TemporaryDirectory() as directory:
+            output = str(Path(directory) / "mock-video.mp4")
+            with patch.dict(sys.modules, {"yt_dlp.networking": networking}), \
+                 patch.object(ytdlp_runner, "_select_request_handler", return_value="curl_cffi"), \
+                 patch.object(ytdlp_runner, "_youtube_dl", return_value=FakeYdl()):
+                written = ytdlp_runner._download_direct_media_impl(
+                    "https://cdn.example/video.mp4", output, "https://www.tiktok.com/post")
+            self.assertGreater(written, 0)
+            self.assertTrue(Path(output).is_file())
+            self.assertGreater(Path(output).stat().st_size, 0)
+            self.assertEqual(Path(output).suffix, ".mp4")
+
+    def test_direct_media_download_rejects_non_media_http_response(self):
+        import tempfile
+        from unittest.mock import patch
+        class FakeResponse:
+            status = 403
+            headers = {"content-type": "text/html"}
+            def read(self, size): return b""
+            def close(self): pass
+        class FakeYdl:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def urlopen(self, request): return FakeResponse()
+        networking = types.ModuleType("yt_dlp.networking")
+        networking.Request = lambda *args, **kwargs: object()
+        with tempfile.TemporaryDirectory() as directory:
+            output = str(Path(directory) / "blocked.mp4")
+            with patch.dict(sys.modules, {"yt_dlp.networking": networking}), \
+                 patch.object(ytdlp_runner, "_select_request_handler", return_value="curl_cffi"), \
+                 patch.object(ytdlp_runner, "_youtube_dl", return_value=FakeYdl()):
+                with self.assertRaisesRegex(RuntimeError, "HTTP error 403"):
+                    ytdlp_runner._download_direct_media_impl(
+                        "https://cdn.example/video.mp4", output, "https://www.tiktok.com/post")
+
+
 if __name__ == "__main__":
     unittest.main()
