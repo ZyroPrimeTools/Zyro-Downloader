@@ -2391,6 +2391,18 @@ public class MainActivity extends Activity {
             13, ui.muted, false));
         page.addView(storage);
 
+        LinearLayout diagnostics = ui.card(this);
+        diagnostics.addView(ui.text(this, "Debug Report", 17, ui.text, true));
+        diagnostics.addView(ui.spacer(this, 6));
+        diagnostics.addView(ui.text(this,
+            "Create a local, sanitized JSON report for troubleshooting. It excludes cookies, tokens, authorization headers and URL query parameters. No report is uploaded.",
+            12, ui.muted, false));
+        diagnostics.addView(ui.spacer(this, 10));
+        Button createReport = ui.primaryButton(this, "Create Debug Report");
+        createReport.setOnClickListener(v -> showLocalDebugReport());
+        diagnostics.addView(createReport, ui.matchWrap());
+        page.addView(diagnostics);
+
         LinearLayout about = ui.card(this);
         ImageView aboutLogo = new ImageView(this);
         aboutLogo.setImageResource(R.drawable.zyro_logo);
@@ -2428,6 +2440,34 @@ public class MainActivity extends Activity {
         privacy.setOnClickListener(v -> showPrivacyDialog());
         about.addView(privacy, ui.matchWrap());
         page.addView(about);
+    }
+
+    private void showLocalDebugReport() {
+        String report = DebugReport.create(this, urlText, -1, "unknown",
+            "unknown", "unknown", "unknown", "not captured by current session",
+            "unknown", "unknown", "unknown");
+        new AlertDialog.Builder(this)
+            .setTitle("Local Debug Report")
+            .setMessage("The report contains device/app versions and a sanitized identifier for the URL currently entered. Attempt-specific HTTP status, format sizes and handler details show as unknown unless collected by the downloader runtime. No data is sent anywhere.")
+            .setNeutralButton("Copy JSON", (d, w) -> {
+                ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
+                    toast("Sanitized debug report copied.");
+                }
+            })
+            .setPositiveButton("Save JSON", (d, w) -> {
+                try {
+                    android.net.Uri saved = DebugReport.save(this, report);
+                    toast(Build.VERSION.SDK_INT >= 29
+                        ? "Saved to Download/Zyro/logs."
+                        : "Saved to app Downloads/Zyro/logs: " + saved.getLastPathSegment());
+                } catch (Exception e) {
+                    toast("Could not save report: " + e.getClass().getSimpleName());
+                }
+            })
+            .setNegativeButton("Close", null)
+            .show();
     }
 
     private boolean isBatteryUnrestricted() {
