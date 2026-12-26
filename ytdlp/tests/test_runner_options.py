@@ -342,6 +342,28 @@ class RunnerOptionsTest(unittest.TestCase):
             else:
                 networking_stub.Request = original_request
 
+    def test_microlink_api_does_not_pass_browser_impersonation(self):
+        import inspect
+        source = inspect.getsource(ytdlp_runner._microlink_fallback)
+        self.assertNotIn("impersonate=", source)
+
+    def test_direct_fallback_worker_uses_selected_url_without_reextracting(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn("downloadDirectMedia(context, directUrl, url, target, videoId, listener)", source)
+        self.assertIn("String freshUrl = directUrl == null ? \"\" : directUrl.trim()", source)
+        self.assertNotIn("extractMetadataJson(context, pageUrl, true)", source)
+
+    def test_root_applies_status_bar_and_cutout_insets(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text(encoding="utf-8")
+        self.assertIn("WindowCompat.setDecorFitsSystemWindows(getWindow(), false)", source)
+        self.assertIn("ViewCompat.setOnApplyWindowInsetsListener(content", source)
+        self.assertIn("WindowInsetsCompat.Type.statusBars()", source)
+        self.assertIn("WindowInsetsCompat.Type.displayCutout()", source)
+
     def test_x_api_uses_syndication_without_cookies_and_graphql_with_cookies(self):
         public_options = {}
         ytdlp_runner._apply_x_api_preference("https://x.com/user/status/123", public_options)

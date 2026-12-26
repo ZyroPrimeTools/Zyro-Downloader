@@ -37,6 +37,11 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -164,7 +169,17 @@ public class MainActivity extends Activity {
         }
         content = new FrameLayout(this);
         content.setBackgroundColor(ui.bg);
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        ViewCompat.setOnApplyWindowInsetsListener(content, (view, windowInsets) -> {
+            Insets safe = windowInsets.getInsets(
+                WindowInsetsCompat.Type.statusBars()
+                    | WindowInsetsCompat.Type.displayCutout()
+                    | WindowInsetsCompat.Type.navigationBars());
+            view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+            return windowInsets;
+        });
         setContentView(content);
+        ViewCompat.requestApplyInsets(content);
         show(screen);
         handler.postDelayed(refresher, 1200);
         UpdateManager.cleanupOldUpdates(this);
@@ -566,7 +581,7 @@ public class MainActivity extends Activity {
         scroll.setFillViewport(true);
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(16), dp(14), dp(16), dp(24));
+        page.setPadding(dp(16), dp(10), dp(16), dp(16));
         scroll.addView(page);
         if (target == STUDIO) buildStudio(page);
         else if (target == SETTINGS) buildSettings(page);

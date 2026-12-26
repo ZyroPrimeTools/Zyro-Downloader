@@ -811,7 +811,7 @@ public final class YtDlpMediaEngine {
                 File source;
                 if (!directUrl.isEmpty()) {
                     source = new File(root, "audio-source.mp3");
-                    downloadDirectMedia(context, url, source, id, listener);
+                    downloadDirectMedia(context, directUrl, url, source, id, listener);
                 } else {
                     source = fetchFormat(context, url, id, extractorProfile, root, temp, "audio", listener);
                 }
@@ -834,7 +834,7 @@ public final class YtDlpMediaEngine {
             String directUrl = spec.optString("directUrl", "");
             if (!directUrl.isEmpty()) {
                 File target = new File(root, safeBase + "." + sourceExt);
-                downloadDirectMedia(context, url, target, videoId, listener);
+                downloadDirectMedia(context, directUrl, url, target, videoId, listener);
                 lastOutcome = "download_success";
                 return requireOutput(target);
             }
@@ -903,36 +903,12 @@ public final class YtDlpMediaEngine {
         }
     }
 
-    private static void downloadDirectMedia(Context context, String pageUrl, File target,
+    private static void downloadDirectMedia(Context context, String directUrl, String pageUrl, File target,
                                              String selectedFormatId, ProgressListener listener) throws Exception {
-        // Re-open the page at tap time and use its newly signed OG media URL.
-        String freshUrl = "";
-        if (selectedFormatId != null && selectedFormatId.startsWith("tikwm-")) {
-            PyObject refreshed = Python.getInstance().getModule("ytdlp_runner")
-                .callAttr("refresh_tikwm_media_url", pageUrl, selectedFormatId);
-            freshUrl = refreshed == null ? "" : refreshed.toJava(String.class);
-        } else {
-            String metadata = extractMetadataJson(context, pageUrl, true);
-            JSONObject root = lastJsonObject(metadata);
-            String fallbackType = root == null ? "" : root.optString("_zyro_fallback", "");
-            if (root != null && !fallbackType.isEmpty()) {
-                JSONArray formats = root.optJSONArray("formats");
-                JSONObject selected = null;
-                if (formats != null) {
-                    for (int i = 0; i < formats.length(); i++) {
-                        JSONObject candidate = formats.optJSONObject(i);
-                        if (candidate != null && selectedFormatId.equals(candidate.optString("format_id", ""))) {
-                            selected = candidate;
-                            break;
-                        }
-                    }
-                    if (selected == null && formats.length() > 0) selected = formats.optJSONObject(0);
-                }
-                freshUrl = selected == null ? "" : selected.optString("url", "");
-            }
-        }
+        // Use the exact fallback URL selected from metadata; do not re-extract the page.
+        String freshUrl = directUrl == null ? "" : directUrl.trim();
         if (freshUrl.isEmpty()) {
-            throw new IOException("The direct media URL could not be refreshed. Analyze the post again.");
+            throw new IOException("The selected direct media URL is missing. Analyze the post again.");
         }
         if (freshUrl.isEmpty() || !freshUrl.startsWith("https://")) {
             throw new IOException("The platform did not return a fresh secure media URL.");
