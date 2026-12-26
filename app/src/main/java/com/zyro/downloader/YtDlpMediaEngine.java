@@ -70,6 +70,7 @@ public final class YtDlpMediaEngine {
     public static volatile long lastFileSize;
     public static volatile String lastFileStatus = "unknown";
     public static volatile String lastExtractionStage = "unknown";
+    public static volatile String lastMediaType = "unknown";
     public static volatile String lastActiveHandler = "unknown";
     public static volatile String lastPythonVersion = "unknown";
     public static volatile String lastYtDlpVersion = "unknown";
@@ -872,6 +873,7 @@ public final class YtDlpMediaEngine {
         lastAttemptUrl = url == null ? "" : url;
         lastOutcome = "download_started";
         lastExtractionStage = "format_selected";
+        lastMediaType = spec.optString("mode", "unknown");
         lastOutputFilename = "unknown"; lastOutputExtension = "unknown"; lastSaveLocation = "unknown";
         lastFileExists = false; lastFileSize = 0; lastFileStatus = "failed";
         lastSelectedFormatDescriptorJson = "{}";
