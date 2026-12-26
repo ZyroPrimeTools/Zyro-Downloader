@@ -2320,6 +2320,13 @@ public class MainActivity extends Activity {
         page.addView(engine);
 
         LinearLayout platformAccess = ui.card(this);
+        GradientDrawable platformSurface = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            ui.dark ? new int[]{0xFF102A2D, 0xFF18283A, 0xFF1E2340}
+                : new int[]{0xFFEAFBF7, 0xFFF0F7FC, 0xFFF1F0FF});
+        platformSurface.setCornerRadius(dp(22));
+        platformSurface.setStroke(dp(1), ui.dark ? 0xFF286B69 : 0xFF9CCFC7);
+        platformAccess.setBackground(platformSurface);
+        platformAccess.setElevation(dp(4));
         platformAccess.addView(ui.text(this, "Platform access (optional)", 17, ui.text, true));
         platformAccess.addView(ui.spacer(this, 6));
         platformAccess.addView(ui.text(this,
@@ -2329,6 +2336,7 @@ public class MainActivity extends Activity {
         LinearLayout cookieActions = ui.row(this);
         Button importCookies = ui.primaryButton(this,
             YtDlpMediaEngine.hasPlatformCookies(this) ? "Replace cookies.txt" : "Import cookies.txt");
+        importCookies.setMinHeight(dp(48)); importCookies.setMinimumHeight(dp(48));
         importCookies.setOnClickListener(v -> pickPlatformCookies());
         cookieActions.addView(importCookies, new LinearLayout.LayoutParams(0, dp(40), 1f));
         if (YtDlpMediaEngine.hasPlatformCookies(this)) {
@@ -2343,11 +2351,18 @@ public class MainActivity extends Activity {
         }
         platformAccess.addView(cookieActions);
         platformAccess.addView(ui.spacer(this, 5));
-        platformAccess.addView(ui.text(this,
+        TextView cookieStatus = ui.text(this,
             YtDlpMediaEngine.hasPlatformCookies(this)
-                ? "Status: cookies imported on this device."
-                : "Status: no platform cookies imported. Public links are still supported.",
-            11, ui.muted, false));
+                ? "  SESSION READY  •  Clear  "
+                : "  NO COOKIES IMPORTED  ",
+            11, ui.dark ? 0xFF8DE5D4 : 0xFF087F70, true);
+        GradientDrawable cookieChip = new GradientDrawable();
+        cookieChip.setColor(ui.dark ? 0x3320BFA5 : 0x1A0B9B84);
+        cookieChip.setCornerRadius(dp(30));
+        cookieChip.setStroke(dp(1), ui.dark ? 0x664DD6C3 : 0x5580CFC2);
+        cookieStatus.setBackground(cookieChip);
+        cookieStatus.setPadding(dp(10), dp(7), dp(10), dp(7));
+        platformAccess.addView(cookieStatus);
         page.addView(platformAccess);
 
         bg.execute(() -> {
@@ -2374,13 +2389,31 @@ public class MainActivity extends Activity {
         page.addView(storage);
 
         LinearLayout diagnostics = ui.card(this);
+        GradientDrawable diagnosticsSurface = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            ui.dark ? new int[]{0xFF142535, 0xFF1C2440, 0xFF25203D}
+                : new int[]{0xFFEAF5FF, 0xFFF0F1FF, 0xFFF9F0FF});
+        diagnosticsSurface.setCornerRadius(dp(22));
+        diagnosticsSurface.setStroke(dp(1), ui.dark ? 0xFF405A86 : 0xFFA8B7E0);
+        diagnostics.setBackground(diagnosticsSurface);
+        diagnostics.setElevation(dp(4));
         diagnostics.addView(ui.text(this, "Debug Report", 17, ui.text, true));
         diagnostics.addView(ui.spacer(this, 6));
         diagnostics.addView(ui.text(this,
             "Create a local, sanitized JSON report for troubleshooting. It excludes cookies, tokens, authorization headers and URL query parameters. No report is uploaded.",
             12, ui.muted, false));
         diagnostics.addView(ui.spacer(this, 10));
+        TextView diagnosticsStatus = ui.text(this, "  DIAGNOSTICS READY  ", 11,
+            ui.dark ? 0xFF9CCBFF : 0xFF345C9B, true);
+        GradientDrawable diagnosticsChip = new GradientDrawable();
+        diagnosticsChip.setColor(ui.dark ? 0x333F83D6 : 0x1A477AC4);
+        diagnosticsChip.setCornerRadius(dp(30));
+        diagnosticsChip.setStroke(dp(1), ui.dark ? 0x665A9BEA : 0x557DA5E2);
+        diagnosticsStatus.setBackground(diagnosticsChip);
+        diagnosticsStatus.setPadding(dp(10), dp(7), dp(10), dp(7));
+        diagnostics.addView(diagnosticsStatus);
+        diagnostics.addView(ui.spacer(this, 8));
         Button createReport = ui.primaryButton(this, "Create Debug Report");
+        createReport.setMinHeight(dp(48)); createReport.setMinimumHeight(dp(48));
         createReport.setOnClickListener(v -> showLocalDebugReport());
         diagnostics.addView(createReport, ui.matchWrap());
         page.addView(diagnostics);
