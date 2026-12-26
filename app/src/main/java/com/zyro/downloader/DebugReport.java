@@ -9,6 +9,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -18,6 +19,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.regex.Pattern;
+import java.util.regex.Matcher;
 
 /** Local-only, credential-free diagnostics. Never uploads or reads cookie/header values. */
 public final class DebugReport {
@@ -47,6 +49,7 @@ public final class DebugReport {
             report.put("duration_seconds", safe(duration));
             report.put("download_http_status", safe(httpStatus));
             report.put("error_class", safe(errorClass));
+            report.put("traceback_frames", tracebackFrames(YtDlpMediaEngine.lastTraceback, errorClass));
             report.put("outcome", safe(outcome));
             report.put("redaction", "No cookies, tokens, authorization headers, request headers, or URL query parameters are collected.");
         } catch (Exception ignored) { }
@@ -95,6 +98,46 @@ public final class DebugReport {
         } catch (Exception ignored) {
             return "unavailable";
         }
+    }
+
+
+    /** Extract only structural frame metadata; never include source lines, locals, or arguments. */
+    private static JSONArray tracebackFrames(String trace, String errorClass) {
+        JSONArray frames = new JSONArray();
+        String type = safe(errorClass);
+        String module = "unknown";
+        int dot = type.lastIndexOf('.');
+        if (dot > 0) module = type.substring(0, dot);
+        Pattern javaFrame = Pattern.compile("at ([A-Za-z0-9_.$]+)\\(([^():]+):(\\d+)\\)");
+        Pattern pythonFrame = Pattern.compile("File \\\"([^\\\"]+)\\\", line (\\d+), in ([^\\s]+)");
+        String[] lines = (trace == null ? "" : trace).split("\\n");
+        for (String line : lines) {
+            Matcher jm = javaFrame.matcher(line);
+            Matcher pm = pythonFrame.matcher(line);
+            try {
+                JSONObject frame = new JSONObject();
+                if (jm.find()) {
+                    String method = jm.group(1);
+                    frame.put("file", jm.group(2));
+                    frame.put("line", Integer.parseInt(jm.group(3)));
+                    frame.put("func", method.substring(method.lastIndexOf('.') + 1));
+                    frame.put("exception_type", type);
+                    frame.put("exception_module", module);
+                } else if (pm.find()) {
+                    String path = pm.group(1).replace('\\', '/');
+                    frame.put("file", path.substring(path.lastIndexOf('/') + 1));
+                    frame.put("line", Integer.parseInt(pm.group(2)));
+                    frame.put("func", pm.group(3));
+                    frame.put("exception_type", type);
+                    frame.put("exception_module", module);
+                } else {
+                    continue;
+                }
+                frames.put(frame);
+                if (frames.length() >= 40) break;
+            } catch (Exception ignored) { }
+        }
+        return frames;
     }
 
     public static Uri save(Context context, String json) throws Exception {
