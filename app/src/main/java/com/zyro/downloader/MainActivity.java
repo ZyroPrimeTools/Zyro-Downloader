@@ -268,6 +268,13 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == 5) continueStartupRequirements();
+        else if (requestCode == REQUEST_DEBUG_REPORT_STORAGE) {
+            String report = pendingDebugReport;
+            pendingDebugReport = null;
+            if (grantResults.length > 0 && grantResults[0] == android.content.pm.PackageManager.PERMISSION_GRANTED && report != null) {
+                writeLocalDebugReport(report);
+            } else toast("Storage permission was not granted; report was not saved.");
+        }
     }
 
     /** Silent background update check (throttled to once every 6 hours). */
@@ -2442,6 +2449,9 @@ public class MainActivity extends Activity {
         page.addView(about);
     }
 
+    private static final int REQUEST_DEBUG_REPORT_STORAGE = 44;
+    private String pendingDebugReport;
+
     private void showLocalDebugReport() {
         String report = DebugReport.create(this, urlText, -1, "unknown",
             "unknown", "unknown", "unknown", "not captured by current session",
@@ -2456,18 +2466,28 @@ public class MainActivity extends Activity {
                     toast("Sanitized debug report copied.");
                 }
             })
-            .setPositiveButton("Save JSON", (d, w) -> {
-                try {
-                    android.net.Uri saved = DebugReport.save(this, report);
-                    toast(Build.VERSION.SDK_INT >= 29
-                        ? "Saved to Download/Zyro/logs."
-                        : "Saved to app Downloads/Zyro/logs: " + saved.getLastPathSegment());
-                } catch (Exception e) {
-                    toast("Could not save report: " + e.getClass().getSimpleName());
-                }
-            })
+            .setPositiveButton("Save JSON", (d, w) -> saveLocalDebugReport(report))
             .setNegativeButton("Close", null)
             .show();
+    }
+
+    private void saveLocalDebugReport(String report) {
+        if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            pendingDebugReport = report;
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, REQUEST_DEBUG_REPORT_STORAGE);
+            return;
+        }
+        writeLocalDebugReport(report);
+    }
+
+    private void writeLocalDebugReport(String report) {
+        try {
+            DebugReport.save(this, report);
+            toast("Saved to Download/Zyro/logs.");
+        } catch (Exception e) {
+            toast("Could not save report: " + e.getClass().getSimpleName());
+        }
     }
 
     private boolean isBatteryUnrestricted() {
