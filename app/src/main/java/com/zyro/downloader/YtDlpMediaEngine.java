@@ -63,6 +63,13 @@ public final class YtDlpMediaEngine {
     public static volatile String lastDirectVsYtdlp = "unknown";
     public static volatile boolean lastFreshUrlResolved;
     public static volatile long lastBytesWritten;
+    public static volatile String lastOutputFilename = "unknown";
+    public static volatile String lastOutputExtension = "unknown";
+    public static volatile String lastSaveLocation = "unknown";
+    public static volatile boolean lastFileExists;
+    public static volatile long lastFileSize;
+    public static volatile String lastFileStatus = "unknown";
+    public static volatile String lastExtractionStage = "unknown";
     public static volatile String lastActiveHandler = "unknown";
     public static volatile String lastPythonVersion = "unknown";
     public static volatile String lastYtDlpVersion = "unknown";
@@ -245,6 +252,7 @@ public final class YtDlpMediaEngine {
         lastHttpStatus = "unknown";
         lastErrorClass = "unknown";
         lastOutcome = "metadata extraction started";
+        lastExtractionStage = "metadata_extraction";
         Info info = new Info();
         info.url = url;
         info.provider = LinkLogic.platformName(url);
@@ -863,6 +871,9 @@ public final class YtDlpMediaEngine {
         if (!root.mkdirs() && !root.isDirectory()) throw new IOException("Could not prepare the temporary download folder.");
         lastAttemptUrl = url == null ? "" : url;
         lastOutcome = "download_started";
+        lastExtractionStage = "format_selected";
+        lastOutputFilename = "unknown"; lastOutputExtension = "unknown"; lastSaveLocation = "unknown";
+        lastFileExists = false; lastFileSize = 0; lastFileStatus = "failed";
         lastSelectedFormatDescriptorJson = "{}";
         lastMatchedFormatId = "unknown";
         lastDirectVsYtdlp = "unknown";
@@ -980,6 +991,7 @@ public final class YtDlpMediaEngine {
                 lastHttpStatus = httpStatusFrom(e.getMessage());
             }
             lastOutcome = "download_failed";
+            lastFileStatus = "failed"; lastFileExists = false;
             throw e;
         } finally {
             // Remove orphan .part/.ytdl fragments on failure and success;
@@ -1215,6 +1227,13 @@ public final class YtDlpMediaEngine {
 
     private static File requireOutput(File target) throws IOException {
         if (target == null || !target.isFile() || target.length() <= 0) throw new IOException("The selected media file was not created.");
+        lastOutputFilename = target.getName();
+        int dot = target.getName().lastIndexOf('.');
+        lastOutputExtension = dot >= 0 ? target.getName().substring(dot).toLowerCase(Locale.US) : "unknown";
+        lastBytesWritten = target.length();
+        lastFileSize = target.length();
+        lastFileExists = true;
+        lastFileStatus = "staged";
         return target;
     }
 
