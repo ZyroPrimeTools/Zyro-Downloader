@@ -485,5 +485,72 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertNotIn("https://", serialized)
 
 
+    def test_resolve_fresh_download_uses_new_provider_url_and_selected_format(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "id": "tikwm", "_zyro_fallback": "tikwm_api",
+                "formats": [
+                    {"format_id": "tikwm-hd", "url": "https://cdn.example/fresh-1080.mp4",
+                     "ext": "mp4", "height": 1080, "vcodec": "h264", "acodec": "none"},
+                    {"format_id": "tikwm-sd", "url": "https://cdn.example/fresh-720.mp4",
+                     "ext": "mp4", "height": 720, "vcodec": "h264", "acodec": "none"},
+                    {"format_id": "tikwm-audio", "url": "https://cdn.example/audio.mp3",
+                     "ext": "mp3", "vcodec": "none", "acodec": "aac"},
+                ],
+            }
+            descriptor = {"source": "fallback_adapter", "provider": "tikwm_api",
+                          "format_id": "tikwm-hd", "media_type": "video",
+                          "height": 1080, "quality_label": "1080p", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "TikTok", "https://www.tiktok.com/@u/video/1", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["fresh_url"], "https://cdn.example/fresh-1080.mp4")
+            self.assertNotIn("stale", result["fresh_url"])
+            self.assertEqual(result["matched_format_id"], "tikwm-hd")
+            self.assertEqual(result["actual_request_handler"], "curl_cffi")
+            self.assertIn("Referer", result["headers"])
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_resolve_fresh_download_rejects_missing_format_and_type_switch(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "id": "tikwm", "formats": [
+                    {"format_id": "audio", "url": "https://cdn.example/audio.mp3",
+                     "ext": "mp3", "vcodec": "none", "acodec": "aac"}
+                ]}
+            descriptor = {"source": "fallback_adapter", "provider": "tikwm",
+                          "format_id": "gone", "media_type": "video",
+                          "height": 1080, "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "TikTok", "https://www.tiktok.com/@u/video/1", json.dumps(descriptor)))
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "FORMAT_NO_LONGER_AVAILABLE")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_resolve_fresh_download_yt_dlp_returns_same_dash_selector(self):
+        descriptor = {"source": "yt_dlp", "media_type": "video",
+                      "format_id": "137", "extra_selector": "137+140", "container": "mp4"}
+        result = json.loads(ytdlp_runner.resolve_fresh_download(
+            "YouTube", "https://youtu.be/example", json.dumps(descriptor)))
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["directive"], "yt_dlp")
+        self.assertEqual(result["format_selector"], "137+140")
+        self.assertEqual(result["merge_output_format"], "mp4")
+
+    def test_video_descriptor_is_serialized_with_dash_pair_and_source(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn('json.put("selectedFormatDescriptor", descriptor)', source)
+        self.assertIn('descriptor.put("extra_selector", option.audioFormatId.isEmpty() ? option.formatId : option.formatId + "+" + option.audioFormatId)', source)
+        self.assertIn('descriptor.put("media_type", "video")', source)
+        self.assertIn('descriptor.put("media_type", "audio")', source)
+
+
+
 if __name__ == "__main__":
     unittest.main()
