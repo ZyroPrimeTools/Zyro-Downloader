@@ -17,6 +17,14 @@ public final class DiagnosticSanitizerTest {
         String safe = DiagnosticSanitizer.sanitize("HTTP 403 while reading https://example.com/video");
         if (!safe.contains("HTTP 403") || !safe.contains("example.com"))
             throw new AssertionError("Useful diagnostic context was lost");
+        String version = DiagnosticSanitizer.sanitize("{\"yt_dlp_version\":\"2026.12.12\"}");
+        if (!version.contains("2026.12.12"))
+            throw new AssertionError("yt-dlp version was incorrectly redacted: " + version);
+        String signedUrl = DiagnosticSanitizer.sanitize(
+            "failed https://example.com/watch?id=123&token=SIGNED_SECRET#private-fragment");
+        if (signedUrl.contains("id=123") || signedUrl.contains("SIGNED_SECRET")
+                || signedUrl.contains("private-fragment") || !signedUrl.contains("example.com"))
+            throw new AssertionError("Signed URL data was not safely redacted: " + signedUrl);
         System.out.println("DiagnosticSanitizerTest: PASS");
     }
 }

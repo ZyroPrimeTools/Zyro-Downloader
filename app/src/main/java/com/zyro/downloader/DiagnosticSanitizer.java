@@ -12,7 +12,7 @@ public final class DiagnosticSanitizer {
     private static final Pattern HEADER_LINE = Pattern.compile(
         "(?im)^(?:cookie2?|set-cookie|authorization|proxy-authorization|x-[a-z0-9-]*(?:token|key|auth)[a-z0-9-]*)\\s*:\\s*[^\\r\\n]*");
     private static final Pattern URL_QUERY_OR_FRAGMENT = Pattern.compile(
-        "(https?://[^\\s\\\"'<>?#]+)(?:\\?[^\\s\\\"'<>#]*|#[^\\s\\\"'<>]*)",
+        "(https?://[^\\s\\\"'<>?#]+)(?:\\?[^\\s\\\"'<>#]*(?:#[^\\s\\\"'<>]*)?|#[^\\s\\\"'<>]*)",
         Pattern.CASE_INSENSITIVE);
     private static final Pattern EMAIL = Pattern.compile(
         "(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b");
