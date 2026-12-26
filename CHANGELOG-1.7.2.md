@@ -25,6 +25,13 @@
 - Retain Facebook share/reel Open Graph video fallback and X legacy extractor fallback.
 - Preserve sequential video-then-audio merging: an audio fetch is not started if the video fetch fails.
 
+## Additional provider and diagnostics work
+
+- Configure YouTube player clients to exclude android_sdkless and fall back across default, web_safari and iOS player APIs. QuickJS/Deno is not bundled; the app reports JS runtime availability rather than claiming challenge execution.
+- Add curl_cffi-backed Open Graph video/image fallback for public Threads, Snapchat Spotlight and Facebook share pages. Video URLs are re-extracted at download tap time and fetched through Chrome-152 impersonation with the source-page Referer.
+- Add local Debug Report actions in Settings: copy sanitized JSON or save under Download/Zyro/logs. Reports include the last captured attempt, device/runtime versions, format sizes, HTTP status, error class and outcome. URL query parameters and credential material are excluded; reports are never uploaded.
+- Extend DASH size display to estimate video and audio components independently from bitrate and duration when exact or approximate sizes are missing.
+
 ## Verification and known limitations
 
 - The release workflow must pass Java regression tests, Python syntax/unit tests, ARM64 package/ELF closure verification and signed artifact checks before publishing.
