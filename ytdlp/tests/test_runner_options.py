@@ -292,6 +292,56 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertNotIn("Unlimited", activity)
         self.assertNotIn("unlimited", activity)
 
+    def test_direct_media_download_uses_curl_cffi_request_director(self):
+        import tempfile
+        import os
+        class FakeRequest:
+            def __init__(self, url, headers=None, extensions=None):
+                self.url, self.headers, self.extensions = url, headers, extensions
+        class FakeResponse:
+            status = 200
+            headers = {"content-type": "video/mp4"}
+            def __init__(self): self.chunks = [b"media-bytes", b""]
+            def read(self, size): return self.chunks.pop(0)
+            def close(self): pass
+        class FakeYDL:
+            def __init__(self, options): self.options = options; self.request = None
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def urlopen(self, request): self.request = request; return FakeResponse()
+        original_youtube_dl = ytdlp_runner._youtube_dl
+        original_select = ytdlp_runner._select_request_handler
+        original_request = networking_stub.Request if hasattr(networking_stub, "Request") else None
+        captured = {}
+        def factory(options):
+            captured["ydl"] = FakeYDL(options)
+            return captured["ydl"]
+        try:
+            networking_stub.Request = FakeRequest
+            ytdlp_runner._youtube_dl = factory
+            ytdlp_runner._select_request_handler = lambda url, options: "curl_cffi"
+            with tempfile.NamedTemporaryFile(delete=False) as output:
+                path = output.name
+            try:
+                count = ytdlp_runner.download_direct_media(
+                    "https://video.xx.fbcdn.net/video.mp4", path,
+                    "https://www.facebook.com/watch/"
+                )
+                self.assertEqual(count, len(b"media-bytes"))
+                self.assertEqual(open(path, "rb").read(), b"media-bytes")
+                request = captured["ydl"].request
+                self.assertEqual(request.extensions["impersonate"].value, "chrome-152")
+                self.assertEqual(request.headers["Referer"], "https://www.facebook.com/watch/")
+            finally:
+                os.unlink(path)
+        finally:
+            ytdlp_runner._youtube_dl = original_youtube_dl
+            ytdlp_runner._select_request_handler = original_select
+            if original_request is None:
+                delattr(networking_stub, "Request")
+            else:
+                networking_stub.Request = original_request
+
     def test_x_api_uses_syndication_without_cookies_and_graphql_with_cookies(self):
         public_options = {}
         ytdlp_runner._apply_x_api_preference("https://x.com/user/status/123", public_options)
