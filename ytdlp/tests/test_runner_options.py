@@ -825,5 +825,29 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn("best[protocol^=http][vcodec!=none][acodec!=none]", engine)
         self.assertIn("android_vr,web_safari,ios", engine)
 
+    def test_clean_stream_priority_precedes_stale_watermarked_format_id(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "_zyro_provider": "tikwm",
+                "formats": [
+                    {"format_id": "old-watermarked", "url": "https://cdn.tiktokcdn.com/wm.mp4", "ext": "mp4", "vcodec": "h264", "acodec": "aac", "no_watermark": False},
+                    {"format_id": "tikwm-hd", "url": "https://cdn.tiktokcdn.com/clean.mp4", "ext": "mp4", "vcodec": "h264", "acodec": "aac", "no_watermark": True},
+                ],
+            }
+            descriptor = {"source": "fallback_adapter", "provider": "tikwm", "format_id": "old-watermarked", "media_type": "video", "container": "mp4"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download("TikTok", "https://www.tiktok.com/@u/video/1", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["fresh_url"], "https://cdn.tiktokcdn.com/clean.mp4")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_attempt_state_reset_is_wired_before_inspect_and_download(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[2]
+        engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
+        self.assertIn("private static void resetAttemptState", engine)
+        self.assertGreaterEqual(engine.count("resetAttemptState(url,"), 2)
+
 if __name__ == "__main__":
     unittest.main()
