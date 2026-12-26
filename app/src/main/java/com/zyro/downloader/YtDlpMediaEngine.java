@@ -82,6 +82,7 @@ public final class YtDlpMediaEngine {
     public static final class VideoOption {
         public String formatId = "";
         public String audioFormatId = "";
+        public String directUrl = "";
         public String ext = "mp4";
         public String label = "";
         public String videoCodec = "";
@@ -392,7 +393,7 @@ public final class YtDlpMediaEngine {
 
 
     private static final class FormatRow {
-        String id, ext, videoCodec, audioCodec, note, extractorProfile;
+        String id, ext, videoCodec, audioCodec, note, extractorProfile, directUrl;
         boolean video, audio;
         int height, width;
         double fps, tbr, abr;
@@ -529,6 +530,8 @@ public final class YtDlpMediaEngine {
                 if (!video && !audio) continue;
                 FormatRow row = new FormatRow();
                 row.id = id;
+                row.directUrl = "curl_cffi_open_graph_video".equals(root.optString("_zyro_fallback", ""))
+                    ? f.optString("url", "") : "";
                 row.ext = ext.isEmpty() ? "mp4" : ext;
                 row.extractorProfile = root.optString("_zyro_extractor_profile", "");
                 row.video = video;
@@ -650,6 +653,7 @@ public final class YtDlpMediaEngine {
         for (FormatRow row : selected) {
             VideoOption option = new VideoOption();
             option.formatId = row.id;
+            option.directUrl = row.directUrl;
             option.audioFormatId = row.audio ? "" : bestAudioId;
             option.videoExtractorProfile = row.extractorProfile;
             option.audioExtractorProfile = row.audio ? row.extractorProfile
@@ -706,6 +710,7 @@ public final class YtDlpMediaEngine {
         try {
             json.put("mode", "video");
             json.put("formatId", option.formatId);
+            json.put("directUrl", option.directUrl == null ? "" : option.directUrl);
             json.put("audioId", option.audioFormatId);
             json.put("ext", option.ext);
             json.put("combined", option.combined);
@@ -806,6 +811,13 @@ public final class YtDlpMediaEngine {
             String videoId = spec.optString("formatId", "");
             String audioId = spec.optString("audioId", "");
             String sourceExt = safeExtension(spec.optString("ext", "mp4"));
+            String directUrl = spec.optString("directUrl", "");
+            if (!directUrl.isEmpty()) {
+                File target = new File(root, safeBase + "." + sourceExt);
+                downloadDirectMedia(context, url, target, listener);
+                lastOutcome = "download_success";
+                return requireOutput(target);
+            }
             String videoProfile = spec.optString("videoExtractorProfile", "");
             String audioProfile = spec.optString("audioExtractorProfile", videoProfile);
             File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
@@ -847,6 +859,30 @@ public final class YtDlpMediaEngine {
             // which then calls cleanup() to delete the whole job dir.
             cleanupOrphans(root);
         }
+    }
+
+    private static void downloadDirectMedia(Context context, String pageUrl, File target,
+                                             ProgressListener listener) throws Exception {
+        // Re-open the page at tap time and use its newly signed OG media URL.
+        String metadata = extractMetadataJson(context, pageUrl, true, false);
+        JSONObject root = lastJsonObject(metadata);
+        if (root == null || !"curl_cffi_open_graph_video".equals(root.optString("_zyro_fallback", ""))) {
+            throw new IOException("The direct media URL could not be refreshed. Analyze the post again.");
+        }
+        JSONArray formats = root.optJSONArray("formats");
+        JSONObject selected = formats == null ? null : formats.optJSONObject(0);
+        String freshUrl = selected == null ? "" : selected.optString("url", "");
+        if (freshUrl.isEmpty() || !freshUrl.startsWith("https://")) {
+            throw new IOException("The platform did not return a fresh secure media URL.");
+        }
+        if (listener != null) listener.onProgress(0, "Connecting to media CDN…");
+        PyObject result = Python.getInstance().getModule("ytdlp_runner")
+            .callAttr("download_direct_media", freshUrl, target.getAbsolutePath(), pageUrl);
+        long bytes = result == null ? 0 : result.toJava(Long.class);
+        if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
+            throw new IOException("The direct media endpoint returned no media bytes.");
+        }
+        if (listener != null) listener.onProgress(100, "Downloaded " + LinkLogic.formatSize(bytes));
     }
 
     private static File fetchFormat(Context context, String url, String formatId, String extractorProfile,
