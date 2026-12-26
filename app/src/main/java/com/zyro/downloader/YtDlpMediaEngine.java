@@ -847,6 +847,9 @@ public final class YtDlpMediaEngine {
         }
         request.addOption("--no-playlist");
         request.addOption("--newline");
+        request.addOption("--retries", "1");
+        request.addOption("--fragment-retries", "1");
+        request.addOption("--extractor-retries", "1");
         if (cleanUrl.toLowerCase(Locale.US).contains("youtube.com/")
                 || cleanUrl.toLowerCase(Locale.US).contains("youtu.be/")) {
             request.addOption("--extractor-args", "youtube:player_client=default,-android_sdkless");
