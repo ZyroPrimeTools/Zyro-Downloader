@@ -227,9 +227,9 @@ def parse_x_syndication(payload):
         if u: formats.append(_format(u,"x-photo-"+str(i+1),"jpg",True,False,REFERERS["x"]))
     if not formats:
         card=payload.get("card") or {}
-        for item in _walk(card):
+        for index, item in enumerate(_walk(card)):
             u=_safe_url(item.get("image_value") or item.get("media_url_https") or "")
-            if u: formats.append(_format(u,"x-card-image-"+str(i+1),"jpg",True,False,REFERERS["x"]))
+            if u: formats.append(_format(u,"x-card-image-"+str(index+1),"jpg",True,False,REFERERS["x"]))
     return _info(payload.get("text") or payload.get("full_text") or "X post",formats,"x_syndication")
 
 def parse_threads(body, page_url):
