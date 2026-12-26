@@ -1,0 +1,55 @@
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+
+
+class AppContractTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.activity = (ROOT / "app/src/main/java/com/zyro/downloader/MainActivity.java").read_text()
+        cls.ui = (ROOT / "app/src/main/java/com/zyro/downloader/Ui.java").read_text()
+        cls.runtime = (ROOT / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text()
+        cls.service = (ROOT / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text()
+        cls.gradle = (ROOT / "app/build.gradle").read_text()
+
+    def test_test6_version_and_application_identity(self):
+        self.assertIn("versionCode 44", self.gradle)
+        self.assertIn('versionName "1.7.6-test6"', self.gradle)
+        self.assertIn('applicationId "com.zyro.downloader"', self.gradle)
+
+    def test_front_screen_platform_login_and_settings_has_no_large_sign_in(self):
+        self.assertIn('setContentDescription("Platform login")', self.activity)
+        self.assertIn('private void showPlatformChooser()', self.activity)
+        settings = self.activity[self.activity.index("private void buildSettings"):self.activity.index("// ------------------------------------------------------------- Settings") + 80]
+        self.assertNotIn('Sign in inside Zyro', settings)
+        self.assertIn('Import cookies.txt', settings)
+
+    def test_compact_emerald_design_tokens(self):
+        self.assertIn('#00875A', self.ui)
+        self.assertIn('#007A4D', self.ui)
+        self.assertNotIn('#1E9E6B', self.ui)
+        self.assertIn('dp(c, 18)', self.ui)
+
+    def test_runtime_reports_working_directory_and_android_storage_backend(self):
+        self.assertIn('"working_directory"', self.runtime)
+        self.assertIn('"public_storage"', self.runtime)
+        self.assertIn('MediaStore scoped storage', self.runtime)
+
+    def test_android_7_9_uses_legacy_downloads_with_nonzero_file_verification(self):
+        self.assertIn('Build.VERSION.SDK_INT < 29', self.service)
+        self.assertIn('WRITE_EXTERNAL_STORAGE', self.service)
+        self.assertIn('target.length() <= 0', self.service)
+        self.assertIn('Environment.DIRECTORY_DOWNLOADS', self.service)
+
+    def test_format_size_uses_duration_and_bitrate_estimate(self):
+        self.assertIn('MediaSizeEstimator.estimateBytes(option.size, -1, option.durationSeconds, option.bitrate)', self.activity)
+
+    def test_twitter_extractor_is_still_in_the_existing_provider_adapter(self):
+        adapter = (ROOT / "ytdlp/src/main/python/provider_adapters.py").read_text()
+        self.assertIn('def _x_syndication', adapter)
+        self.assertIn('def _x_fxtwitter', adapter)
+        self.assertIn('parse_x_syndication', adapter)
+
+if __name__ == "__main__":
+    unittest.main()

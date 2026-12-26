@@ -279,7 +279,9 @@ public class MainActivity extends Activity {
         }
         new AlertDialog.Builder(this)
             .setTitle("Storage is ready")
-            .setMessage("This Android version uses protected scoped storage. Zyro Downloader can save downloads safely to Download/Zyro without requesting broad storage access.")
+            .setMessage(Build.VERSION.SDK_INT <= 28
+                ? "Android 7–9 uses the legacy Download/Zyro folder. If storage permission was denied, enable Files and media access in Android App settings before saving."
+                : "This Android version uses protected scoped storage. Zyro Downloader saves downloads safely to Download/Zyro through MediaStore.")
             .setCancelable(false)
             .setPositiveButton("Continue", (dialog, which) -> {
                 getSharedPreferences("zyro_startup", MODE_PRIVATE).edit()
@@ -640,7 +642,7 @@ public class MainActivity extends Activity {
         Button studio = chip("✦ Studio", false);
         studio.setOnClickListener(v -> { toolsResult = ""; studioUri = null; show(STUDIO); });
         header.addView(studio);
-        Button account = iconButton("♙");
+        Button account = iconButton(PlatformSessionManager.hasAnySession(this) ? "♙•" : "♙");
         account.setContentDescription("Platform login");
         account.setOnClickListener(v -> showPlatformChooser());
         header.addView(account, new LinearLayout.LayoutParams(dp(40), dp(40)));
@@ -1173,7 +1175,7 @@ public class MainActivity extends Activity {
                         : (option.label == null || option.label.isEmpty() ? "Video" : option.label);
                     String note = i == 0 ? "Best quality" : i == 1 ? "Recommended" : "More compatible";
                     if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
-                    addFormatChoice(options, quality, note, option.size, i == selectedVideo[0], () -> {
+                    addFormatChoice(options, quality, formatNote(note, option.formatId, option.ext, option.videoCodec, option.audioCodec), MediaSizeEstimator.estimateBytes(option.size, -1, option.durationSeconds, option.bitrate), i == selectedVideo[0], () -> {
                         selectedVideo[0] = index;
                         render[0].run();
                     });
@@ -1186,7 +1188,7 @@ public class MainActivity extends Activity {
                         ? Math.round(option.bitrate) + " kbps" : "Best available";
                     String note = i == 0 ? "Best audio" : "Standard";
                     if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
-                    addFormatChoice(options, quality, note, option.size, i == selectedAudio[0], () -> {
+                    addFormatChoice(options, quality, formatNote(note, option.formatId, option.ext, option.extractorProfile, ""), MediaSizeEstimator.estimateBytes(option.size, -1, option.durationSeconds, option.bitrate), i == selectedAudio[0], () -> {
                         selectedAudio[0] = index;
                         render[0].run();
                     });
@@ -1226,7 +1228,8 @@ public class MainActivity extends Activity {
             if (tab == TAB_VIDEO && !info.videos.isEmpty()) {
                 YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
                 String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
+                long estimated = MediaSizeEstimator.estimateBytes(chosen.size, -1, chosen.durationSeconds, chosen.bitrate);
+                String size = estimated > 0 ? "~" + LinkLogic.formatSize(estimated) : "Size unavailable";
                 String duration = chosen.durationSeconds > 0
                     ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
                 download.setText("Download Video · " + quality + duration + " · " + size);
@@ -1281,6 +1284,16 @@ public class MainActivity extends Activity {
 
         render[0].run();
         if (sheet != null) sheet.show();
+    }
+
+    private String formatNote(String note, String formatId, String container, String videoCodec, String audioCodec) {
+        StringBuilder value = new StringBuilder(note == null ? "" : note);
+        if (formatId != null && !formatId.isEmpty()) value.append("  ·  ").append(formatId);
+        if (container != null && !container.isEmpty()) value.append("  ·  ").append(container.toUpperCase(java.util.Locale.US));
+        String codecs = ((videoCodec == null ? "" : videoCodec) + " "
+            + (audioCodec == null ? "" : audioCodec)).trim();
+        if (!codecs.isEmpty()) value.append("  ·  ").append(codecs);
+        return value.toString();
     }
 
     private void addFormatChoice(LinearLayout parent, String quality, String note, long size,
