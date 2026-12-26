@@ -133,7 +133,7 @@ def unpack_dean_edwards(source):
         key = token(i)
         if i < len(words) and words[i]:
             payload = re.sub(r"\b"+re.escape(key)+r"\b", lambda _: words[i], payload)
-    return payload
+    return payload.replace(r'\\\"', '"').replace(r"\\'", "'")
 
 def parse_snaptik(body):
     unpacked = unpack_dean_edwards(body or "")
