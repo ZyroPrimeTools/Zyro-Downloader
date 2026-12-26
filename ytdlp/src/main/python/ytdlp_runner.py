@@ -321,7 +321,7 @@ def _apply_youtube_client_fallbacks(url, opts):
     extractor_args = dict(opts.get("extractor_args") or {})
     youtube_args = dict(extractor_args.get("youtube") or {})
     # Keep Android SDK-less excluded; web_safari and iOS are alternate player APIs.
-    youtube_args["player_client"] = ["default", "-android_sdkless", "android_vr", "web_safari", "ios"]
+    youtube_args["player_client"] = ["default", "-android_sdkless", "android_vr", "ios", "web_safari"]
     extractor_args["youtube"] = youtube_args
     opts["extractor_args"] = extractor_args
 
@@ -357,6 +357,8 @@ def extract_metadata_json(url, options):
                 if fallback is None:
                     fallback = _microlink_fallback(url)
                 if fallback is not None:
+                    if info.get("duration") and not fallback.get("duration"):
+                        fallback["duration"] = info.get("duration")
                     return json.dumps(fallback, sort_keys=True)
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
     except Exception as exc:
@@ -372,6 +374,11 @@ def extract_metadata_json(url, options):
         if fallback is None:
             fallback = _microlink_fallback(url)
         if fallback is not None:
+            if not fallback.get("duration"):
+                try:
+                    fallback["duration"] = locals().get("info", {}).get("duration")
+                except Exception:
+                    pass
             _LAST_ERROR_DIAGNOSTICS["fallback_attempts"] = list(_LAST_FALLBACK_ATTEMPTS)
             _LAST_ERROR_DIAGNOSTICS["outcome"] = "fallback_metadata_success"
             return json.dumps(fallback, sort_keys=True)
@@ -753,7 +760,7 @@ def _open_graph_media_fallback(url, opts):
                     ),
                 }
         allowed_video = ("sc-cdn.net", "snapkit.com", "snapchat.com",
-                         "fbcdn.net", "cdninstagram.com", "fbsbx.com",
+                         "fbcdn.net", "cdninstagram.com", "fbsbx.com", "threads.net", "threads.com",
                          "tiktokcdn.com", "tiktokcdn-us.com", "byteoversea.com",
                          "ibytedtos.com", "muscdn.com")
         allowed_image = allowed_video
@@ -1004,6 +1011,22 @@ def _format_media_type(item):
     return "image" if item.get("url") else ""
 
 
+def _estimated_size_bytes(item, duration_seconds=0):
+    for value in (item.get("filesize"), item.get("filesize_approx")):
+        try:
+            size = int(value or 0)
+            if size > 0:
+                return size
+        except (TypeError, ValueError):
+            pass
+    try:
+        duration = float(item.get("duration") or duration_seconds or 0)
+        bitrate = float(item.get("tbr") or item.get("abr") or 0)
+        return int(duration * bitrate * 1000 / 8) if duration > 0 and bitrate > 0 else 0
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _format_quality_label(item):
     height = item.get("height")
     if height:
@@ -1030,13 +1053,27 @@ def _provider_fallback_info(original_url, cookiefile=None):
     return fallback
 
 
-def resolve_fresh_download(platform, original_url, selected_format_descriptor_json):
-    """Resolve the user's exact selected fallback format again at tap/retry time.
+def _fresh_resolution_failure(message, original_url, provider_status=None):
+    try:
+        raise RuntimeError(str(message or "Fresh media URL resolution failed."))
+    except RuntimeError as exc:
+        data = _capture_python_exception(exc, "fresh_url_resolution", original_url)
+    if provider_status not in (None, "", "unknown"):
+        data["provider_http_status"] = provider_status
+        data["http_status"] = provider_status
+    return json.dumps({
+        "ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+        "message": data.get("final_failure_reason") or "Fresh media URL resolution failed.",
+        "provider_http_status": data.get("provider_http_status", "unknown"),
+        "python_traceback_frames": data.get("python_traceback_frames", []),
+    }, sort_keys=True)
 
-    Returns a JSON string so Chaquopy callers receive a stable bridge value.
-    yt-dlp-backed formats deliberately return a selector directive instead of
-    resolving a direct URL here.
-    """
+
+def resolve_fresh_download(platform, original_url, selected_format_descriptor_json):
+    """Refresh the selected provider stream; audio may be extracted from a muxed video."""
+    global _LAST_ERROR_DIAGNOSTICS, _LAST_FALLBACK_ATTEMPTS
+    _LAST_ERROR_DIAGNOSTICS = {}
+    _LAST_FALLBACK_ATTEMPTS = []
     try:
         descriptor = (json.loads(selected_format_descriptor_json)
                       if isinstance(selected_format_descriptor_json, str)
@@ -1049,8 +1086,8 @@ def resolve_fresh_download(platform, original_url, selected_format_descriptor_js
             selector = str(descriptor.get("extra_selector") or descriptor.get("format_id") or "best")
             return json.dumps({
                 "ok": True, "source": "yt_dlp", "directive": "yt_dlp",
-                "format_selector": selector, "merge_output_format": (
-                    "m4a" if media_type == "audio" else "mp4"),
+                "format_selector": selector,
+                "merge_output_format": "m4a" if media_type == "audio" else "mp4",
                 "ffmpeg_required": "+" in selector or media_type == "audio",
                 "actual_request_handler": "yt_dlp_request_director",
                 "matched_format_id": str(descriptor.get("format_id") or ""),
@@ -1061,12 +1098,38 @@ def resolve_fresh_download(platform, original_url, selected_format_descriptor_js
             raise ValueError("selected format source is invalid")
 
         fallback = _provider_fallback_info(original_url)
+        provider_status = "unknown"
+        provider_error = ""
+        try:
+            from provider_adapters import last_provider_diagnostics
+            provider_diag = last_provider_diagnostics()
+            provider_status = provider_diag.get("http_status", "unknown")
+            provider_error = provider_diag.get("error", "")
+            if provider_diag:
+                _LAST_FALLBACK_ATTEMPTS.append({
+                    "provider": provider_diag.get("provider", str(platform)),
+                    "http_status": provider_status,
+                    "outcome": provider_diag.get("outcome", "no_media"),
+                })
+        except Exception:
+            pass
         if not isinstance(fallback, dict):
-            return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
-                               "message": "The selected provider no longer exposes this format."})
-        formats = [item for item in (fallback.get("formats") or [])
-                   if isinstance(item, dict) and item.get("url")
-                   and _format_media_type(item) == media_type]
+            detail = provider_error or "Provider fallback chain returned no usable media formats."
+            return _fresh_resolution_failure(detail, original_url, provider_status)
+
+        all_formats = [item for item in (fallback.get("formats") or [])
+                       if isinstance(item, dict) and item.get("url")]
+        formats = [item for item in all_formats if _format_media_type(item) == media_type]
+        extract_audio_from_video = False
+        if media_type == "audio" and not formats:
+            # Snapchat/X and some Instagram/Facebook responses expose a muxed stream only.
+            formats = [item for item in all_formats if _format_media_type(item) == "video"]
+            extract_audio_from_video = bool(formats)
+        if not formats:
+            return _fresh_resolution_failure(
+                "Provider returned no " + media_type + " stream for the selected item.",
+                original_url, provider_status)
+
         wanted_provider = str(descriptor.get("provider") or "")
         wanted_id = str(descriptor.get("format_id") or "")
         wanted_height = int(descriptor.get("height") or 0)
@@ -1101,60 +1164,59 @@ def resolve_fresh_download(platform, original_url, selected_format_descriptor_js
                     + abs(int(item.get("height") or 0) - wanted_height),
                     str(item.get("format_id") or "")))[0]
             else:
-                strict_images = [item for item in formats
-                                 if (not wanted_width or int(item.get("width") or 0) == wanted_width)
-                                 and (not wanted_height or int(item.get("height") or 0) == wanted_height)
-                                 and (not wanted_container or str(item.get("ext") or "").lower() == wanted_container)]
-                if strict_images:
-                    chosen = strict_images[0]
-                elif formats:
-                    return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
-                                       "message": "The selected carousel image is no longer available."})
-                else:
-                    return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
-                                       "message": "The selected image is no longer available."})
+                return _fresh_resolution_failure(
+                    "The selected carousel image is no longer available.", original_url, provider_status)
         else:
             strict = [item for item in formats
                       if (not wanted_height or int(item.get("height") or 0) == wanted_height)
                       and (not wanted_quality or _format_quality_label(item) == wanted_quality)
                       and (not wanted_container or str(item.get("ext") or "").lower() == wanted_container)
                       and same_flags(item)]
-            if strict:
-                chosen = strict[0]
-            else:
-                candidates = [item for item in formats if same_flags(item)]
-                if not candidates:
-                    return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
-                                       "message": "No safe format match remains for the selected media type."})
-                def distance(item):
-                    height = int(item.get("height") or 0)
-                    height_delta = abs(height - wanted_height) if wanted_height and height else (0 if not wanted_height else 10**9)
-                    quality_penalty = 0 if not wanted_quality or _format_quality_label(item) == wanted_quality else 1
-                    container_penalty = 0 if not wanted_container or str(item.get("ext") or "").lower() == wanted_container else 1
-                    return (quality_penalty, height_delta, container_penalty, str(item.get("format_id") or ""))
-                chosen = sorted(candidates, key=distance)[0]
+            candidates = strict or [item for item in formats if same_flags(item)]
+            if not candidates:
+                return _fresh_resolution_failure(
+                    "No safe format match remains for the selected media type.", original_url, provider_status)
+            def distance(item):
+                height = int(item.get("height") or 0)
+                height_delta = abs(height - wanted_height) if wanted_height and height else (0 if not wanted_height else 10**9)
+                quality_penalty = 0 if not wanted_quality or _format_quality_label(item) == wanted_quality else 1
+                container_penalty = 0 if not wanted_container or str(item.get("ext") or "").lower() == wanted_container else 1
+                return (quality_penalty, height_delta, container_penalty, str(item.get("format_id") or ""))
+            chosen = sorted(candidates, key=distance)[0]
 
         fresh_url = str(chosen.get("url") or "")
         parsed = urlparse(fresh_url)
         if parsed.scheme != "https" or not parsed.hostname:
-            return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
-                               "message": "The provider returned an invalid media URL."})
+            return _fresh_resolution_failure(
+                "The provider returned an invalid media URL.", original_url, provider_status)
         headers = dict(chosen.get("http_headers") or {})
         headers["User-Agent"] = DESKTOP_CHROME_UA
         headers.setdefault("Referer", str(original_url))
+        ext = str(chosen.get("ext") or "").lower()
+        allowed_ext = {"mp4", "m4v", "mov", "webm", "mkv", "m4a", "mp3", "aac", "ogg",
+                       "opus", "wav", "jpg", "jpeg", "png", "webp", "gif", "avif", "heic"}
+        if ext not in allowed_ext:
+            ext = "mp4" if media_type in ("video", "audio") else "jpg"
+        duration = float(chosen.get("duration") or fallback.get("duration") or 0)
+        bitrate = float(chosen.get("tbr") or chosen.get("abr") or 0)
+        estimated = _estimated_size_bytes(chosen, duration)
         return json.dumps({
             "ok": True, "source": "fallback_adapter", "fresh_url": fresh_url,
             "headers": headers, "matched_format_id": str(chosen.get("format_id") or ""),
-            "media_type": media_type, "container": str(chosen.get("ext") or descriptor.get("container") or ""),
-            "actual_request_handler": "curl_cffi",
-            "estimated_bytes": int(chosen.get("filesize") or chosen.get("filesize_approx") or 0),
+            "media_type": media_type, "container": ext,
+            "actual_request_handler": "curl_cffi", "estimated_bytes": estimated,
             "provider": provider_of(chosen),
+            "provider_http_status": provider_status,
+            "extract_audio_from_video": extract_audio_from_video,
         }, sort_keys=True)
     except Exception as exc:
-        _capture_python_exception(exc, "fresh_url_resolution", original_url)
-        return json.dumps({"ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
-                           "message": _sanitize_exception_message(exc)}, sort_keys=True)
-
+        data = _capture_python_exception(exc, "fresh_url_resolution", original_url)
+        return json.dumps({
+            "ok": False, "error": "FORMAT_NO_LONGER_AVAILABLE",
+            "message": data.get("final_failure_reason") or _sanitize_exception_message(exc),
+            "provider_http_status": data.get("provider_http_status", "unknown"),
+            "python_traceback_frames": data.get("python_traceback_frames", []),
+        }, sort_keys=True)
 
 def execute(url, output_template, cli_flags, progress_callback=None):
     """

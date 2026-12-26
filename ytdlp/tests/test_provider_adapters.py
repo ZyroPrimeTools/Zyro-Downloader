@@ -63,4 +63,25 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertIsNone(p.parse_fdown('<a href="http://video.xx.fbcdn.net/v.mp4">HD</a>'))
         self.assertIsNone(p.parse_fdown('<a href="https://evil.example/v.mp4">HD</a>'))
 
+
+    def test_threads_og_video_meta_attribute_order_is_independent(self):
+        info = p.parse_threads(
+            '<meta content="https://cdn.threads.net/video.mp4" property="og:video:secure_url">',
+            "https://www.threads.net/@u/post/1")
+        self.assertTrue(any(item["format_id"] == "threads-og-video" for item in info["formats"]))
+
+    def test_instagram_video_versions_and_og_video_are_extracted(self):
+        body = (
+            '<script id="__NEXT_DATA__" type="application/json">'
+            '{"props":{"video_versions":[{"url":"https://scontent.cdninstagram.com/reel.mp4"}]}}'
+            '</script><meta content="https://scontent.cdninstagram.com/og.mp4" property="og:video">'
+        )
+        info = p.parse_instagram(body, "https://www.instagram.com/reel/example/")
+        self.assertGreaterEqual(len([x for x in info["formats"] if x["vcodec"] != "none"]), 2)
+
+    def test_fallback_format_parser_rejects_corrupt_container_and_format_id(self):
+        item = p._format("https://cdn.example.org/video.mp4", "bad id!", "irzxsoy")
+        self.assertEqual(item["ext"], "mp4")
+        self.assertEqual(item["format_id"], "bad-id-")
+
 if __name__=="__main__": unittest.main()

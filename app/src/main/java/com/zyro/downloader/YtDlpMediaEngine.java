@@ -53,6 +53,9 @@ public final class YtDlpMediaEngine {
     public static volatile String lastFormatSizes = "unknown";
     public static volatile String lastDuration = "unknown";
     public static volatile String lastHttpStatus = "unknown";
+    public static volatile String lastProviderHttpStatus = "unknown";
+    public static volatile String lastDownloadHttpStatus = "unknown";
+    public static volatile String lastFailureReason = "unknown";
     public static volatile String lastErrorClass = "unknown";
     public static volatile String lastTraceback = "";
     public static volatile String lastPythonDiagnosticsJson = "{}";
@@ -251,6 +254,9 @@ public final class YtDlpMediaEngine {
         lastFormatSizes = "unknown";
         lastDuration = "unknown";
         lastHttpStatus = "unknown";
+        lastProviderHttpStatus = "unknown";
+        lastDownloadHttpStatus = "unknown";
+        lastFailureReason = "unknown";
         lastErrorClass = "unknown";
         lastOutcome = "metadata extraction started";
         lastExtractionStage = "metadata_extraction";
@@ -573,7 +579,7 @@ public final class YtDlpMediaEngine {
                 row.provider = root.optString("_zyro_provider", "");
                 if (row.provider.isEmpty()) row.provider = fallbackType;
                 row.directUrl = !fallbackType.isEmpty() ? f.optString("url", "") : "";
-                row.ext = ext.isEmpty() ? "mp4" : ext;
+                row.ext = safeMediaExtension(ext, audio && !video ? "m4a" : "mp4");
                 row.extractorProfile = root.optString("_zyro_extractor_profile", "");
                 row.video = video;
                 row.audio = audio;
@@ -874,7 +880,7 @@ public final class YtDlpMediaEngine {
         lastOutcome = "download_started";
         lastExtractionStage = "format_selected";
         lastMediaType = spec.optString("mode", "unknown");
-        lastOutputFilename = "unknown"; lastOutputExtension = "unknown"; lastSaveLocation = "unknown";
+        lastOutputFilename = "unknown"; lastOutputExtension = "unknown"; lastSaveLocation = "not_saved";
         lastFileExists = false; lastFileSize = 0; lastFileStatus = "failed";
         lastSelectedFormatDescriptorJson = "{}";
         lastMatchedFormatId = "unknown";
@@ -882,6 +888,9 @@ public final class YtDlpMediaEngine {
         lastFreshUrlResolved = false;
         lastBytesWritten = 0;
         lastHttpStatus = "unknown";
+        lastProviderHttpStatus = "unknown";
+        lastDownloadHttpStatus = "unknown";
+        lastFailureReason = "unknown";
         lastErrorClass = "unknown";
         try {
             String safeBase = LinkLogic.sanitizeFileName(filename == null ? "zyro-download" : filename);
@@ -903,6 +912,8 @@ public final class YtDlpMediaEngine {
                 String ext = spec.optString("ext", "").toLowerCase(Locale.US);
                 if (!isImageExtension(ext)) ext = extensionOfUrl(imageUrl);
                 if (!isImageExtension(ext)) ext = "jpg";
+                lastOutputExtension = "." + ext;
+                lastOutputFilename = safeBase + "." + ext;
                 File target = new File(root, safeBase + "." + ext);
                 downloadDirectImage(context, imageUrl, target, url, listener, headers);
                 lastOutcome = "download_success";
@@ -912,24 +923,27 @@ public final class YtDlpMediaEngine {
             if ("audio".equals(mode)) {
                 String id = spec.optString("formatId", "");
                 String output = normalizeAudioFormat(spec.optString("output", "mp3"));
+                lastOutputExtension = "." + output;
+                lastOutputFilename = safeBase + "." + output;
                 String extractorProfile = spec.optString("extractorProfile", "");
                 JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
                 lastSelectedFormatDescriptorJson = descriptor == null ? "{}" : descriptor.toString();
                 String sourceKind = descriptor == null ? "yt_dlp" : descriptor.optString("source", "yt_dlp");
                 File source;
+                boolean sourceHasVideo = spec.optBoolean("sourceHasVideo", false);
                 if ("fallback_adapter".equals(sourceKind)) {
                     JSONObject resolved = resolveFreshDirectMedia(url, descriptor);
                     String freshUrl = resolved.optString("fresh_url", "");
                     if (freshUrl.isEmpty()) throw new IOException(resolved.optString("message", "FORMAT_NO_LONGER_AVAILABLE"));
-                    String freshExt = safeExtension(resolved.optString("container", spec.optString("sourceExt", "m4a")));
+                    String freshExt = safeMediaExtension(resolved.optString("container", spec.optString("sourceExt", "mp4")), "mp4");
                     source = new File(root, "audio-source." + freshExt);
                     downloadDirectMedia(context, freshUrl, url, source, id, listener, resolved.optJSONObject("headers"));
+                    sourceHasVideo = sourceHasVideo || resolved.optBoolean("extract_audio_from_video", false);
                 } else {
                     source = fetchFormat(context, url, id, extractorProfile, root, temp, "audio", listener);
                 }
                 String sourceExt = spec.optString("sourceExt", "").toLowerCase(Locale.US);
                 File target = new File(root, safeBase + "." + output);
-                boolean sourceHasVideo = spec.optBoolean("sourceHasVideo", false);
                 if (output.equals(sourceExt) && !sourceHasVideo) {
                     moveOrCopy(source, target); // preserve original audio without a needless generation loss
                 } else {
@@ -943,6 +957,8 @@ public final class YtDlpMediaEngine {
             String videoId = spec.optString("formatId", "");
             String audioId = spec.optString("audioId", "");
             String sourceExt = safeExtension(spec.optString("ext", "mp4"));
+            lastOutputExtension = "." + sourceExt;
+            lastOutputFilename = safeBase + "." + sourceExt;
             JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
             lastSelectedFormatDescriptorJson = descriptor == null ? "{}" : descriptor.toString();
             String sourceKind = descriptor == null ? "yt_dlp" : descriptor.optString("source", "yt_dlp");
@@ -960,14 +976,27 @@ public final class YtDlpMediaEngine {
             String audioProfile = spec.optString("audioExtractorProfile", videoProfile);
             // Let yt-dlp own DASH pairing and FFmpeg merging in one worker job.
             if (!audioId.isEmpty()) {
-                String combinedFormat = videoId + "+" + audioId;
-                File merged = fetchFormat(context, url, combinedFormat, videoProfile,
-                    root, temp, "merged", listener);
-                String actualExt = extensionOfFile(merged);
-                String mergedExt = "mp4".equalsIgnoreCase(actualExt) ? "mp4" : sourceExt;
-                File mergedTarget = new File(root, safeBase + "." + mergedExt);
-                if (!merged.equals(mergedTarget)) moveOrCopy(merged, mergedTarget);
-                lastOutcome = "download_success_ytdlp_merged";
+                // Fetch both DASH tracks independently, then merge with bundled FFmpegKit.
+                File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
+                File audio;
+                try {
+                    audio = fetchFormat(context, url, audioId, audioProfile, root, temp, "audio", listener);
+                } catch (Exception audioFailure) {
+                    // If YouTube's audio-only DASH representation is challenge-blocked,
+                    // try extracting an embedded audio track from the progressive fallback.
+                    audio = new File(root, "audio-from-progressive.m4a");
+                    runFfmpeg("-y -i " + quote(video.getAbsolutePath())
+                        + " -vn -c:a aac -b:a 192k " + quote(audio.getAbsolutePath()),
+                        "The selected audio stream failed and the video fallback contains no extractable audio track.");
+                }
+                File mergedTarget = new File(root, safeBase + ".mp4");
+                runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
+                    + " -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart "
+                    + quote(mergedTarget.getAbsolutePath()),
+                    "The selected video and audio streams downloaded, but FFmpeg could not merge them.");
+                video.delete();
+                audio.delete();
+                lastOutcome = "download_success_ffmpeg_merged";
                 return requireOutput(mergedTarget);
             }
             File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
@@ -992,6 +1021,9 @@ public final class YtDlpMediaEngine {
             } else {
                 lastHttpStatus = httpStatusFrom(e.getMessage());
             }
+            if (lastFailureReason == null || lastFailureReason.trim().isEmpty() || "unknown".equals(lastFailureReason)) {
+                lastFailureReason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            }
             lastOutcome = "download_failed";
             lastFileStatus = "failed"; lastFileExists = false;
             throw e;
@@ -1007,22 +1039,62 @@ public final class YtDlpMediaEngine {
     private static JSONObject resolveFreshDirectMedia(String originalUrl, JSONObject descriptor) throws Exception {
         if (descriptor == null) throw new IOException("FORMAT_NO_LONGER_AVAILABLE: selected format descriptor missing.");
         String platform = LinkLogic.platformName(originalUrl);
-        String json = Python.getInstance().getModule("ytdlp_runner")
-            .callAttr("resolve_fresh_download", platform, originalUrl, descriptor.toString())
-            .toJava(String.class);
-        JSONObject result = new JSONObject(json == null ? "{}" : json);
-        lastFreshUrlResolved = result.optBoolean("ok", false) && !result.optString("fresh_url", "").isEmpty();
-        lastMatchedFormatId = result.optString("matched_format_id", "unknown");
-        lastDirectVsYtdlp = "direct_fallback";
-        if (!result.optBoolean("ok", false)
-                || !"fallback_adapter".equals(result.optString("source", ""))) {
-            throw new IOException(result.optString("error", "FORMAT_NO_LONGER_AVAILABLE")
-                + ": " + result.optString("message", "The selected format is no longer available."));
+        try {
+            String json = Python.getInstance().getModule("ytdlp_runner")
+                .callAttr("resolve_fresh_download", platform, originalUrl, descriptor.toString())
+                .toJava(String.class);
+            JSONObject result = new JSONObject(json == null ? "{}" : json);
+            lastFreshUrlResolved = result.optBoolean("ok", false) && !result.optString("fresh_url", "").isEmpty();
+            lastMatchedFormatId = result.optString("matched_format_id", "unknown");
+            lastDirectVsYtdlp = "direct_fallback";
+            lastProviderHttpStatus = result.optString("provider_http_status", "unknown");
+            if (!result.optBoolean("ok", false)
+                    || !"fallback_adapter".equals(result.optString("source", ""))) {
+                capturePythonDiagnosticsFromBridge(null);
+                String detail = result.optString("message", "The provider could not refresh the selected media URL.");
+                lastFailureReason = detail;
+                throw new IOException(result.optString("error", "FORMAT_NO_LONGER_AVAILABLE") + ": " + detail);
+            }
+            if (!"curl_cffi".equals(result.optString("actual_request_handler", ""))) {
+                lastFailureReason = "Required CurlCFFIRH request handler was not selected.";
+                throw new IOException(lastFailureReason);
+            }
+            return result;
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            capturePythonDiagnosticsFromBridge(e);
+            lastFailureReason = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            throw new IOException("Fresh media URL resolution failed: " + lastFailureReason, e);
         }
-        if (!"curl_cffi".equals(result.optString("actual_request_handler", ""))) {
-            throw new IOException("Required CurlCFFIRH request handler was not selected.");
+    }
+
+    private static void capturePythonDiagnosticsFromBridge(Exception bridgeError) {
+        try {
+            PyObject runner = Python.getInstance().getModule("ytdlp_runner");
+            PyObject diagnostics = runner.callAttr("last_error_diagnostics_json");
+            String json = diagnostics == null ? "{}" : diagnostics.toJava(String.class);
+            if (json != null && !json.trim().isEmpty()) {
+                lastPythonDiagnosticsJson = json;
+                JSONObject data = new JSONObject(json);
+                String status = data.optString("provider_http_status", data.optString("http_status", "unknown"));
+                if (!status.isEmpty() && !"unknown".equals(status)) {
+                    lastProviderHttpStatus = status;
+                    lastHttpStatus = status;
+                    if (data.optString("download_stage", "").contains("download")) lastDownloadHttpStatus = status;
+                }
+                String reason = data.optString("final_failure_reason", data.optString("message", ""));
+                if (!reason.isEmpty()) lastFailureReason = reason;
+            }
+            PyObject trace = runner.callAttr("last_error_traceback");
+            String pythonTrace = trace == null ? "" : trace.toJava(String.class);
+            if (pythonTrace != null && !pythonTrace.trim().isEmpty()) {
+                lastTraceback = (lastTraceback == null ? "" : lastTraceback + "\\n") + pythonTrace;
+            }
+        } catch (Exception diagnosticsError) {
+            if (bridgeError != null) lastFailureReason =
+                bridgeError.getMessage() == null ? bridgeError.getClass().getSimpleName() : bridgeError.getMessage();
         }
-        return result;
     }
 
     private static void downloadDirectMedia(Context context, String directUrl, String pageUrl, File target,
@@ -1051,15 +1123,24 @@ public final class YtDlpMediaEngine {
                                              JSONObject requestHeaders) throws Exception {
         String headersJson = requestHeaders == null ? "{}" : requestHeaders.toString();
         if (listener != null) listener.onProgress(0, "Connecting to refreshed provider media…");
-        PyObject result = Python.getInstance().getModule("ytdlp_runner")
-            .callAttr("download_direct_media", directUrl, target.getAbsolutePath(), pageUrl,
-                platformCookiesFile(context) == null ? "" : platformCookiesFile(context).getAbsolutePath(),
-                headersJson);
-        long bytes = result == null ? 0 : result.toJava(Long.class);
+        long bytes;
+        try {
+            PyObject result = Python.getInstance().getModule("ytdlp_runner")
+                .callAttr("download_direct_media", directUrl, target.getAbsolutePath(), pageUrl,
+                    platformCookiesFile(context) == null ? "" : platformCookiesFile(context).getAbsolutePath(),
+                    headersJson);
+            bytes = result == null ? 0 : result.toJava(Long.class);
+        } catch (Exception bridgeError) {
+            capturePythonDiagnosticsFromBridge(bridgeError);
+            String detail = lastFailureReason == null || "unknown".equals(lastFailureReason)
+                ? bridgeError.getMessage() : lastFailureReason;
+            throw new IOException("Direct media download failed: " + detail, bridgeError);
+        }
         if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
             throw new IOException("The refreshed direct media endpoint returned no media bytes.");
         }
         lastBytesWritten = bytes;
+        lastDownloadHttpStatus = "200";
         if (listener != null) listener.onProgress(100, "Downloaded " + LinkLogic.formatSize(bytes));
     }
 
@@ -1083,8 +1164,20 @@ public final class YtDlpMediaEngine {
                 cleanupPartFiles(dir, prefix);
                 return fetchFormatOnce(context, url, cleanUrl, formatId, extractorProfile, dir, temp, prefix, template, true, listener);
             }
-            // Stale URL and HTTP failures are terminal. The visible Retry action
-            // re-runs metadata extraction and starts a new job from the original page URL.
+            boolean youtube = cleanUrl.toLowerCase(Locale.US).contains("youtube.com/")
+                || cleanUrl.toLowerCase(Locale.US).contains("youtu.be/");
+            boolean challengeFailure = raw.contains("signature") || raw.contains("nsig")
+                || raw.contains("javascript") || raw.contains("ejs") || raw.contains("challenge")
+                || raw.contains("http error 403");
+            if (youtube && challengeFailure) {
+                cleanupPartFiles(dir, prefix);
+                String fallbackSelector = "audio".equals(prefix)
+                    ? "bestaudio[protocol^=http]/best[protocol^=http]"
+                    : "best[protocol^=http][vcodec!=none][acodec!=none]/best[protocol^=http]";
+                String fallbackTemplate = new File(dir, prefix + "-progressive-%(id)s.%(ext)s").getAbsolutePath();
+                return fetchFormatOnce(context, url, cleanUrl, fallbackSelector, extractorProfile,
+                    dir, temp, prefix + "-progressive", fallbackTemplate, true, listener);
+            }
             throw failure;
         }
     }
@@ -1147,6 +1240,7 @@ public final class YtDlpMediaEngine {
             throw e;
         } catch (java.util.concurrent.ExecutionException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
+            capturePythonDiagnosticsFromBridge(cause instanceof Exception ? (Exception) cause : e);
             String rawDetail = cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
             synchronized (errorLog) {
                 if (errorLog.length() > 0) rawDetail = errorLog.toString().trim();
@@ -1236,6 +1330,8 @@ public final class YtDlpMediaEngine {
         lastFileSize = target.length();
         lastFileExists = true;
         lastFileStatus = "staged";
+        lastOutputExtension = extensionOfFile(target);
+        lastSaveLocation = target.getAbsolutePath();
         return target;
     }
 
@@ -1360,9 +1456,19 @@ public final class YtDlpMediaEngine {
     }
 
     private static String safeExtension(String ext) {
-        if (ext == null || !ext.matches("[a-zA-Z0-9]{2,6}")) return "mkv";
-        String e = ext.toLowerCase(Locale.US);
-        return ("mp4".equals(e) || "m4v".equals(e) || "webm".equals(e) || "mkv".equals(e)) ? e : "mkv";
+        String value = safeMediaExtension(ext, "mkv");
+        return ("mp4".equals(value) || "m4v".equals(value) || "webm".equals(value) || "mkv".equals(value)) ? value : "mkv";
+    }
+
+    private static String safeMediaExtension(String ext, String fallback) {
+        if (ext == null) return fallback;
+        String value = ext.trim().toLowerCase(Locale.US).replaceFirst("^\\\\.", "");
+        return ("mp4".equals(value) || "m4v".equals(value) || "mov".equals(value)
+            || "webm".equals(value) || "mkv".equals(value) || "m4a".equals(value)
+            || "mp3".equals(value) || "aac".equals(value) || "ogg".equals(value)
+            || "opus".equals(value) || "wav".equals(value) || "jpg".equals(value)
+            || "jpeg".equals(value) || "png".equals(value) || "webp".equals(value)
+            || "gif".equals(value) || "avif".equals(value) || "heic".equals(value)) ? value : fallback;
     }
 
     private static String normalizeAudioFormat(String format) {

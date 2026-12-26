@@ -45,8 +45,8 @@ public final class DebugReport {
             report.put("android_release", Build.VERSION.RELEASE == null ? "unknown" : Build.VERSION.RELEASE);
             report.put("platform", platform(url));
             report.put("sanitized_url", sanitizeUrl(url));
-            report.put("yt_dlp_version", safe(ytDlpVersion));
-            report.put("curl_cffi_version", safe(curlCffiVersion));
+            report.put("yt_dlp_version", safeVersion(ytDlpVersion));
+            report.put("curl_cffi_version", safeVersion(curlCffiVersion));
             report.put("requested_request_handler", safe(YtDlpMediaEngine.lastRequestedHandler));
             report.put("actual_request_handler", safe(activeHandler));
             report.put("active_request_handler", safe(activeHandler));
@@ -71,12 +71,17 @@ public final class DebugReport {
             report.put("file_exists", YtDlpMediaEngine.lastFileExists);
             report.put("file_size", YtDlpMediaEngine.lastFileSize);
             report.put("java_traceback_frames", tracebackFrames(YtDlpMediaEngine.lastTraceback, errorClass));
-            report.put("provider_http_status", safe(httpStatus));
+            report.put("provider_http_status", safe(
+                !"unknown".equals(YtDlpMediaEngine.lastProviderHttpStatus)
+                    ? YtDlpMediaEngine.lastProviderHttpStatus : httpStatus));
             report.put("fallback_attempts", new JSONArray());
             try {
                 JSONObject pythonDiagnostics = new JSONObject(YtDlpMediaEngine.lastPythonDiagnosticsJson);
                 report.put("extraction_stage", pythonDiagnostics.optString("extraction_stage", YtDlpMediaEngine.lastExtractionStage));
-                report.put("final_failure_reason", safe(pythonDiagnostics.optString("final_failure_reason", "")));
+                String pythonFailure = pythonDiagnostics.optString("final_failure_reason", pythonDiagnostics.optString("message", ""));
+                report.put("final_failure_reason", safe(
+                    !"unknown".equals(YtDlpMediaEngine.lastFailureReason)
+                        ? YtDlpMediaEngine.lastFailureReason : pythonFailure));
                 JSONArray attempts = pythonDiagnostics.optJSONArray("fallback_attempts");
                 if (attempts != null) report.put("fallback_attempts", attempts);
                 JSONArray pythonFrames = pythonDiagnostics.optJSONArray("python_traceback_frames");
@@ -84,12 +89,14 @@ public final class DebugReport {
             } catch (Exception ignored) {
                 report.put("python_traceback_frames", new JSONArray());
             }
-            report.put("python_version", safe(pythonVersion));
+            report.put("python_version", safeVersion(pythonVersion));
             report.put("js_runtime_status", safe(jsRuntimeStatus));
             report.put("format_count", formatCount < 0 ? "unknown" : formatCount);
             report.put("format_sizes", safe(formatSizes));
             report.put("duration_seconds", safe(duration));
-            report.put("download_http_status", safe(httpStatus));
+            report.put("download_http_status", safe(
+                !"unknown".equals(YtDlpMediaEngine.lastDownloadHttpStatus)
+                    ? YtDlpMediaEngine.lastDownloadHttpStatus : httpStatus));
             report.put("error_class", safe(errorClass));
             report.put("traceback_frames", tracebackFrames(YtDlpMediaEngine.lastTraceback, errorClass));
             report.put("outcome", safe(outcome));
@@ -108,10 +115,18 @@ public final class DebugReport {
             String[] keys = {"format_id", "container", "ext", "resolution", "quality", "height", "width",
                 "vcodec", "acodec", "codec", "media_type"};
             for (String key : keys) {
-                if (source.has(key)) selected.put(key, safe(source.optString(key, "unknown")));
+                if (!source.has(key)) continue;
+                Object value = source.opt(key);
+                if (value instanceof Number || value instanceof Boolean) selected.put(key, value);
+                else selected.put(key, safe(value == null ? "unknown" : String.valueOf(value)));
             }
         } catch (Exception ignored) { }
-        try { selected.put("format_id", safe(YtDlpMediaEngine.lastMatchedFormatId)); } catch (Exception ignored) { }
+        try {
+            String matched = YtDlpMediaEngine.lastMatchedFormatId;
+            if (matched != null && !matched.trim().isEmpty() && !"unknown".equalsIgnoreCase(matched)) {
+                selected.put("format_id", safe(matched));
+            }
+        } catch (Exception ignored) { }
         return selected;
     }
 
@@ -121,6 +136,12 @@ public final class DebugReport {
         if (value.contains("success") || value.contains("saved")) return "saved";
         if (value.contains("fail") || value.contains("error")) return "failed";
         return "unknown";
+    }
+
+    private static String safeVersion(String value) {
+        if (value == null) return "unknown";
+        String version = value.trim();
+        return version.matches("[0-9][0-9A-Za-z.+_-]{0,79}") ? version : "unknown";
     }
 
     private static String safe(String value) {

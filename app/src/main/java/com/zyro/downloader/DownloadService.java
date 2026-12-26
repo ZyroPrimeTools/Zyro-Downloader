@@ -882,6 +882,7 @@ public class DownloadService extends Service {
             partial.delete();
             it.uri = custom.toString();
             recordFinalFile(custom, it.filename, "Custom folder");
+            YtDlpMediaEngine.lastSaveLocation = "Custom folder";
             it.status = Db.COMPLETED;
             it.downloaded = it.total;
             it.speed = 0;
@@ -931,6 +932,7 @@ public class DownloadService extends Service {
         it.filename = finalName;
         it.uri = uri.toString();
         recordFinalFile(uri, finalName, folder);
+        YtDlpMediaEngine.lastSaveLocation = folder;
         it.status = Db.COMPLETED;
         it.downloaded = it.total;
         it.speed = 0;
