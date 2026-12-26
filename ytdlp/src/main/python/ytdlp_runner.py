@@ -311,7 +311,10 @@ def extract_metadata_json(url, options):
                 for item in formats if isinstance(item, dict)
             )
             if not has_playable:
-                fallback = _open_graph_media_fallback(url, opts)
+                from provider_adapters import extract_provider_media
+                fallback = extract_provider_media(url, opts.get("cookiefile"))
+                if fallback is None:
+                    fallback = _open_graph_media_fallback(url, opts)
                 if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
                     tikwm = _tikwm_fallback(url)
                     if tikwm is not None:
@@ -323,7 +326,10 @@ def extract_metadata_json(url, options):
             return json.dumps(ydl.sanitize_info(info), sort_keys=True)
     except Exception as exc:
         _capture_python_exception(exc, "metadata_extraction", url)
-        fallback = _open_graph_media_fallback(url, opts)
+        from provider_adapters import extract_provider_media
+        fallback = extract_provider_media(url, opts.get("cookiefile"))
+        if fallback is None:
+            fallback = _open_graph_media_fallback(url, opts)
         if "tiktok.com" in (urlparse(str(url)).hostname or "").lower():
             tikwm = _tikwm_fallback(url)
             if tikwm is not None:
