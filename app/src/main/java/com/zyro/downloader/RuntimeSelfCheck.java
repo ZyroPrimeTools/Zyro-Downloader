@@ -37,6 +37,32 @@ public final class RuntimeSelfCheck {
 
     public static String summary() { return summaryText(lastReport); }
 
+    public static String componentDetailsText(String json) {
+        if (json == null || json.trim().isEmpty()) return "Component details pending";
+        try {
+            JSONObject report = new JSONObject(json);
+            JSONObject components = report.optJSONObject("components");
+            if (components == null) return "Component details unavailable";
+            StringBuilder out = new StringBuilder();
+            java.util.Iterator<String> keys = components.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                JSONObject item = components.optJSONObject(key);
+                if (item == null) continue;
+                if (out.length() > 0) out.append('\n');
+                out.append(key).append("  •  ")
+                    .append(item.optString("status", "UNKNOWN"))
+                    .append("  •  ").append(item.optString("detail", ""));
+            }
+            return out.length() == 0 ? "No runtime components reported" : out.toString();
+        } catch (Exception ignored) {
+            return "Component details unavailable";
+        }
+    }
+
+    public static String componentDetails() { return componentDetailsText(lastReport); }
+
+
     public static String summaryText(String json) {
         if (json == null || json.trim().isEmpty()) return "Runtime self-check pending";
         try {

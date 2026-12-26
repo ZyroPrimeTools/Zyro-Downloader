@@ -2431,15 +2431,22 @@ public class MainActivity extends Activity {
         engine.addView(ui.spacer(this, 4));
         engine.addView(ui.text(this, "Bundled with the app. Updates arrive with app updates.", 12, ui.muted, false));
         engine.addView(ui.spacer(this, 8));
-        TextView runtimeStatus = ui.text(this, RuntimeSelfCheck.summary(), 12, ui.muted, false);
+        TextView runtimeStatus = ui.text(this, RuntimeSelfCheck.summary(), 12, ui.muted, true);
         engine.addView(runtimeStatus);
+        engine.addView(ui.spacer(this, 6));
+        TextView runtimeDetails = ui.text(this, RuntimeSelfCheck.componentDetails(), 11, ui.muted, false);
+        runtimeDetails.setTextIsSelectable(true);
+        engine.addView(runtimeDetails);
         engine.addView(ui.spacer(this, 6));
         Button runRuntimeCheck = ui.ghostButton(this, "Run runtime self-check");
         runRuntimeCheck.setMinHeight(dp(40)); runRuntimeCheck.setMinimumHeight(dp(40));
         runRuntimeCheck.setOnClickListener(v -> {
             runtimeStatus.setText("Checking Python, yt-dlp, transport, media tools and storage…");
-            RuntimeSelfCheck.runAsync(getApplicationContext(), result ->
-                runtimeStatus.setText(RuntimeSelfCheck.summaryText(result)));
+            runtimeDetails.setText("Component details pending");
+            RuntimeSelfCheck.runAsync(getApplicationContext(), result -> {
+                runtimeStatus.setText(RuntimeSelfCheck.summaryText(result));
+                runtimeDetails.setText(RuntimeSelfCheck.componentDetailsText(result));
+            });
         });
         engine.addView(runRuntimeCheck, ui.matchWrap());
         page.addView(engine);
