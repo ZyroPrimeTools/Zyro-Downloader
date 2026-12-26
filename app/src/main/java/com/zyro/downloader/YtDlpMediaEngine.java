@@ -58,6 +58,11 @@ public final class YtDlpMediaEngine {
     public static volatile String lastPythonDiagnosticsJson = "{}";
     public static volatile String lastRequestedHandler = "curl_cffi";
     public static volatile String lastOutcome = "not captured";
+    public static volatile String lastSelectedFormatDescriptorJson = "{}";
+    public static volatile String lastMatchedFormatId = "unknown";
+    public static volatile String lastDirectVsYtdlp = "unknown";
+    public static volatile boolean lastFreshUrlResolved;
+    public static volatile long lastBytesWritten;
     public static volatile String lastActiveHandler = "unknown";
     public static volatile String lastPythonVersion = "unknown";
     public static volatile String lastYtDlpVersion = "unknown";
@@ -833,6 +838,11 @@ public final class YtDlpMediaEngine {
         if (!root.mkdirs() && !root.isDirectory()) throw new IOException("Could not prepare the temporary download folder.");
         lastAttemptUrl = url == null ? "" : url;
         lastOutcome = "download_started";
+        lastSelectedFormatDescriptorJson = "{}";
+        lastMatchedFormatId = "unknown";
+        lastDirectVsYtdlp = "unknown";
+        lastFreshUrlResolved = false;
+        lastBytesWritten = 0;
         lastHttpStatus = "unknown";
         lastErrorClass = "unknown";
         try {
@@ -858,6 +868,7 @@ public final class YtDlpMediaEngine {
                 String output = normalizeAudioFormat(spec.optString("output", "mp3"));
                 String extractorProfile = spec.optString("extractorProfile", "");
                 JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
+                lastSelectedFormatDescriptorJson = descriptor == null ? "{}" : descriptor.toString();
                 String sourceKind = descriptor == null ? "yt_dlp" : descriptor.optString("source", "yt_dlp");
                 File source;
                 if ("fallback_adapter".equals(sourceKind)) {
@@ -887,6 +898,7 @@ public final class YtDlpMediaEngine {
             String audioId = spec.optString("audioId", "");
             String sourceExt = safeExtension(spec.optString("ext", "mp4"));
             JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
+            lastSelectedFormatDescriptorJson = descriptor == null ? "{}" : descriptor.toString();
             String sourceKind = descriptor == null ? "yt_dlp" : descriptor.optString("source", "yt_dlp");
             if ("fallback_adapter".equals(sourceKind)) {
                 JSONObject resolved = resolveFreshDirectMedia(url, descriptor);
@@ -952,6 +964,9 @@ public final class YtDlpMediaEngine {
             .callAttr("resolve_fresh_download", platform, originalUrl, descriptor.toString())
             .toJava(String.class);
         JSONObject result = new JSONObject(json == null ? "{}" : json);
+        lastFreshUrlResolved = result.optBoolean("ok", false) && !result.optString("fresh_url", "").isEmpty();
+        lastMatchedFormatId = result.optString("matched_format_id", "unknown");
+        lastDirectVsYtdlp = "direct_fallback";
         if (!result.optBoolean("ok", false)
                 || !"fallback_adapter".equals(result.optString("source", ""))) {
             throw new IOException(result.optString("error", "FORMAT_NO_LONGER_AVAILABLE")
@@ -997,6 +1012,7 @@ public final class YtDlpMediaEngine {
         if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
             throw new IOException("The refreshed direct media endpoint returned no media bytes.");
         }
+        lastBytesWritten = bytes;
         if (listener != null) listener.onProgress(100, "Downloaded " + LinkLogic.formatSize(bytes));
     }
 
