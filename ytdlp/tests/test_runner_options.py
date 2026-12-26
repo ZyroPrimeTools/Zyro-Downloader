@@ -609,5 +609,48 @@ class RunnerOptionsTest(unittest.TestCase):
                         "https://cdn.example/video.mp4", output, "https://www.tiktok.com/post")
 
 
+    def test_resolve_fresh_image_uses_selected_carousel_slide(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "_zyro_provider": "instagram",
+                "formats": [
+                    {"format_id": "slide-0", "image_index": 0, "url": "https://cdn.example/slide0.jpg",
+                     "ext": "jpg", "width": 1080, "height": 1080},
+                    {"format_id": "slide-1", "image_index": 1, "url": "https://cdn.example/fresh-slide1.webp",
+                     "ext": "webp", "width": 1440, "height": 1800},
+                ]}
+            descriptor = {"source": "fallback_adapter", "provider": "instagram",
+                          "format_id": "stale-id", "media_type": "image",
+                          "image_index": 1, "slide_index": 1,
+                          "width": 1440, "height": 1800, "container": "webp"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Instagram", "https://www.instagram.com/p/example/", json.dumps(descriptor)))
+            self.assertTrue(result["ok"])
+            self.assertEqual(result["fresh_url"], "https://cdn.example/fresh-slide1.webp")
+            self.assertEqual(result["media_type"], "image")
+            self.assertEqual(result["container"], "webp")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+    def test_resolve_fresh_image_rejects_missing_slide_without_type_switch(self):
+        original = ytdlp_runner._provider_fallback_info
+        try:
+            ytdlp_runner._provider_fallback_info = lambda url, cookiefile=None: {
+                "formats": [
+                    {"format_id": "video", "url": "https://cdn.example/video.mp4",
+                     "ext": "mp4", "vcodec": "h264", "acodec": "none"}
+                ]}
+            descriptor = {"source": "fallback_adapter", "provider": "threads",
+                          "format_id": "missing-slide", "media_type": "image",
+                          "image_index": 2, "slide_index": 2, "container": "jpg"}
+            result = json.loads(ytdlp_runner.resolve_fresh_download(
+                "Threads", "https://www.threads.net/@u/post/1", json.dumps(descriptor)))
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["error"], "FORMAT_NO_LONGER_AVAILABLE")
+        finally:
+            ytdlp_runner._provider_fallback_info = original
+
+
 if __name__ == "__main__":
     unittest.main()
