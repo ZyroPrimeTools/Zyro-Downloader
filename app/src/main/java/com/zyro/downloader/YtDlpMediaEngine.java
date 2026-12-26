@@ -80,19 +80,41 @@ public final class YtDlpMediaEngine {
     public static volatile String lastCurlCffiVersion = "unknown";
     public static volatile String lastJsRuntimeStatus = "not configured";
 
-    /** Optional Netscape-format cookies imported explicitly by the device owner. */
+    /** Returns a private Netscape jar assembled from encrypted WebView sessions and optional legacy cookies.txt. */
     public static File platformCookiesFile(Context context) {
-        File file = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
-        return file.isFile() && file.length() > 0 ? file : null;
+        File legacy = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
+        return PlatformSessionManager.materializeCookieFile(context,
+            legacy.isFile() && legacy.length() > 0 ? legacy : null);
     }
 
     public static boolean hasPlatformCookies(Context context) {
-        return platformCookiesFile(context) != null;
+        File legacy = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
+        return (legacy.isFile() && legacy.length() > 0) || PlatformSessionManager.hasAnySession(context);
     }
 
     public static void clearPlatformCookies(Context context) {
         File file = new File(context.getFilesDir(), PLATFORM_COOKIES_FILE);
         if (file.exists()) file.delete();
+        PlatformSessionManager.clear(context);
+    }
+
+    /** Startup/support probe. Returns package/runtime versions without exporting session material. */
+    public static String runtimeDiagnostics(Context context) throws YtDlpException {
+        ensureInitialized(context);
+        String json = YtDlp.runtimeDiagnostics();
+        try {
+            JSONObject runtime = new JSONObject(json);
+            lastPythonVersion = runtime.optString("python_version", "unknown");
+            lastYtDlpVersion = runtime.optString("yt_dlp_version", "unknown");
+            lastCurlCffiVersion = runtime.optString("curl_cffi_version", "unknown");
+            lastRequestedHandler = runtime.optString("requested_request_handler", "curl_cffi");
+            lastActiveHandler = runtime.optString("actual_request_handler",
+                runtime.optString("active_request_handler", "unknown"));
+            lastJsRuntimeStatus = runtime.optString("js_runtime", "unavailable")
+                + " • qjs=" + runtime.optString("qjs_path", "not found")
+                + " • yt-dlp-ejs " + runtime.optString("yt_dlp_ejs_version", "unknown");
+        } catch (Exception ignored) { }
+        return json;
     }
 
 
