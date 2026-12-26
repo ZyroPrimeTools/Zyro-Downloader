@@ -812,9 +812,15 @@ public final class YtDlpMediaEngine {
 
     /** Image job persists a format descriptor so Download/Retry can refresh the URL. */
     public static String imageExtra(ImageOption option) {
+        return imageExtra(option, "");
+    }
+
+    /** Persist a batch identifier so independently retryable slide rows remain grouped. */
+    public static String imageExtra(ImageOption option, String batchId) {
         JSONObject json = new JSONObject();
         try {
             json.put("mode", "image");
+            if (batchId != null && !batchId.isEmpty()) json.put("image_batch_id", batchId);
             JSONObject descriptor = new JSONObject();
             descriptor.put("source", option.provider.isEmpty() ? "yt_dlp" : "fallback_adapter");
             descriptor.put("provider", option.provider);
