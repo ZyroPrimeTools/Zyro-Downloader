@@ -133,9 +133,12 @@ public final class YtDlpMediaEngine {
     public static final class ImageOption {
         public String url = "";
         public String ext = "";
+        public String formatId = "";
+        public String provider = "";
         public String label = "";
         public int width;
         public int height;
+        public int imageIndex;
         public long size = -1;
     }
 
@@ -537,6 +540,9 @@ public final class YtDlpMediaEngine {
                         ImageOption img = new ImageOption();
                         img.url = imgUrl;
                         img.ext = ext;
+                        img.formatId = f.optString("format_id", "image-" + i);
+                        img.provider = root.optString("_zyro_provider", root.optString("_zyro_fallback", ""));
+                        img.imageIndex = i;
                         img.width = f.optInt("width", 0);
                         img.height = f.optInt("height", 0);
                         img.size = f.optLong("filesize", f.optLong("filesize_approx", -1));
@@ -804,11 +810,24 @@ public final class YtDlpMediaEngine {
         return PREFIX + json;
     }
 
-    /** Direct-image job: downloads the chosen (highest-resolution) image URL as-is. */
+    /** Image job persists a format descriptor so Download/Retry can refresh the URL. */
     public static String imageExtra(ImageOption option) {
         JSONObject json = new JSONObject();
         try {
             json.put("mode", "image");
+            JSONObject descriptor = new JSONObject();
+            descriptor.put("source", option.provider.isEmpty() ? "yt_dlp" : "fallback_adapter");
+            descriptor.put("provider", option.provider);
+            descriptor.put("format_id", option.formatId);
+            descriptor.put("media_type", "image");
+            descriptor.put("image_index", option.imageIndex);
+            descriptor.put("slide_index", option.imageIndex);
+            descriptor.put("width", option.width);
+            descriptor.put("height", option.height);
+            descriptor.put("quality_label", option.width > 0 ? option.width + "x" + option.height : option.label);
+            descriptor.put("container", option.ext);
+            descriptor.put("extra_selector", option.formatId);
+            json.put("selectedFormatDescriptor", descriptor);
             json.put("imageUrl", option.url);
             json.put("ext", option.ext);
             json.put("width", option.width);
@@ -852,13 +871,21 @@ public final class YtDlpMediaEngine {
             if (safeBase.isEmpty()) safeBase = "zyro-download";
 
             if ("image".equals(mode)) {
+                JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
+                lastSelectedFormatDescriptorJson = descriptor == null ? "{}" : descriptor.toString();
                 String imageUrl = spec.optString("imageUrl", "");
-                if (imageUrl.isEmpty()) throw new IOException("The selected image is no longer available.");
+                JSONObject headers = null;
+                if (descriptor != null && "fallback_adapter".equals(descriptor.optString("source", ""))) {
+                    JSONObject resolved = resolveFreshDirectMedia(url, descriptor);
+                    imageUrl = resolved.optString("fresh_url", "");
+                    headers = resolved.optJSONObject("headers");
+                }
+                if (imageUrl.isEmpty()) throw new IOException("FORMAT_NO_LONGER_AVAILABLE: selected image is no longer available.");
                 String ext = spec.optString("ext", "").toLowerCase(Locale.US);
                 if (!isImageExtension(ext)) ext = extensionOfUrl(imageUrl);
                 if (!isImageExtension(ext)) ext = "jpg";
                 File target = new File(root, safeBase + "." + ext);
-                downloadDirectImage(context, imageUrl, target, url, listener);
+                downloadDirectImage(context, imageUrl, target, url, listener, headers);
                 lastOutcome = "download_success";
                 return requireOutput(target);
             }
@@ -1153,11 +1180,18 @@ public final class YtDlpMediaEngine {
     /** Plain HTTP(S) download for an extracted image URL (public, as returned by the platform). */
     private static void downloadDirectImage(Context context, String imageUrl, File target,
                                             String sourcePageUrl, ProgressListener listener) throws Exception {
+        downloadDirectImage(context, imageUrl, target, sourcePageUrl, listener, null);
+    }
+
+    private static void downloadDirectImage(Context context, String imageUrl, File target,
+                                            String sourcePageUrl, ProgressListener listener,
+                                            JSONObject requestHeaders) throws Exception {
         if (listener != null) listener.onProgress(0, "Connecting to image CDN…");
         File cookies = platformCookiesFile(context);
         PyObject result = Python.getInstance().getModule("ytdlp_runner")
             .callAttr("download_direct_media", imageUrl, target.getAbsolutePath(), sourcePageUrl,
-                cookies == null ? "" : cookies.getAbsolutePath());
+                cookies == null ? "" : cookies.getAbsolutePath(),
+                requestHeaders == null ? "{}" : requestHeaders.toString());
         long bytes = result == null ? 0 : result.toJava(Long.class);
         if (bytes <= 0 || !target.isFile() || target.length() <= 0) {
             throw new IOException("The image endpoint returned no media bytes.");
