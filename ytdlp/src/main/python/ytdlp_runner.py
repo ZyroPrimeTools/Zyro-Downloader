@@ -1172,7 +1172,8 @@ def _provider_fallback_info(original_url, cookiefile=None):
         # Prefer the provider's explicitly no-watermark play/hdplay URL before generic page metadata.
         fallback = _tikwm_fallback(original_url)
     if fallback is None:
-        fallback = extract_provider_media(original_url, cookiefile)
+        provider_hint = "tiktok" if "tiktok.com" in host else "x" if ("x.com" in host or "twitter.com" in host) else None
+        fallback = extract_provider_media(original_url, cookiefile, provider_hint=provider_hint)
     if fallback is None:
         fallback = _open_graph_media_fallback(original_url, {
             "http_headers": {"User-Agent": DESKTOP_CHROME_UA},

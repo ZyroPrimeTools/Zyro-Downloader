@@ -48,6 +48,24 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertTrue(any(x.get("no_watermark") for x in info["formats"] if x["format_id"] == "snapchat-spotlight"))
         self.assertTrue(any(x["format_id"].startswith("snapchat-audio-") and x["ext"] == "m4a" for x in info["formats"]))
 
+    def test_provider_hint_forces_known_provider_branch_and_reports_host(self):
+        from unittest.mock import patch
+        class Response:
+            status_code = 403
+            text = ""
+            url = "https://api.fxtwitter.com/2/status/123"
+            def json(self): return {}
+        class Session:
+            cookies = type("Jar", (), {"set": lambda *args, **kwargs: None})()
+            def get(self, url, **kwargs): return Response()
+        with patch.object(p, "_session", return_value=Session()):
+            result = p.extract_provider_media("https://short.example/SpaceX/status/123", provider_hint="x")
+        self.assertIsNone(result)
+        diag = p.last_provider_diagnostics()
+        self.assertEqual(diag["provider"], "x")
+        self.assertEqual(diag["host"], "short.example")
+        self.assertEqual(diag["http_status"], 403)
+
     def test_x_fxtwitter_public_fallback_after_syndication_403(self):
         from unittest.mock import patch
         class Response:

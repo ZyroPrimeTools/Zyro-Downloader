@@ -484,6 +484,7 @@ def _x_fxtwitter(session, url):
         }, timeout=20)
         _record_provider_response(response, "x_fxtwitter")
         if response.status_code != 200:
+            _LAST_PROVIDER_DIAGNOSTICS["error"] = "FxTwitter HTTP " + str(response.status_code)
             return None
         payload = response.json()
         tweet = (payload.get("status") or payload.get("tweet")) if isinstance(payload, dict) else None
@@ -510,8 +511,12 @@ def _x_fxtwitter(session, url):
             if u:
                 formats.append(_format(u, "x-fxtwitter-photo-" + str(index + 1), "jpg", True, False, REFERERS["x"]))
         unique = {item["url"]: item for item in formats}
+        if not unique:
+            _LAST_PROVIDER_DIAGNOSTICS["outcome"] = "parse_empty"
+            _LAST_PROVIDER_DIAGNOSTICS["error"] = "FxTwitter response contained no supported media URLs"
+            return None
         return _info(tweet.get("text") or tweet.get("full_text") or "X post",
-                     list(unique.values()), "x_fxtwitter") if unique else None
+                     list(unique.values()), "x_fxtwitter")
     except Exception:
         return None
 
@@ -587,20 +592,23 @@ def _request_page(session,url,referer):
     }.items() if any(host == d or host.endswith("." + d) for d in domains)), "unknown")
     return _record_provider_response(response, provider)
 
-def extract_provider_media(url,cookiefile=None):
+def extract_provider_media(url,cookiefile=None,provider_hint=None):
     """Single-pass provider fallback; upstream failures are isolated and return None."""
     global _LAST_PROVIDER_DIAGNOSTICS
     _LAST_PROVIDER_DIAGNOSTICS = {"provider": "unknown", "http_status": "unknown", "outcome": "started", "error": ""}
-    host=(urlparse(str(url)).hostname or "").lower()
-    provider=next((k for k,domains in {
+    host=(urlparse(str(url)).hostname or "").lower().rstrip(".")
+    provider=provider_hint or next((k for k,domains in {
         "tiktok":("tiktok.com","vm.tiktok.com","vt.tiktok.com"),
         "facebook":("facebook.com","fb.watch"),
         "snapchat":("snapchat.com","shortt.snapchat.com"),
         "threads":("threads.net","threads.com"),
         "instagram":("instagram.com",),
         "x":("x.com","twitter.com"),
-    }.items() if any(host==d or host.endswith("."+d) for d in domains)),None)
-    if provider not in ("tiktok","facebook","snapchat","threads","instagram","x"): return None
+    }.items() if any(host==d or host.endswith("." + d) for d in domains)),None)
+    if provider not in ("tiktok","facebook","snapchat","threads","instagram","x"):
+        _LAST_PROVIDER_DIAGNOSTICS = {"provider":"unknown","host":host,"http_status":"unknown","outcome":"unsupported_host","error":str(host)[:200]}
+        return None
+    _LAST_PROVIDER_DIAGNOSTICS = {"provider":provider,"host":host,"http_status":"unknown","outcome":"started","error":""}
     try:
         s=_session()
         _load_cookiefile(s, cookiefile, url)
