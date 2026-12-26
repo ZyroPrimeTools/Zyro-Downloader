@@ -47,11 +47,27 @@ mkdir -p dist
 rm -f dist/*.apk dist/*.aab
 ARM64_OUT="dist/Zyro-Downloader-v${VERSION_NAME}-arm64-v8a.apk"
 cp "$ARM64_APK" "$ARM64_OUT"
-# APK signature verification is mandatory. v2 and v3 must both be present.
+# Android 7+ requires APK Signature Scheme v2. v3 is optional and was not used by
+# the shipped v1.7.1 artifact, so requiring it would reject a compatible update.
 "$BT/zipalign" -c 4 "$ARM64_OUT"
 "$BT/apksigner" verify --verbose --print-certs "$ARM64_OUT" | tee dist/apk-signature.txt
 grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" dist/apk-signature.txt || fail "APK v2 signature is missing."
-grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" dist/apk-signature.txt || fail "APK v3 signature is missing."
+
+# Independently compare the sideload certificate with the exact published v1.7.1
+# APK. Never trust the keystore filename or its configured alias as proof of identity.
+command -v curl >/dev/null 2>&1 || fail "curl is required to verify the v1.7.1 signing identity."
+BASELINE_APK="$RUNNER_TEMP/zyro-v1.7.1-arm64-v8a.apk"
+mkdir -p "$(dirname "$BASELINE_APK")"
+curl --fail --location --silent --show-error --retry 2 --connect-timeout 30 \\
+  "https://github.com/ZyroPrimeTools/Zyro-Downloader/releases/download/v1.7.1/Zyro-Downloader-v1.7.1-arm64-v8a.apk" \\
+  --output "$BASELINE_APK"
+[ -s "$BASELINE_APK" ] || fail "Could not download the published v1.7.1 APK for certificate comparison."
+"$BT/apksigner" verify --verbose --print-certs "$BASELINE_APK" > dist/v1.7.1-signature.txt || fail "Published v1.7.1 APK signature verification failed."
+BASELINE_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' dist/v1.7.1-signature.txt | head -1 | tr '[:upper:]' '[:lower:]')"
+CURRENT_CERT="$(sed -n 's/.*certificate SHA-256 digest: //p' dist/apk-signature.txt | head -1 | tr '[:upper:]' '[:lower:]')"
+[ -n "$BASELINE_CERT" ] && [ -n "$CURRENT_CERT" ] || fail "Could not extract APK signer certificate fingerprints."
+[ "$CURRENT_CERT" = "$BASELINE_CERT" ] || fail "Sideload certificate mismatch: v1.7.1=$BASELINE_CERT current=$CURRENT_CERT"
+printf 'v1.7.1 certificate SHA-256 match: %s\\n' "$CURRENT_CERT" | tee dist/certificate-match.txt
 BADGING="$("$BT/aapt" dump badging "$ARM64_OUT")"
 printf '%s\n' "$BADGING" | sed -n '1,8p'
 if printf '%s\n' "$BADGING" | grep -q "application-debuggable"; then
