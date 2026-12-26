@@ -75,6 +75,29 @@ class RunnerOptionsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "non-negative integers"):
             ytdlp_runner._cli_to_opts(["--retries", "-1"])
 
+
+    def test_youtube_clients_exclude_android_sdkless(self):
+        options = {}
+        ytdlp_runner._apply_youtube_client_fallbacks("https://youtu.be/example", options)
+        clients = options["extractor_args"]["youtube"]["player_client"]
+        self.assertIn("default", clients)
+        self.assertIn("-android_sdkless", clients)
+        self.assertIn("android_vr", clients)
+        self.assertIn("web_safari", clients)
+        self.assertIn("ios", clients)
+
+    def test_netscape_cookie_fallback_parser_reads_values_without_logging(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False) as cookies:
+            cookies.write("# Netscape HTTP Cookie File\\n.example.com\\tTRUE\\t/\\tTRUE\\t0\\tsessionid\\tprivate-value\\n")
+            path = cookies.name
+        try:
+            parsed = ytdlp_runner._load_netscape_cookies(path)
+            self.assertEqual(parsed, {"sessionid": "private-value"})
+        finally:
+            import os
+            os.unlink(path)
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
