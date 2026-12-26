@@ -317,7 +317,7 @@ public final class YtDlpMediaEngine {
             return info;
         } catch (Exception e) {
             lastErrorClass = e.getClass().getName();
-            lastTraceback = (lastTraceback == null ? "" : lastTraceback + "\\n") + android.util.Log.getStackTraceString(e);
+            lastTraceback = (lastTraceback == null ? "" : lastTraceback + "\n") + android.util.Log.getStackTraceString(e);
             lastHttpStatus = httpStatusFrom(e.getMessage());
             lastOutcome = "metadata_failed";
             addImageOnlyFallback(url, UrlNormalizer.normalizeForExtractor(url), new JSONObject(), info.images);
