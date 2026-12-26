@@ -165,7 +165,7 @@ def _capture_python_exception(exc, stage, url=""):
         "YouTube": ("youtube.com", "youtu.be", "youtube-nocookie.com"),
     }.items() if any(host == domain or host.endswith("." + domain) for domain in domains)), "unknown")
     message = str(exc or "")
-    status_match = re.search(r"(?i)(?:HTTP\\s*(?:Error|status)?\\s*[:=]?\\s*|status\\s+code\\s+)(4\\d\\d|5\\d\\d)", message)
+    status_match = re.search(r"(?i)(?:HTTP\s*(?:Error|status)?\s*[:=]?\s*|status\s+code\s+)(4\d\d|5\d\d)", message)
     status = int(status_match.group(1)) if status_match else None
     failure = ("AUTH_REQUIRED_OR_SESSION_REJECTED" if provider == "X" and status == 403
                else _sanitize_exception_message(exc))
