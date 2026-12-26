@@ -842,11 +842,31 @@ public final class YtDlpMediaEngine {
             File target = new File(root, safeBase + "." + outExt);
             String command = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
                 + " -map 0:v:0 -map 1:a:0 -c copy -shortest " + quote(target.getAbsolutePath());
-            runFfmpeg(command, "Could not merge the selected video and audio streams.");
-            video.delete();
-            audio.delete();
-            lastOutcome = "download_success";
-            return requireOutput(target);
+            try {
+                runFfmpeg(command, "Could not merge the selected video and audio streams.");
+                video.delete();
+                audio.delete();
+                lastOutcome = "download_success";
+                return requireOutput(target);
+            } catch (Exception mergeFailure) {
+                // A DASH merge failure must not strand a download at 100%.
+                // Re-extract the original page once and request a real progressive MP4.
+                cleanupPartFiles(root, "video-fallback");
+                try {
+                    File progressive = fetchFormat(context, url,
+                        "best[ext=mp4][vcodec!=none][acodec!=none]", videoProfile,
+                        root, temp, "video-fallback", listener);
+                    File fallbackTarget = new File(root, safeBase + ".mp4");
+                    moveOrCopy(progressive, fallbackTarget);
+                    video.delete();
+                    audio.delete();
+                    lastOutcome = "download_success_progressive_fallback";
+                    return requireOutput(fallbackTarget);
+                } catch (Exception fallbackFailure) {
+                    fallbackFailure.addSuppressed(mergeFailure);
+                    throw fallbackFailure;
+                }
+            }
         } catch (Exception e) {
             lastErrorClass = e.getClass().getSimpleName();
             lastTraceback = android.util.Log.getStackTraceString(e);
@@ -862,7 +882,8 @@ public final class YtDlpMediaEngine {
             // Remove orphan .part/.ytdl fragments on failure and success;
             // finished files stay for DownloadService to copy to MediaStore,
             // which then calls cleanup() to delete the whole job dir.
-            cleanupOrphans(root);
+            if ("download_failed".equals(lastOutcome)) deleteTree(root);
+            else cleanupOrphans(root);
         }
     }
 
