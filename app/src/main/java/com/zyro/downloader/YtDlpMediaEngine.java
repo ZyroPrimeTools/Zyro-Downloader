@@ -246,7 +246,23 @@ public final class YtDlpMediaEngine {
         }
     }
 
+    /** Clear all per-attempt diagnostics so a new link cannot inherit the previous file's state. */
+    private static void resetAttemptState(String url, String stage) {
+        lastAttemptUrl = url == null ? "" : url;
+        lastFormatCount = -1; lastFormatSizes = "unknown"; lastDuration = "unknown";
+        lastHttpStatus = "unknown"; lastProviderHttpStatus = "unknown"; lastDownloadHttpStatus = "unknown";
+        lastFailureReason = "unknown"; lastErrorClass = "unknown"; lastTraceback = "";
+        lastPythonDiagnosticsJson = "{}"; lastOutcome = stage == null ? "started" : stage;
+        lastSelectedFormatDescriptorJson = "{}"; lastMatchedFormatId = "unknown";
+        lastDirectVsYtdlp = "unknown"; lastFreshUrlResolved = false; lastBytesWritten = 0;
+        lastOutputFilename = "unknown"; lastOutputExtension = "unknown"; lastSaveLocation = "not_saved";
+        lastFileExists = false; lastFileSize = 0; lastFileStatus = "unknown";
+        lastExtractionStage = stage == null ? "unknown" : stage; lastMediaType = "unknown";
+        lastActiveHandler = "unknown"; lastPythonVersion = "unknown"; lastYtDlpVersion = "unknown";
+        lastCurlCffiVersion = "unknown"; lastJsRuntimeStatus = "not configured"; lastDebug = null;
+    }
     public static Info inspect(Context context, String url) {
+        resetAttemptState(url, "metadata_extraction_started");
         lastAttemptUrl = url == null ? "" : url;
         lastTraceback = "";
         lastPythonDiagnosticsJson = "{}";
@@ -863,6 +879,7 @@ public final class YtDlpMediaEngine {
 
     public static File download(Context context, long itemId, String url, String filename,
                                 String extra, ProgressListener listener) throws Exception {
+        resetAttemptState(url, "download_started");
         ensureInitialized(context);
         JSONObject spec = parseSpec(extra);
         String mode = spec.optString("mode", "");
