@@ -78,7 +78,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y binutils
 
       - name: Install SDK components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: Run tests
         run: |
@@ -94,8 +94,8 @@ jobs:
           APP_VERSION="$(awk -F '"' '/^[[:space:]]*versionName[[:space:]]/ {print $2; exit}' app/build.gradle)"
           VERSION_CODE="$(awk '/^[[:space:]]*versionCode[[:space:]]/ {print $2; exit}' app/build.gradle)"
 
-          if [ "$VERSION_CODE" != "35" ]; then
-            echo "This workflow only publishes versionCode 35; found $VERSION_CODE"
+          if [ "$VERSION_CODE" != "36" ]; then
+            echo "This workflow only publishes versionCode 36; found $VERSION_CODE"
             exit 1
           fi
 
@@ -105,8 +105,8 @@ jobs:
           fi
 
           test -n "$APP_VERSION"
-          if [ "$APP_VERSION" != "1.7.2" ]; then
-            echo "This workflow only publishes the approved v1.7.2 release; found $APP_VERSION"
+          if [ "$APP_VERSION" != "1.7.3" ]; then
+            echo "This workflow only publishes the approved v1.7.3 release; found $APP_VERSION"
             exit 1
           fi
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
