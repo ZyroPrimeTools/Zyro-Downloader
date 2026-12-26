@@ -361,6 +361,7 @@ public final class YtDlpMediaEngine {
         boolean video, audio;
         int height, width;
         double fps, tbr, abr;
+        long durationSeconds;
         long size;
     }
 
@@ -504,7 +505,8 @@ public final class YtDlpMediaEngine {
                 row.fps = f.optDouble("fps", 0);
                 row.tbr = f.optDouble("tbr", 0);
                 row.abr = f.optDouble("abr", 0);
-                row.size = f.optLong("filesize", f.optLong("filesize_approx", -1));
+                row.durationSeconds = Math.max(0, f.optLong("duration", root.optLong("duration", 0)));
+                row.size = estimatedSize(f, row.durationSeconds, row.tbr > 0 ? row.tbr : row.abr);
                 row.note = f.optString("format_note", "");
                 rows.add(row);
             }
@@ -520,6 +522,17 @@ public final class YtDlpMediaEngine {
         images.addAll(foundImages);
         buildAudioOptionsInto(audios, rows);
         buildVideoOptionsInto(videos, rows);
+    }
+
+    private static long estimatedSize(JSONObject format, long durationSeconds, double bitrateKbps) {
+        long exact = format.optLong("filesize", -1);
+        if (exact > 0) return exact;
+        long approximate = format.optLong("filesize_approx", -1);
+        if (approximate > 0) return approximate;
+        if (durationSeconds <= 0 || bitrateKbps <= 0 || Double.isNaN(bitrateKbps)
+                || Double.isInfinite(bitrateKbps)) return -1;
+        double bytes = durationSeconds * bitrateKbps * 1000.0 / 8.0;
+        return bytes > 0 && bytes < Long.MAX_VALUE ? Math.round(bytes) : -1;
     }
 
     private static String imageLabel(ImageOption img) {
@@ -615,7 +628,12 @@ public final class YtDlpMediaEngine {
             option.width = row.width;
             option.fps = row.fps;
             option.bitrate = row.tbr;
-            option.size = row.size;
+            long videoSize = row.size;
+            long audioSize = row.audio ? 0 : (bestAudio == null ? 0 : bestAudio.size);
+            option.size = videoSize > 0 ? videoSize + audioSize : -1;
+            if (videoSize > 0 && !row.audio && audioSize <= 0 && bestAudio != null) {
+                option.size = videoSize;
+            }
             option.combined = row.audio;
             String resolution = row.height > 0 ? row.height + "p" : "Original";
             String fps = row.fps > 0 ? "  •  " + Math.round(row.fps) + " fps" : "";
@@ -819,6 +837,10 @@ public final class YtDlpMediaEngine {
         }
         request.addOption("--no-playlist");
         request.addOption("--newline");
+        if (cleanUrl.toLowerCase(Locale.US).contains("youtube.com/")
+                || cleanUrl.toLowerCase(Locale.US).contains("youtu.be/")) {
+            request.addOption("--extractor-args", "youtube:player_client=default,-android_sdkless");
+        }
         if ("twitter_legacy".equals(extractorProfile)) {
             request.addOption("--extractor-args", "twitter:api=legacy");
         }
