@@ -98,6 +98,34 @@ class RunnerOptionsTest(unittest.TestCase):
             import os
             os.unlink(path)
 
+
+    def test_tiktok_hydration_fallback_extracts_video_and_all_slides(self):
+        page = (
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">'
+            '{"scope":{"video":{"download_no_watermark_addr":{"url_list":["https://v16.tiktokcdn.com/video.mp4"]}},'
+            '"imagePost":{"images":[{"imageURL":{"urlList":["https://p16.tiktokcdn.com/slide1.jpeg"]}},'
+            '{"imageURL":{"urlList":["https://p16.tiktokcdn.com/slide2.jpeg"]}}]}}}'
+            '</script>'
+        )
+        formats = ytdlp_runner._extract_tiktok_embedded_media(
+            page, "https://www.tiktok.com/@user/video/1", ("tiktokcdn.com",)
+        )
+        self.assertEqual(len(formats), 3)
+        self.assertEqual(formats[0]["format_id"], "tiktok-embedded-video")
+        self.assertEqual(formats[1]["format_id"], "tiktok-slide-1")
+        self.assertEqual(formats[2]["format_id"], "tiktok-slide-2")
+
+    def test_tiktok_hydration_fallback_rejects_untrusted_media_hosts(self):
+        page = (
+            '<script id="__UNIVERSAL_DATA_FOR_REHYDRATION__">'
+            '{"imagePost":{"images":[{"imageURL":{"urlList":["https://evil.example/image.jpg"]}}]}}'
+            '</script>'
+        )
+        formats = ytdlp_runner._extract_tiktok_embedded_media(
+            page, "https://www.tiktok.com/@user/photo/1", ("tiktokcdn.com",)
+        )
+        self.assertEqual(formats, [])
+
     def test_twitter_legacy_extractor_args(self):
         options = ytdlp_runner._cli_to_opts([
             "--extractor-args", "twitter:api=legacy"
