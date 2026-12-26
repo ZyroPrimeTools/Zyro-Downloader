@@ -66,15 +66,16 @@ class RunnerOptionsTest(unittest.TestCase):
             }],
             "_zyro_fallback": "snapchat_next_data",
         }
-        with patch.object(ytdlp_runner, "_provider_fallback_info", return_value=fallback) as resolver:
-            with patch.object(ytdlp_runner, "_youtube_dl") as generic:
-                result = json.loads(ytdlp_runner.extract_metadata_json(
-                    "https://www.snapchat.com/spotlight/snap-123", {}
-                ))
-        resolver.assert_called_once()
-        generic.assert_not_called()
-        self.assertEqual(result["id"], "snap-123")
-        self.assertEqual(result["_zyro_fallback"], "snapchat_next_data")
+        with patch.object(ytdlp_runner, "_apply_provider_impersonation", lambda *_: None):
+            with patch.object(ytdlp_runner, "_provider_fallback_info", return_value=fallback) as resolver:
+                with patch.object(ytdlp_runner, "_youtube_dl") as generic:
+                    result = json.loads(ytdlp_runner.extract_metadata_json(
+                        "https://www.snapchat.com/spotlight/snap-123", {}
+                    ))
+                resolver.assert_called_once()
+                generic.assert_not_called()
+                self.assertEqual(result["id"], "snap-123")
+                self.assertEqual(result["_zyro_fallback"], "snapchat_next_data")
 
     def test_impersonate_string_is_converted_to_object_before_youtubedl(self):
         options = ytdlp_runner.normalize_ytdlp_options({"impersonate": "CHROME-152"})
