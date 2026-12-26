@@ -175,6 +175,20 @@ public class LinkLogicTest {
         check("format size mb", LinkLogic.formatSize(5_242_880), "5.0 MB");
         check("format size unknown", LinkLogic.formatSize(-1), "Unknown size");
         check("format duration", LinkLogic.formatDuration(125_000), "2:05");
+        check("download limit validates positive lower bound", DownloadLimitPolicy.validate(1), 1);
+        check("download limit validates upper bound", DownloadLimitPolicy.validate(100), 100);
+        check("legacy unlimited preference migrates to finite maximum",
+            DownloadLimitPolicy.migrate(-1, -1), 100);
+        check("invalid persisted zero limit migrates to safe default",
+            DownloadLimitPolicy.migrate(0, -1), 2);
+        boolean invalidLimitRejected = false;
+        try { DownloadLimitPolicy.validate(0); }
+        catch (IllegalArgumentException expected) { invalidLimitRejected = true; }
+        check("zero download limit rejected", invalidLimitRejected, true);
+        invalidLimitRejected = false;
+        try { DownloadLimitPolicy.validate(101); }
+        catch (IllegalArgumentException expected) { invalidLimitRejected = true; }
+        check("over-limit download concurrency rejected", invalidLimitRejected, true);
         check("folder video", LinkLogic.folderForKind(LinkLogic.VIDEO), "Download/Zyro/Videos");
         check("folder audio", LinkLogic.folderForKind(LinkLogic.AUDIO), "Download/Zyro/Audio");
 
