@@ -50,7 +50,7 @@ public final class DebugReport {
             report.put("outcome", safe(outcome));
             report.put("redaction", "No cookies, tokens, authorization headers, request headers, or URL query parameters are collected.");
         } catch (Exception ignored) { }
-        return report.toString(2);
+        return report.toString();
     }
 
     private static String safe(String value) {
