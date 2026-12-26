@@ -12,8 +12,10 @@ public final class PlayableMediaPolicy {
 
     public static boolean isPlayableAudioVideo(String mediaUrl, String extension, String videoCodec, String audioCodec) {
         if (mediaUrl == null || mediaUrl.trim().isEmpty()) return false;
-        if (isImageExtension(extension)) return false;
-        return hasCodec(videoCodec) || hasCodec(audioCodec);
+        boolean hasMediaCodec = hasCodec(videoCodec) || hasCodec(audioCodec);
+        if (isImageExtension(extension)
+                && !("gif".equalsIgnoreCase(extension) && hasMediaCodec)) return false;
+        return hasMediaCodec;
     }
 
     private static boolean isImageExtension(String extension) {
