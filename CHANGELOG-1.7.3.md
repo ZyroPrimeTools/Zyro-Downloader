@@ -12,7 +12,7 @@
 - Validate http_headers, extractor_args and js_runtimes container shapes received through the Chaquopy bridge.
 - Apply the same desktop Chrome 152 curl_cffi transport and provider Referer policy to metadata and actual downloads, including direct image/OG media requests.
 - Extend YouTube player-client fallbacks to default (excluding android_sdkless), Android VR, web Safari and iOS.
-- Add allowlisted TikTok hydration JSON fallback for public video/slideshow URLs and Snapchat embedded videoUrl fallback; add Netscape cookie support to curl_cffi direct-media fallbacks.
+- Add allowlisted TikTok hydration JSON and one-shot TikWM fallback for public video/slideshow URLs, plus Snapchat embedded videoUrl fallback; add Netscape cookie support to curl_cffi direct-media fallbacks.
 - Add progressive MP4 fallback if DASH merging fails.
 - Default yt-dlp retry counts to zero and use explicit integer retry settings.
 
