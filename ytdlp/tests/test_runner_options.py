@@ -81,9 +81,10 @@ class RunnerOptionsTest(unittest.TestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
-        self.assertIn('String combinedFormat = videoId + "+" + audioId', source)
-        self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
-        self.assertIn('"merged", listener', source)
+        self.assertIn('fetchFormat(context, url, videoId, videoProfile', source)
+        self.assertIn('fetchFormat(context, url, audioId, audioProfile', source)
+        self.assertIn('-map 0:v:0 -map 1:a:0 -c copy', source)
+        self.assertIn('FFmpegKit.execute(command)', source)
 
     def test_youtube_clients_exclude_android_sdkless(self):
         options = {}

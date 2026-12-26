@@ -340,7 +340,14 @@ def parse_threads(body, page_url):
 def parse_instagram(body, page_url):
     p = _HTML(); p.feed(body or "")
     formats = []
-    for obj in _json_blobs(body or ""):
+    blobs = _json_blobs(body or "")
+    try:
+        direct_json = json.loads(body or "")
+        if isinstance(direct_json, (dict, list)):
+            blobs.append(direct_json)
+    except Exception:
+        pass
+    for obj in blobs:
         for item in _walk(obj):
             video_urls = []
             if item.get("video_url"):
