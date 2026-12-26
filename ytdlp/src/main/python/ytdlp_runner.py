@@ -381,7 +381,7 @@ def _open_graph_media_fallback(url, opts):
                  or parser.values.get("og:video:url")
                  or parser.values.get("twitter:player:stream") or "")
         if not video and "snapchat.com" in host:
-            snap_match = re.search(r'(?is)["\\\']videoUrl["\\\']\\s*:\\s*["\\\']([^"\\\']+)["\\\']', page_html)
+            snap_match = re.search(r'"videoUrl"\s*:\s*"([^"]+)"', page_html)
             if snap_match:
                 video = html_lib.unescape(snap_match.group(1)).replace("\\/", "/")
         if video:
