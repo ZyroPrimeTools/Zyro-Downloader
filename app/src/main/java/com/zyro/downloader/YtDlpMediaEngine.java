@@ -216,6 +216,7 @@ public final class YtDlpMediaEngine {
 
     public static Info inspect(Context context, String url) {
         lastAttemptUrl = url == null ? "" : url;
+        lastTraceback = "";
         lastFormatCount = -1;
         lastFormatSizes = "unknown";
         lastDuration = "unknown";
