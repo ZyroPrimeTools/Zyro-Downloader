@@ -5,6 +5,7 @@ import com.zyro.downloader.LinkLogic;
 import com.zyro.downloader.UrlNormalizer;
 import com.zyro.downloader.ProviderResolver;
 import com.zyro.downloader.DownloadErrorMapper;
+import com.zyro.downloader.DownloadLimitPolicy;
 import com.zyro.downloader.YtDlpOptionPolicy;
 
 import java.util.Arrays;
