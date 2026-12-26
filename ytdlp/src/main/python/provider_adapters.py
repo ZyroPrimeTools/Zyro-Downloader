@@ -341,7 +341,8 @@ def extract_provider_media(url,cookiefile=None):
         "facebook":("facebook.com","fb.watch"),
         "snapchat":("snapchat.com","shortt.snapchat.com"),
         "threads":("threads.net","threads.com"),
-        "instagram":("instagram.com",),\n        "x":("x.com","twitter.com"),
+        "instagram":("instagram.com",),
+        "x":("x.com","twitter.com"),
     }.items() if any(host==d or host.endswith("."+d) for d in domains)),None)
     if provider not in ("tiktok","facebook","snapchat","threads","instagram"): return None
     try:
