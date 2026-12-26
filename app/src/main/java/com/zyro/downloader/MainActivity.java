@@ -2490,17 +2490,42 @@ public class MainActivity extends Activity {
             YtDlpMediaEngine.lastCurlCffiVersion, YtDlpMediaEngine.lastJsRuntimeStatus);
         new AlertDialog.Builder(this)
             .setTitle("Local Debug Report")
-            .setMessage("The report contains device/app versions and a sanitized identifier for the URL currently entered. The report includes the latest in-app extractor/download attempt captured by the runtime; fields not observed remain marked unknown. No data is sent anywhere.")
-            .setNeutralButton("Copy JSON", (d, w) -> {
-                ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (clipboard != null) {
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
-                    toast("Sanitized debug report copied.");
+            .setMessage("Review the report before sharing or saving. It contains locally generated diagnostics only; Zyro does not upload it automatically.")
+            .setItems(new String[]{"Copy JSON", "Share diagnostics", "Save JSON", "Preview JSON", "Close"}, (dialog, which) -> {
+                if (which == 0) {
+                    ClipboardManager clipboard = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (clipboard != null) {
+                        clipboard.setPrimaryClip(ClipData.newPlainText("Zyro Debug Report", report));
+                        toast("Sanitized debug report copied.");
+                    }
+                } else if (which == 1) {
+                    new AlertDialog.Builder(this)
+                        .setTitle("Review before sharing")
+                        .setMessage(report)
+                        .setPositiveButton("Share", (review, choice) -> shareDebugReport(report))
+                        .setNegativeButton("Cancel", null)
+                        .show();
+                } else if (which == 2) {
+                    saveLocalDebugReport(report);
+                } else if (which == 3) {
+                    new AlertDialog.Builder(this).setTitle("Debug Report JSON")
+                        .setMessage(report).setPositiveButton("Close", null).show();
                 }
             })
-            .setPositiveButton("Save JSON", (d, w) -> saveLocalDebugReport(report))
             .setNegativeButton("Close", null)
             .show();
+    }
+
+    private void shareDebugReport(String report) {
+        try {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("application/json");
+            send.putExtra(Intent.EXTRA_SUBJECT, "Zyro Downloader diagnostics");
+            send.putExtra(Intent.EXTRA_TEXT, report);
+            startActivity(Intent.createChooser(send, "Share diagnostics"));
+        } catch (Exception e) {
+            toast("No compatible app is available to share diagnostics.");
+        }
     }
 
     private void saveLocalDebugReport(String report) {
