@@ -1135,6 +1135,7 @@ public class MainActivity extends Activity {
                     String quality = option.height > 0 ? option.height + "p"
                         : (option.label == null || option.label.isEmpty() ? "Video" : option.label);
                     String note = i == 0 ? "Best quality" : i == 1 ? "Recommended" : "More compatible";
+                    if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
                     addFormatChoice(options, quality, note, option.size, i == selectedVideo[0], () -> {
                         selectedVideo[0] = index;
                         render[0].run();
