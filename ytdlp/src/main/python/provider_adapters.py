@@ -205,6 +205,7 @@ def parse_snapchat(body, page_url):
     title = "Snapchat Spotlight"
     formats = []
     candidates = []
+    raw_clean_candidates = set()
     raw_id = ""
     original = html.unescape(body or "")
     decoded = original
@@ -222,9 +223,11 @@ def parse_snapchat(body, page_url):
                 value = item.get(key)
                 if isinstance(value, str):
                     candidates.append(value)
+                    raw_clean_candidates.add(value)
     for source in (original, decoded):
         for raw in re.findall(r"""(?is)["'](?:videoUrl|video_url)["']\s*:\s*["']([^"']+)""", source):
             candidates.append(raw)
+            raw_clean_candidates.add(raw)
         if not raw_id:
             match = re.search(r"""(?is)["']rawSnapId["']\s*:\s*["']([^"']+)""", source)
             if match:
@@ -243,7 +246,11 @@ def parse_snapchat(body, page_url):
         u = _safe_url(raw, page_url)
         if u and u not in seen:
             seen.add(u)
-            formats.insert(0, _format(u, "snapchat-spotlight", "mp4", False, False, REFERERS["snapchat"]))
+            fmt = _format(u, "snapchat-spotlight", "mp4", False, False, REFERERS["snapchat"])
+            # A raw videoUrl in Spotlight page JSON points at the original CDN media asset.
+            if raw in raw_clean_candidates:
+                fmt["no_watermark"] = True
+            formats.insert(0, fmt)
     info = _info(title, formats, "snapchat_next_data")
     if info and raw_id:
         info["id"] = raw_id
