@@ -29,7 +29,7 @@ Depending on Android version and enabled features, the app may request network a
 
 ## Security
 
-Imported cookies are kept in app-private storage and are not intended to be shared. Do not share debug reports that contain private URLs, account identifiers or other sensitive data. Network traffic to third-party media platforms is subject to those platforms' security and privacy controls.
+Imported cookies are kept in app-private storage and are not intended to be shared. The app offers a local Debug Report that can be copied to the clipboard or saved as JSON under Download/Zyro/logs. It strips URL query parameters and does not collect cookies, tokens, or authorization headers. Reports are not uploaded automatically. Network traffic to third-party media platforms is subject to those platforms' security and privacy controls.
 
 ## Children
 
