@@ -97,7 +97,7 @@ class AppContractTests(unittest.TestCase):
         runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
         self.assertIn('new File(context.getFilesDir(), "bin")', runtime_assets)
         self.assertIn('new File(bin, "qjs")', runtime_assets)
-        self.assertIn("target.setExecutable(true, true)", runtime_assets)
+        self.assertIn("android.system.Os.chmod(target.getAbsolutePath(), 0755)", runtime_assets)
         self.assertIn('new ProcessBuilder(target.getAbsolutePath(), "--version")', runtime_assets)
         self.assertIn("ProcessBuilder", runtime_assets)
         self.assertLess(engine.index("PlatformRuntimeAssets.installQuickJs"), engine.index("YtDlp.init"))
