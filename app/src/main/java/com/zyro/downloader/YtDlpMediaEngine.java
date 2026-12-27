@@ -1256,6 +1256,19 @@ public final class YtDlpMediaEngine {
         }
     }
 
+
+    private static String ffmpegExecutablePath() {
+        try {
+            PyObject value = Python.getInstance().getModule("ytdlp_runner")
+                .callAttr("ffmpeg_executable_path");
+            String path = value == null ? "" : value.toString();
+            File executable = path.isEmpty() ? null : new File(path);
+            return executable != null && executable.isFile() && executable.canExecute() ? path : "";
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
     private static File fetchFormatOnce(Context context, String url, String cleanUrl, String formatId,
                                         String extractorProfile, File dir, File temp,
                                         String prefix, String template, boolean explicitOutput,
@@ -1294,7 +1307,11 @@ public final class YtDlpMediaEngine {
             request.addOption("--extractor-args", "twitter:api=" + twitterApi);
         }
         request.addOption("-f", formatId);
-        if (formatId.contains("+")) request.addOption("--merge-output-format", "mp4");
+        if (formatId.contains("+")) {
+            request.addOption("--merge-output-format", "mp4");
+            String ffmpegLocation = ffmpegExecutablePath();
+            if (!ffmpegLocation.isEmpty()) request.addOption("--ffmpeg-location", ffmpegLocation);
+        }
         YtDlpOptionPolicy.validate(request.getOptions());
         StringBuilder errorLog = new StringBuilder();
         Future<YtDlpResponse> future = YtDlp.executeDebug(request, (level, message) -> {
