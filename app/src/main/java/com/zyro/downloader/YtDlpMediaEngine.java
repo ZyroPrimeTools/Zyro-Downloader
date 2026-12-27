@@ -38,8 +38,8 @@ import java.util.concurrent.Future;
  * Online platform extractor backed by yt-dlp-android.  It reports only real
  * formats returned by the extractor; it never invents qualities or sizes.
  * Audio-only jobs select an audio-only source format and never fetch a video
- * format.  FFmpegKit is used only for local remux/transcode after the selected
- * source streams have been downloaded.
+ * format. FFmpegKit supplies the Android DASH merge backend and local
+ * remux/transcode without requiring a standalone ffmpeg executable.
  */
 public final class YtDlpMediaEngine {
     private static volatile boolean initialized;
@@ -1022,7 +1022,18 @@ public final class YtDlpMediaEngine {
             // One yt-dlp invocation selects both DASH IDs and requests an MP4 merge.
             if (!audioId.isEmpty()) {
                 String pairSelector = videoId + "+" + audioId;
-                File merged = fetchFormat(context, url, pairSelector, videoProfile, root, temp, "video", listener);
+                File merged;
+                try {
+                    merged = fetchFormat(context, url, pairSelector, videoProfile, root, temp, "video", listener);
+                } catch (Exception pairFailure) {
+                    boolean youtube = url.toLowerCase(Locale.US).contains("youtube.com/")
+                        || url.toLowerCase(Locale.US).contains("youtu.be/");
+                    if (!youtube) throw pairFailure;
+                    cleanupPartFiles(root, "video");
+                    String progressive = "best[protocol^=http][vcodec!=none][acodec!=none]/best[protocol^=http]";
+                    merged = fetchFormat(context, url, progressive, videoProfile, root, temp,
+                        "video-progressive", listener);
+                }
                 File target = new File(root, safeBase + ".mp4");
                 try {
                     runFfmpeg("-y -i " + quote(merged.getAbsolutePath())
