@@ -13,10 +13,25 @@ class AppContractTests(unittest.TestCase):
         cls.service = (ROOT / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text()
         cls.gradle = (ROOT / "app/build.gradle").read_text()
 
-    def test_test8_version_and_application_identity(self):
-        self.assertIn("versionCode 46", self.gradle)
-        self.assertIn('versionName "1.7.6-test8"', self.gradle)
+    def test_test9_version_and_application_identity(self):
+        self.assertIn("versionCode 47", self.gradle)
+        self.assertIn('versionName "1.7.6-test9"', self.gradle)
         self.assertIn('applicationId "com.zyro.downloader"', self.gradle)
+
+    def test_ytdlp_manual_retry_flags_are_allowed_by_java_policy(self):
+        policy = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpOptionPolicy.java").read_text()
+        runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
+        for flag in ("--retries", "--fragment-retries", "--extractor-retries"):
+            self.assertIn(flag, policy)
+        self.assertIn('opts["retries"] = 0', runner)
+        self.assertIn('opts["fragment_retries"] = 0', runner)
+        self.assertIn('opts["extractor_retries"] = 0', runner)
+
+    def test_format_popup_uses_short_codec_labels_and_hides_missing_size(self):
+        activity = self.activity
+        self.assertIn("shortCodecName(videoCodec)", activity)
+        self.assertIn('codec.startsWith("av01")', activity)
+        self.assertNotIn(' : "Size unavailable"', activity)
 
     def test_front_screen_platform_login_and_settings_has_no_large_sign_in(self):
         self.assertIn('setContentDescription("Platform login")', self.activity)
@@ -113,7 +128,7 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('lastVersion = version.substring', assets)
 
 
-    def test_test8_preserves_compact_ui_webview_controls_and_manual_queue_retry(self):
+    def test_test9_preserves_compact_ui_webview_controls_and_manual_queue_retry(self):
         activity = self.activity
         session = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformSessionManager.java").read_text()
         runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
