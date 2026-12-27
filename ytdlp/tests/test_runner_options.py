@@ -1108,8 +1108,8 @@ class RunnerOptionsTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         engine = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
         self.assertIn("safeMediaExtension(ext", engine)
-        self.assertIn('runFfmpeg("-y -i " + quote(video.getAbsolutePath())', engine)
-        self.assertIn('-map 0:v:0 -map 1:a:0 -c copy', engine)
+        self.assertIn('runFfmpeg("-y -i " + quote(merged.getAbsolutePath())', engine)
+        self.assertIn('-map 0:v:0? -map 0:a:0? -c copy', engine)
         self.assertIn("FFmpegKit.execute(command)", engine)
 
 
