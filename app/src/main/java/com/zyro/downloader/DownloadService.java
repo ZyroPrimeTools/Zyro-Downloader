@@ -1007,9 +1007,9 @@ public class DownloadService extends Service {
         if (dot < 1 || dot == filename.length() - 1) return false;
         String ext = filename.substring(dot + 1).toLowerCase(Locale.US);
         String type = kind == null ? "" : kind.toLowerCase(Locale.US);
-        if (type.contains("image")) return Set.of("jpg", "jpeg", "png", "webp", "gif", "avif").contains(ext);
-        if (type.contains("audio")) return Set.of("m4a", "mp3", "aac", "ogg", "opus", "wav").contains(ext);
-        return Set.of("mp4", "m4v", "mov", "webm").contains(ext);
+        if (type.contains("image")) return java.util.Arrays.asList("jpg", "jpeg", "png", "webp", "gif", "avif").contains(ext);
+        if (type.contains("audio")) return java.util.Arrays.asList("m4a", "mp3", "aac", "ogg", "opus", "wav").contains(ext);
+        return java.util.Arrays.asList("mp4", "m4v", "mov", "webm").contains(ext);
     }
 
     private void recordFinalFile(Uri uri, String fallbackName, String fallbackFolder) {
