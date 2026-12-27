@@ -106,13 +106,13 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('Arrays.asList("m4a", "mp3", "aac", "ogg", "opus", "wav")', service)
         self.assertIn('Arrays.asList("jpg", "jpeg", "png", "webp", "gif", "avif")', service)
 
-    def test_quickjs_is_extracted_and_executed_with_processbuilder_before_python_setup(self):
+    def test_quickjs_uses_extracted_native_library_and_executes_before_python_setup(self):
         runtime_assets = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text()
         engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
         runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
-        self.assertIn('new File(context.getFilesDir(), "bin")', runtime_assets)
-        self.assertIn('new File(bin, "qjs")', runtime_assets)
-        self.assertIn("android.system.Os.chmod(target.getAbsolutePath(), 0755)", runtime_assets)
+        self.assertIn('new File(context.getApplicationInfo().nativeLibraryDir, "libqjs.so")', runtime_assets)
+        self.assertNotIn("getFilesDir()", runtime_assets)
+        self.assertNotIn("android.system.Os.chmod", runtime_assets)
         self.assertIn('new ProcessBuilder(target.getAbsolutePath(), "--version")', runtime_assets)
         self.assertIn("ProcessBuilder", runtime_assets)
         self.assertLess(engine.index("PlatformRuntimeAssets.installQuickJs"), engine.index("YtDlp.init"))
@@ -123,8 +123,9 @@ class AppContractTests(unittest.TestCase):
         assets = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text()
         engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
         runtime = (ROOT / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text()
-        self.assertIn("Could not create private files/bin directory", assets)
-        self.assertIn("Could not atomically install qjs executable", assets)
+        self.assertIn("native QuickJS library missing", assets)
+        self.assertIn("qjs --version exit=", assets)
+        self.assertIn("nativeLibraryDir", assets)
         self.assertIn('runtime.put("qjs_install_error", PlatformRuntimeAssets.lastError())', engine)
         self.assertIn('runtime.optString("qjs_install_error", "")', runtime)
 
@@ -133,8 +134,17 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('runtime.optBoolean("qjs_smoke_test")', runtime)
         self.assertIn('put(checks, "qjs", qjsReady ? "PASS" : "FAIL", qjsDetail)', runtime)
         assets = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text()
-        self.assertIn('lastError = "qjs --version failed', assets)
-        self.assertIn('lastVersion = version.substring', assets)
+        self.assertIn('lastError = "qjs --version exit=', assets)
+        self.assertIn('lastVersion = result.substring', assets)
+        gradle = (ROOT / "app/build.gradle").read_text()
+        manifest = (ROOT / "app/src/main/AndroidManifest.xml").read_text()
+        workflow = (ROOT / ".github/workflows/build-apk.yml").read_text()
+        self.assertIn("useLegacyPackaging = true", gradle)
+        self.assertIn('android:extractNativeLibs="true"', manifest)
+        self.assertIn("app/src/main/jniLibs/arm64-v8a/libqjs.so", workflow)
+        self.assertIn('lib/arm64-v8a/libqjs.so', workflow)
+        self.assertIn('DYN (Position-Independent Executable file)', workflow)
+        self.assertIn('/system/bin/linker64', workflow)
 
 
     def test_test9_preserves_compact_ui_webview_controls_and_manual_queue_retry(self):
