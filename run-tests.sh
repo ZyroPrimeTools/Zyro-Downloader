@@ -23,13 +23,16 @@ rm -rf build/test-classes && mkdir -p build/test-classes
   app/src/main/java/com/zyro/downloader/DownloadRetryPolicy.java \
   app/src/main/java/com/zyro/downloader/DownloadLimitPolicy.java \
   app/src/main/java/com/zyro/downloader/UpdateChecksum.java \
+  app/src/main/java/com/zyro/downloader/DiagnosticSanitizer.java \
   tests/LinkLogicTest.java \
   tests/DownloadRetryPolicyTest.java \
   tests/PlayableMediaPolicyTest.java \
   tests/MediaSizeEstimatorTest.java \
-  tests/UpdateChecksumTest.java
+  tests/UpdateChecksumTest.java \
+  tests/DiagnosticSanitizerTest.java
 "$JAVA" -cp build/test-classes LinkLogicTest
 "$JAVA" -cp build/test-classes DownloadRetryPolicyTest
 "$JAVA" -cp build/test-classes PlayableMediaPolicyTest
 "$JAVA" -cp build/test-classes MediaSizeEstimatorTest
 "$JAVA" -cp build/test-classes UpdateChecksumTest
+"$JAVA" -cp build/test-classes DiagnosticSanitizerTest

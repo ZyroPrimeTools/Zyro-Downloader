@@ -5,7 +5,8 @@ on:
     branches: [main, 'feature/v1.6.14-below-title-format-ui', 'work/apk-size-optimization-v1.6.15', 'fix/settings-battery-update-download-v1.6.16']
     tags: ["v*"]
   pull_request:
-    branches: [main, 'fix/v1.7.0-four-platform-reliability']
+    types: [opened, synchronize, reopened]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -35,7 +36,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y binutils
 
       - name: Install SDK components
-        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018"
 
       - name: Run tests
         id: regression_tests
@@ -157,15 +158,67 @@ jobs:
 
       - name: Enforce four-platform public-route gate
         if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability'))
-        env:
-          SMOKE_OUTCOME: ${{ steps.platform_smoke.outcome }}
         run: |
-          if [ "$SMOKE_OUTCOME" != "success" ]; then
-            echo "::warning::Public provider smoke is advisory for sideload beta; see the uploaded report for provider-specific blocks."
-          else
-            echo "All configured public provider smoke routes passed."
-          fi
+          python - <<'PY'
+          import json
+          from pathlib import Path
 
+          path = Path("platform-smoke-results.json")
+          if not path.is_file():
+              raise SystemExit("Public provider gate failed: smoke report is missing.")
+          report = json.loads(path.read_text(encoding="utf-8"))
+          results = report.get("results") or []
+
+          def successful(provider):
+              rows = [row for row in results if row.get("provider") == provider]
+              return bool(rows) and all(
+                  row.get("metadata") == "PASS" and row.get("download") == "PASS"
+                  for row in rows
+              )
+
+          def rows_for(provider):
+              return [row for row in results if row.get("provider") == provider]
+
+          def successful(provider):
+              rows = rows_for(provider)
+              return bool(rows) and all(
+                  row.get("metadata") == "PASS" and row.get("download") == "PASS"
+                  for row in rows
+              )
+
+          def environment_blocked(provider):
+              rows = rows_for(provider)
+              allowed = {"ENVIRONMENT_BLOCK", "PLATFORM_IP_BLOCK_OR_CAPTCHA"}
+              return bool(rows) and all(
+                  row.get("failure_class") in allowed
+                  and row.get("download") in ("NOT_RUN", "FAIL")
+                  for row in rows
+              )
+
+          # Real media success remains distinct from environmental block.
+          # An environment block is reportable and non-blocking for test APK
+          # production; it is never printed or counted as a media PASS.
+          for provider in ("Instagram", "Twitter/X"):
+              if not successful(provider):
+                  raise SystemExit(
+                      "Public provider gate failed; metadata+download not verified for: " + provider
+                  )
+
+          for provider in ("Facebook", "TikTok"):
+              if not rows_for(provider):
+                  raise SystemExit("Public provider gate failed: " + provider + " smoke route is missing.")
+              if successful(provider):
+                  print(provider + ": metadata and media download PASS.")
+              elif environment_blocked(provider):
+                  reasons = sorted({row.get("environment_reason", row.get("failure_class")) for row in rows_for(provider)})
+                  print(provider + ": ENVIRONMENT_BLOCK (not a media PASS): " + ", ".join(str(x) for x in reasons))
+              else:
+                  raise SystemExit(
+                      "Public provider gate failed; " + provider +
+                      " had a non-environmental extraction/download failure."
+                  )
+
+          print("Instagram and X: metadata and media download PASS.")
       - name: Validate release tag matches app version
         if: success() && startsWith(github.ref, 'refs/tags/v')
         shell: bash
@@ -187,6 +240,7 @@ jobs:
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Configure release signing (protected production key or v1.7.1 sideload identity)
+        if: always() && !cancelled() && steps.regression_tests.outcome == 'success'
         shell: bash
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -215,17 +269,68 @@ jobs:
           else
             echo "Using the v1.7.1-compatible sideload-only signing identity."
           fi
+      - name: Build pinned Android ARM64 QuickJS qjs runtime
+        id: quickjs_build
+        if: always() && !cancelled() && steps.regression_tests.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          QUICKJS_VERSION="2026-06-04"
+          ARCHIVE="/tmp/quickjs-${QUICKJS_VERSION}.tar.xz"
+          curl --fail --location --retry 3 "https://bellard.org/quickjs/quickjs-${QUICKJS_VERSION}.tar.xz" -o "$ARCHIVE"
+          echo "b376e839b322978313d929fd20663b11ba58b75df5a46c126dd19ea2fa70ad2a  $ARCHIVE" | sha256sum --check -
+          tar -xJf "$ARCHIVE" -C /tmp
+          QJS_DIR="/tmp/quickjs-${QUICKJS_VERSION}"
+          # Android bionic provides pthread symbols from libc; it has no separate libpthread.so.
+          sed -i 's/-lpthread//g' "$QJS_DIR/Makefile"
+          NDK_DIR="${ANDROID_SDK_ROOT}/ndk/27.2.12479018"
+          TOOLCHAIN="$NDK_DIR/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$TOOLCHAIN/aarch64-linux-android24-clang"
+          CROSS_PREFIX="$TOOLCHAIN/aarch64-linux-android24-"
+          make -C "$QJS_DIR" \
+            CC=gcc HOST_CC=gcc CROSS_PREFIX="$CROSS_PREFIX" \
+            CFLAGS="-O2 -D_GNU_SOURCE -DCONFIG_VERSION=\\\"$QUICKJS_VERSION\\\"" \
+            host-qjsc
+          make -C "$QJS_DIR" \
+            CC="$TOOLCHAIN/aarch64-linux-android24-clang" \
+            HOST_CC=gcc CROSS_PREFIX="$CROSS_PREFIX" \
+            AR="$TOOLCHAIN/llvm-ar" STRIP="$TOOLCHAIN/llvm-strip" \
+            CFLAGS_OPT="-O2 -D_GNU_SOURCE -DCONFIG_VERSION=\\\"$QUICKJS_VERSION\\\"" \
+            EXTRA_LIBS="-latomic" QJSC=./host-qjsc qjs
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/runtime
+          install -m 0755 "$QJS_DIR/qjs" app/src/main/jniLibs/arm64-v8a/libqjs.so
+          install -m 0644 "$QJS_DIR/LICENSE" app/src/main/assets/runtime/QUICKJS-LICENSE.txt
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -E 'Class:|Machine:|Type:'
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q 'AArch64'
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q 'DYN (Position-Independent Executable file)'
+          readelf -l app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q '/system/bin/linker64'
+          ! readelf -d app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q 'libpthread'
+
       - name: Build release APK
         id: apk_build
-        if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success'
+        if: always() && !cancelled() && steps.regression_tests.outcome == 'success' && steps.app_version.outcome == 'success' && steps.quickjs_build.outcome == 'success'
         run: ./build-apk.sh
 
+      - name: Verify bundled QuickJS asset inside APK
+        if: always() && steps.apk_build.outcome == 'success' && steps.quickjs_build.outcome == 'success'
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find dist -maxdepth 1 -type f -name '*.apk' | head -n1)"
+          test -n "$APK"
+          unzip -p "$APK" lib/arm64-v8a/libqjs.so > "$RUNNER_TEMP/zyro-qjs"
+          test -s "$RUNNER_TEMP/zyro-qjs"
+          readelf -h "$RUNNER_TEMP/zyro-qjs" | grep -E 'Class:|Machine:|Type:'
+          readelf -h "$RUNNER_TEMP/zyro-qjs" | grep -q 'AArch64'
+          readelf -h "$RUNNER_TEMP/zyro-qjs" | grep -q 'DYN (Position-Independent Executable file)'
+          readelf -l "$RUNNER_TEMP/zyro-qjs" | grep -q '/system/bin/linker64'
+
       - name: Verify embedded Android Python packages and native ELF closure
-        if: steps.apk_build.outcome == 'success'
+        if: always() && steps.apk_build.outcome == 'success'
         run: python scripts/verify_android_python_runtime.py
 
       - name: Upload APK artifact
-        if: success() && steps.apk_build.outcome == 'success'
+        if: always() && steps.apk_build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: Zyro-Downloader-APK

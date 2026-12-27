@@ -2,4 +2,5 @@
 <paths>
     <!-- In-app updater downloads verified APKs into cacheDir/updates/. -->
     <cache-path name="updates" path="updates/" />
+    <cache-path name="shared-diagnostics" path="shared-diagnostics/" />
 </paths>

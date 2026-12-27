@@ -190,7 +190,7 @@ public class LinkLogicTest {
         try { DownloadLimitPolicy.validate(101); }
         catch (IllegalArgumentException expected) { invalidLimitRejected = true; }
         check("over-limit download concurrency rejected", invalidLimitRejected, true);
-        check("folder video", LinkLogic.folderForKind(LinkLogic.VIDEO), "Download/Zyro/Videos");
+        check("folder video", LinkLogic.folderForKind(LinkLogic.VIDEO), "Download/Zyro/Video");
         check("folder audio", LinkLogic.folderForKind(LinkLogic.AUDIO), "Download/Zyro/Audio");
 
         // HLS parsing

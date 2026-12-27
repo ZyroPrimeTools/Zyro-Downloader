@@ -29,6 +29,11 @@ from yt_dlp import YoutubeDL
 from yt_dlp.networking.impersonate import ImpersonateTarget
 from yt_dlp.utils import download_range_func
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "ytdlp/src/main/python"))
+import provider_adapters
+import ytdlp_runner
+
 # Desktop Chrome UA: TikTok's web extractor expects desktop browser headers.
 # Do not use Android/WebView UA strings for TikTok; they can produce status code 0.
 BROWSER_UA = (
@@ -45,7 +50,7 @@ CASES = [
     ("Facebook", "watch-video", "https://www.facebook.com/watch/?v=647537299265662"),
     ("Instagram", "public-reel", "https://www.instagram.com/reel/Chunk8-jurw/"),
     ("TikTok", "canonical-video", "https://www.tiktok.com/@leenabhushan/video/6748451240264420610"),
-    ("Twitter/X", "canonical-post", "https://x.com/SpaceX/status/2077785645645209727"),
+    ("Twitter/X", "canonical-post", "https://x.com/SpaceX/status/2082186658162626898"),
 ]
 
 
@@ -705,15 +710,26 @@ def extract_metadata(provider, url, headers, force_legacy=False, cookiefile=None
             raise RuntimeError("The legacy extractor profile is only supported for Twitter/X")
         legacy = extract(True)
         if isinstance(legacy, dict) and playable_formats(legacy):
-            return legacy, True
+            return legacy, True, False
         raise RuntimeError("The forced Twitter/X legacy profile returned no playable media")
 
-    # Use the syndication API for X directly to avoid the twitter:amplify
-    # HTTP 500 path. Other providers use their normal extractor API.
-    primary = extract(False)
-    if isinstance(primary, dict) and playable_formats(primary):
-        return primary, provider == "Twitter/X"
-    return primary, False
+    # Primary yt-dlp extraction first; anonymous adapter fallbacks are used only
+    # when public extraction is blocked and never require a manual cookie file.
+    try:
+        primary = extract(False)
+        if isinstance(primary, dict) and playable_formats(primary):
+            return primary, provider == "Twitter/X", False
+    except Exception:
+        primary = None
+    if provider in ("TikTok", "Twitter/X"):
+        fallback = ytdlp_runner._provider_fallback_info(url, cookiefile)
+        if isinstance(fallback, dict) and playable_formats(fallback):
+            return fallback, False, True
+    if primary is not None:
+        return primary, False, False
+    adapter_diagnostics = provider_adapters.last_provider_diagnostics()
+    raise RuntimeError("Primary extractor and anonymous provider fallback returned no playable media; "
+                       + json.dumps(adapter_diagnostics, sort_keys=True))
 
 
 def run_case(provider, route, url, cookiefile=None):
@@ -750,7 +766,7 @@ def run_case(provider, route, url, cookiefile=None):
     try:
         headers = headers_for(resolved_url)
         force_legacy = route == "x-legacy-profile"
-        info, used_legacy = extract_metadata(
+        info, used_legacy, used_adapter = extract_metadata(
             provider, resolved_url, headers, force_legacy=force_legacy,
             cookiefile=cookiefile, diagnostic_lines=diagnostic_lines,
             response_capture=response_capture,
@@ -787,7 +803,7 @@ def run_case(provider, route, url, cookiefile=None):
         record["video_format_count"] = len(video_formats)
         record["audio_format_count"] = len(audio_formats)
         record["image_available"] = bool(thumbnails)
-        record["extractor_profile"] = "twitter_syndication" if used_legacy else "default"
+        record["extractor_profile"] = "provider_adapter" if used_adapter else "twitter_syndication" if used_legacy else "default"
 
         download_logger = DiagnosticLogger()
         download_opts = {
@@ -820,7 +836,10 @@ def run_case(provider, route, url, cookiefile=None):
             with YoutubeDL(download_opts) as ydl:
                 if provider == "TikTok":
                     install_tiktok_response_capture(ydl, response_capture)
-                ydl.download([resolved_url])
+                if used_adapter:
+                    ydl.process_ie_result(info, download=True)
+                else:
+                    ydl.download([resolved_url])
             media_files = [
                 p for p in case_dir.iterdir()
                 if p.is_file() and p.stat().st_size > 1024
@@ -875,6 +894,25 @@ def run_case(provider, route, url, cookiefile=None):
         record["error"] = safe_error(exc)
         record["failure_class"] = classify_failure(exc)
         details = exception_diagnostics(exc, provider=provider)
+        exception_types = {
+            str(item.get("type", "")).lower()
+            for item in (details.get("exception_chain") or [])
+            if isinstance(item, dict)
+        }
+        environment_evidence = " ".join([
+            str(record.get("error", "")),
+            " ".join(diagnostic_lines),
+            json.dumps(details, sort_keys=True),
+        ]).lower()
+        if "impersonateerror" in exception_types or "impersonateerror" in environment_evidence:
+            record["failure_class"] = "ENVIRONMENT_BLOCK"
+            record["environment_reason"] = "IMPERSONATION_UNAVAILABLE"
+        elif any(marker in environment_evidence for marker in (
+            "your ip address is blocked", "ip address is blocked", "captcha",
+            "challenge", "verify you are human", "confirm you are not a bot",
+        )):
+            record["failure_class"] = "PLATFORM_IP_BLOCK_OR_CAPTCHA"
+            record["environment_reason"] = "IP_BLOCK_OR_CAPTCHA"
         if provider == "TikTok" and response_capture is not None:
             captured = response_capture.snapshot()
             if captured.get("response_status") is not None:
@@ -897,6 +935,14 @@ def run_case(provider, route, url, cookiefile=None):
             record["request_diagnostics"]["exception_path"] = details.get("exception_path")
             if details.get("body_preview_source"):
                 record["request_diagnostics"]["body_preview_source"] = details["body_preview_source"]
+            challenge_evidence = " ".join([
+                str(record.get("error", "")),
+                str(details.get("response_body_preview", "")),
+                " ".join(diagnostic_lines),
+            ]).lower()
+            if any(marker in challenge_evidence for marker in (
+                    "your ip address is blocked", "ip address is blocked", "captcha", "challenge")):
+                record["failure_class"] = "PLATFORM_IP_BLOCK_OR_CAPTCHA"
         if record["failure_class"] == "AUTH_REQUIRED_OR_SESSION_REJECTED":
             record["auth_status"] = (
                 "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED" if cookiefile
