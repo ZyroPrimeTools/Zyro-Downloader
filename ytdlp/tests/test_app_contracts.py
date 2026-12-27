@@ -106,5 +106,23 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('lastError = "qjs --version failed', assets)
         self.assertIn('lastVersion = version.substring', assets)
 
+
+    def test_test8_preserves_compact_ui_webview_controls_and_manual_queue_retry(self):
+        activity = self.activity
+        session = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformSessionManager.java").read_text()
+        runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
+        workflow = (ROOT / ".github/workflows/build-apk.yml").read_text()
+        self.assertIn("Developer : Z - A - K", activity)
+        self.assertIn('setContentDescription("Platform login")', activity)
+        for action in ("web.goBack()", "web.goForward()", "web.reload()", "web.stopLoading()"):
+            self.assertIn(action, session)
+        self.assertIn("MediaSizeEstimator.estimateBytes", activity)
+        self.assertIn('opts["retries"] = 0', runner)
+        self.assertIn('opts["fragment_retries"] = 0', runner)
+        self.assertIn('"rate_limited_skipped"', runner)
+        self.assertIn('provider == "Twitter/X"', workflow)
+        self.assertIn('row.get("failure_class") == "PLATFORM_IP_BLOCK_OR_CAPTCHA"', workflow)
+        self.assertIn('successful("Twitter/X")', workflow)
+
 if __name__ == "__main__":
     unittest.main()
