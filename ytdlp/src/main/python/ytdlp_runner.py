@@ -1085,6 +1085,7 @@ _FLAG_MAP = {
     '--proxy':               ('proxy',               True),
     '--add-header':          ('_header',              True),
     '--user-agent':          ('_user_agent',          True),
+    '--referer':              ('referer',             True),
     '--restrict-filenames':  ('restrictfilenames',    False),
     '--newline':             ('newline',              False),
     '--no-warnings':         ('no_warnings',          False),
