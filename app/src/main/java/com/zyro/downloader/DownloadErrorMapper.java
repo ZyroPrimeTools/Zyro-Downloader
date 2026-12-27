@@ -171,6 +171,16 @@ public final class DownloadErrorMapper {
                 tech, false);
         }
 
+        // TikTok can return HTTP 200 with a CAPTCHA/challenge page or an explicit IP block.
+        // This is a platform-side access restriction, not a broken network or expired URL.
+        if (lower.contains("your ip address is blocked") || lower.contains("ip address is blocked")
+                || (lower.contains("captcha") && (lower.contains("tiktok") || lower.contains("www.tiktok.com")))
+                || (lower.contains("challenge") && lower.contains("tiktok"))) {
+            return new Mapped(Kind.PLATFORM_BLOCKED,
+                "TikTok is blocking this network/IP or showing a CAPTCHA. Zyro cannot bypass that restriction. Try again later or test the same public link on another normal network.",
+                tech, false);
+        }
+
         // TikTok commonly reports status code 0 when its extractor request is blocked.
         if (lower.contains("[tiktok]") && lower.contains("status code 0")
                 && lower.contains("video not available")) {
