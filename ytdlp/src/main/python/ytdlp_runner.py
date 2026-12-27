@@ -1087,6 +1087,7 @@ _FLAG_MAP = {
     '--user-agent':          ('_user_agent',          True),
     '--restrict-filenames':  ('restrictfilenames',    False),
     '--newline':             ('newline',              False),
+    '--no-warnings':         ('no_warnings',          False),
     '--no-playlist':         ('noplaylist',           False),
     '--retries':             ('retries',              True),
     '--fragment-retries':    ('fragment_retries',     True),
