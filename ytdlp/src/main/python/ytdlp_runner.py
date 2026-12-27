@@ -8,6 +8,7 @@ import re
 import html as html_lib
 import platform
 import shutil
+import shlex
 import subprocess
 import traceback
 from html.parser import HTMLParser
@@ -18,6 +19,83 @@ DEFAULT_IMPERSONATE_TARGET = "chrome-152"
 _CURL_PREFERENCE_INSTALLED = False
 _LAST_ERROR_DIAGNOSTICS = {}
 _LAST_FALLBACK_ATTEMPTS = []
+_ANDROID_FFMPEGKIT = None
+_ANDROID_FFMPEGKIT_RETURNCODE = None
+_ANDROID_FFMPEGKIT_MERGER_INSTALLED = False
+_ANDROID_FFMPEGKIT_ERROR = ""
+
+
+def _ffmpegkit_merge_run(self, info):
+    """Run yt-dlp's DASH merge through the app's FFmpegKit Java API."""
+    files = list(info.get("__files_to_merge") or [])
+    formats = list(info.get("requested_formats") or [])
+    filename = info.get("filepath") or ""
+    if len(files) < 2 or not filename or not formats:
+        raise RuntimeError("FFmpegKit merge received incomplete DASH inputs")
+    root, ext = os.path.splitext(filename)
+    temp_filename = root + ".temp" + (ext or ".mp4")
+    if os.path.exists(temp_filename):
+        os.remove(temp_filename)
+    args = ["-y"]
+    for path in files:
+        args.extend(["-i", str(path)])
+    maps = []
+    for index, fmt in enumerate(formats):
+        if fmt.get("acodec") != "none":
+            maps.extend(["-map", str(index) + ":a:0"])
+        if fmt.get("vcodec") != "none":
+            maps.extend(["-map", str(index) + ":v:0"])
+    if not maps:
+        raise RuntimeError("FFmpegKit merge found no audio/video streams")
+    args.extend(maps)
+    args.extend(["-c", "copy", "-movflags", "+faststart", temp_filename])
+    command = " ".join(shlex.quote(str(arg)) for arg in args)
+    session = _ANDROID_FFMPEGKIT.execute(command)
+    if session is None or not _ANDROID_FFMPEGKIT_RETURNCODE.isSuccess(session.getReturnCode()):
+        if os.path.exists(temp_filename):
+            os.remove(temp_filename)
+        fallback = ["-y"]
+        for path in files:
+            fallback.extend(["-i", str(path)])
+        fallback.extend(maps)
+        fallback.extend([
+            "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            temp_filename,
+        ])
+        fallback_command = " ".join(shlex.quote(str(arg)) for arg in fallback)
+        session = _ANDROID_FFMPEGKIT.execute(fallback_command)
+        if session is None or not _ANDROID_FFMPEGKIT_RETURNCODE.isSuccess(session.getReturnCode()):
+            detail = "" if session is None else str(session.getOutput() or "")[-600:]
+            if os.path.exists(temp_filename):
+                os.remove(temp_filename)
+            raise RuntimeError("FFmpegKit MP4 merge/transcode failed: " + detail)
+    if not os.path.isfile(temp_filename) or os.path.getsize(temp_filename) <= 0:
+        raise RuntimeError("FFmpegKit produced an empty DASH MP4")
+    os.replace(temp_filename, filename)
+    return files, info
+
+
+def _install_android_ffmpegkit_merger():
+    """Replace yt-dlp's CLI merger on Android; keep stock behavior in host CI."""
+    global _ANDROID_FFMPEGKIT, _ANDROID_FFMPEGKIT_RETURNCODE
+    global _ANDROID_FFMPEGKIT_MERGER_INSTALLED, _ANDROID_FFMPEGKIT_ERROR
+    if _ANDROID_FFMPEGKIT_MERGER_INSTALLED:
+        return True
+    try:
+        from java import jclass
+        from yt_dlp.postprocessor.ffmpeg import FFmpegMergerPP
+        _ANDROID_FFMPEGKIT = jclass("com.arthenica.ffmpegkit.FFmpegKit")
+        _ANDROID_FFMPEGKIT_RETURNCODE = jclass("com.arthenica.ffmpegkit.ReturnCode")
+        FFmpegMergerPP.run = _ffmpegkit_merge_run
+        _ANDROID_FFMPEGKIT_MERGER_INSTALLED = True
+        _ANDROID_FFMPEGKIT_ERROR = ""
+        return True
+    except Exception as error:
+        _ANDROID_FFMPEGKIT_ERROR = type(error).__name__ + ": " + str(error)[:200]
+        return False
+
+
 DESKTOP_CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
