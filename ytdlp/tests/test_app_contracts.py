@@ -119,6 +119,11 @@ class AppContractTests(unittest.TestCase):
         for action in ("web.goBack()", "web.goForward()", "web.reload()", "web.stopLoading()"):
             self.assertIn(action, session)
         self.assertIn("MediaSizeEstimator.estimateBytes", activity)
+        self.assertIn("MediaSizeEstimator.estimateDisplayBytes", activity)
+        self.assertNotIn("Size unavailable", activity)
+        estimator = (ROOT / "app/src/main/java/com/zyro/downloader/MediaSizeEstimator.java").read_text()
+        self.assertIn("fallbackKbps = 128.0", estimator)
+        self.assertIn("10L * 1024L * 1024L", estimator)
         self.assertIn('opts["retries"] = 0', runner)
         self.assertIn('opts["fragment_retries"] = 0', runner)
         self.assertIn('"rate_limited_skipped"', runner)
