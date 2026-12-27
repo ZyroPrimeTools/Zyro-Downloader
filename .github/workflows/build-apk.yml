@@ -163,7 +163,7 @@ jobs:
           if [ "$SMOKE_OUTCOME" != "success" ]; then
             echo "::warning::Public provider smoke is advisory for sideload beta; see the uploaded report for provider-specific blocks."
           else
-            echo "All configured public provider smoke routes passed."
+            echo "Public smoke job completed; provider-level PASS/FAIL is recorded in four-platform-live-smoke-report."
           fi
 
       - name: Validate release tag matches app version
