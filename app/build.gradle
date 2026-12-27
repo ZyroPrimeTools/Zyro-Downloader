@@ -6,6 +6,12 @@ android {
     namespace "com.zyro.downloader"
     compileSdk 35
 
+    packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     defaultConfig {
         applicationId "com.zyro.downloader"
         minSdk 24
