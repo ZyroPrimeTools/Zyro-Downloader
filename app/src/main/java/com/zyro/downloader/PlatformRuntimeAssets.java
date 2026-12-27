@@ -5,6 +5,7 @@ import android.os.Build;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.util.concurrent.TimeUnit;
 
@@ -49,11 +50,13 @@ public final class PlatformRuntimeAssets {
                 lastError = "qjs --version timed out";
                 return null;
             }
-            byte[] output;
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
             try (InputStream stream = process.getInputStream()) {
-                output = stream.readAllBytes();
+                byte[] buffer = new byte[256];
+                int count;
+                while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
             }
-            String version = new String(output, java.nio.charset.StandardCharsets.UTF_8).trim();
+            String version = new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8).trim();
             if (process.exitValue() != 0 || version.isEmpty()) {
                 lastError = "qjs --version failed (exit " + process.exitValue() + ")";
                 return null;
