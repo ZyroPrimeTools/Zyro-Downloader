@@ -30,16 +30,16 @@ public final class PlatformRuntimeAssets {
         try {
             process = new ProcessBuilder(target.getAbsolutePath(), "--version")
                 .redirectErrorStream(true).start();
+            if (!process.waitFor(8, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                lastError = "qjs --version timed out after 8 seconds: " + target.getAbsolutePath();
+                return null;
+            }
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             try (InputStream stream = process.getInputStream()) {
                 byte[] buffer = new byte[512];
                 int count;
                 while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
-            }
-            if (!process.waitFor(8, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                lastError = "qjs --version timed out after 8 seconds: " + target.getAbsolutePath();
-                return null;
             }
             String result = new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8).trim();
             if (process.exitValue() != 0 || result.isEmpty()) {
