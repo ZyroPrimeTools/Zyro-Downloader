@@ -894,6 +894,25 @@ def run_case(provider, route, url, cookiefile=None):
         record["error"] = safe_error(exc)
         record["failure_class"] = classify_failure(exc)
         details = exception_diagnostics(exc, provider=provider)
+        exception_types = {
+            str(item.get("type", "")).lower()
+            for item in (details.get("exception_chain") or [])
+            if isinstance(item, dict)
+        }
+        environment_evidence = " ".join([
+            str(record.get("error", "")),
+            " ".join(diagnostic_lines),
+            json.dumps(details, sort_keys=True),
+        ]).lower()
+        if "impersonateerror" in exception_types:
+            record["failure_class"] = "ENVIRONMENT_BLOCK"
+            record["environment_reason"] = "IMPERSONATION_UNAVAILABLE"
+        elif any(marker in environment_evidence for marker in (
+            "your ip address is blocked", "ip address is blocked", "captcha",
+            "challenge", "verify you are human", "confirm you are not a bot",
+        )):
+            record["failure_class"] = "PLATFORM_IP_BLOCK_OR_CAPTCHA"
+            record["environment_reason"] = "IP_BLOCK_OR_CAPTCHA"
         if provider == "TikTok" and response_capture is not None:
             captured = response_capture.snapshot()
             if captured.get("response_status") is not None:
