@@ -416,7 +416,7 @@ public final class LinkLogic {
 
     /** Subfolder name inside a custom folder, e.g. Videos / Audio. */
     public static String subfolderForKind(String kind) {
-        if (VIDEO.equals(kind)) return "Videos";
+        if (VIDEO.equals(kind)) return "Video";
         if (AUDIO.equals(kind)) return "Audio";
         if (IMAGE.equals(kind)) return "Images";
         if (DOCUMENT.equals(kind)) return "Documents";
@@ -424,7 +424,7 @@ public final class LinkLogic {
     }
 
     public static String folderForKind(String kind) {
-        if (VIDEO.equals(kind)) return "Download/Zyro/Videos";
+        if (VIDEO.equals(kind)) return "Download/Zyro/Video";
         if (AUDIO.equals(kind)) return "Download/Zyro/Audio";
         if (IMAGE.equals(kind)) return "Download/Zyro/Images";
         if (DOCUMENT.equals(kind)) return "Download/Zyro/Documents";
