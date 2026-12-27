@@ -1175,7 +1175,7 @@ public class MainActivity extends Activity {
                         : (option.label == null || option.label.isEmpty() ? "Video" : option.label);
                     String note = i == 0 ? "Best quality" : i == 1 ? "Recommended" : "More compatible";
                     if (option.durationSeconds > 0) note += "  •  " + LinkLogic.formatDuration(option.durationSeconds * 1000L);
-                    addFormatChoice(options, quality, formatNote(note, option.formatId, option.ext, option.videoCodec, option.audioCodec), MediaSizeEstimator.estimateBytes(option.size, -1, option.durationSeconds, option.bitrate), i == selectedVideo[0], () -> {
+                    addFormatChoice(options, quality, formatNote(note, option.formatId, option.ext, option.videoCodec, option.audioCodec), MediaSizeEstimator.estimateDisplayBytes(option.size, -1, option.durationSeconds, option.bitrate, option.width, option.height, "video"), i == selectedVideo[0], () -> {
                         selectedVideo[0] = index;
                         render[0].run();
                     });
@@ -1293,12 +1293,37 @@ public class MainActivity extends Activity {
 
     private String formatNote(String note, String formatId, String container, String videoCodec, String audioCodec) {
         StringBuilder value = new StringBuilder(note == null ? "" : note);
-        if (formatId != null && !formatId.isEmpty()) value.append("  ·  ").append(formatId);
-        if (container != null && !container.isEmpty()) value.append("  ·  ").append(container.toUpperCase(java.util.Locale.US));
-        String codecs = ((videoCodec == null ? "" : videoCodec) + " "
-            + (audioCodec == null ? "" : audioCodec)).trim();
-        if (!codecs.isEmpty()) value.append("  ·  ").append(codecs);
+        String ext = container == null ? "" : container.trim().toUpperCase(java.util.Locale.US);
+        if (!ext.isEmpty() && !"UNKNOWN".equals(ext)) value.append("  ·  ").append(ext);
+        String video = shortCodecName(videoCodec);
+        String audio = shortCodecName(audioCodec);
+        if (!video.isEmpty() || !audio.isEmpty()) {
+            value.append("  ·  ");
+            if (!video.isEmpty()) value.append(video);
+            if (!video.isEmpty() && !audio.isEmpty()) value.append(" + ");
+            if (!audio.isEmpty()) value.append(audio);
+        }
+        if (formatId != null && !formatId.trim().isEmpty()) {
+            String id = formatId.trim();
+            value.append("  ·  ").append(id.length() > 12 ? id.substring(0, 9) + "…" : id);
+        }
         return value.toString();
+    }
+
+    private String shortCodecName(String raw) {
+        if (raw == null) return "";
+        String codec = raw.trim().toLowerCase(java.util.Locale.US);
+        if (codec.isEmpty() || "none".equals(codec) || "unknown".equals(codec) || "null".equals(codec)) return "";
+        if (codec.startsWith("av01") || codec.contains("av1")) return "AV1";
+        if (codec.startsWith("avc") || codec.contains("h264")) return "H.264";
+        if (codec.startsWith("hev") || codec.contains("h265") || codec.contains("hevc")) return "HEVC";
+        if (codec.startsWith("vp09") || codec.startsWith("vp9")) return "VP9";
+        if (codec.startsWith("vp08") || codec.startsWith("vp8")) return "VP8";
+        if (codec.startsWith("mp4a") || codec.contains("aac")) return "AAC";
+        if (codec.contains("opus")) return "Opus";
+        if (codec.contains("vorbis")) return "Vorbis";
+        if (codec.contains("mp3")) return "MP3";
+        return "";
     }
 
     private void addFormatChoice(LinearLayout parent, String quality, String note, long size,
@@ -1317,8 +1342,10 @@ public class MainActivity extends Activity {
         textColumn.addView(ui.spacer(this, 2));
         textColumn.addView(ui.text(this, note, 11, ui.muted, false));
         row.addView(textColumn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        String sizeText = size > 0 ? "~" + LinkLogic.formatSize(size) : "Size unavailable";
-        row.addView(ui.text(this, sizeText, 12, selected ? ui.accent : ui.muted, true));
+        if (size > 0) {
+            String sizeText = "~" + LinkLogic.formatSize(size);
+            row.addView(ui.text(this, sizeText, 12, selected ? ui.accent : ui.muted, true));
+        }
         row.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = ui.matchWrap();
         lp.setMargins(0, 0, 0, dp(7));
