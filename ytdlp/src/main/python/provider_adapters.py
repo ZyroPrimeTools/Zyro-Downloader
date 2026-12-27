@@ -471,54 +471,97 @@ def _x_syndication(session,url):
 
 
 def _x_fxtwitter(session, url):
-    """Anonymous public X fallback when the official syndication endpoint is gated."""
-    parsed = urlparse(str(url))
-    parts = [part for part in parsed.path.split("/") if part]
+    """Anonymous FxTwitter v2, then legacy route; no X cookies are sent to this host."""
+    parts = [part for part in urlparse(str(url)).path.split("/") if part]
     tweet_id = _tweet_id(url)
     if not tweet_id or len(parts) < 3:
         return None
-    endpoint = "https://api.fxtwitter.com/2/status/" + tweet_id
-    try:
-        response = session.get(endpoint, headers={
-            "User-Agent": UA, "Referer": REFERERS["x"], "Accept": "application/json"
-        }, timeout=20)
-        _record_provider_response(response, "x_fxtwitter")
-        if response.status_code != 200:
-            _LAST_PROVIDER_DIAGNOSTICS["error"] = "FxTwitter HTTP " + str(response.status_code)
-            return None
-        payload = response.json()
-        tweet = (payload.get("status") or payload.get("tweet")) if isinstance(payload, dict) else None
-        if not isinstance(tweet, dict):
-            tweet = payload if isinstance(payload, dict) else {}
-        media = tweet.get("media") or {}
-        formats = []
-        for index, video in enumerate(media.get("videos") or []):
-            if not isinstance(video, dict):
+    handle = parts[0].lstrip("@")
+    endpoints = [
+        "https://api.fxtwitter.com/2/status/" + tweet_id,
+        "https://api.fxtwitter.com/" + handle + "/status/" + tweet_id,
+    ]
+    headers = {
+        "User-Agent": UA,
+        "Referer": REFERERS["x"],
+        "Accept": "application/json",
+    }
+    last_error = ""
+    for endpoint in endpoints:
+        try:
+            try:
+                response = session.get(endpoint, headers=headers, timeout=20)
+            except Exception as curl_error:
+                # Fresh standard-requests fallback: deliberately no session/cookie jar.
+                import requests as plain_requests
+                response = plain_requests.get(endpoint, headers=headers, timeout=20)
+                last_error = type(curl_error).__name__
+            _record_provider_response(response, "x_fxtwitter")
+            if response.status_code != 200:
+                last_error = "FxTwitter HTTP " + str(response.status_code)
                 continue
-            candidates = [video.get("url"), video.get("transcode_url")]
-            candidates.extend(v.get("url") for v in video.get("variants") or [] if isinstance(v, dict))
-            candidates.extend(v.get("url") for v in video.get("formats") or [] if isinstance(v, dict))
-            for raw in candidates:
-                u = _safe_url(raw or "")
+            payload = response.json()
+            if not isinstance(payload, dict) or int(payload.get("code") or 200) != 200:
+                last_error = "FxTwitter API returned a non-success code"
+                continue
+            tweet = payload.get("status") or payload.get("tweet") or payload
+            if not isinstance(tweet, dict):
+                last_error = "FxTwitter response did not contain a post object"
+                continue
+            media = tweet.get("media") or {}
+            if not isinstance(media, dict):
+                media = {}
+            formats = []
+            for index, video in enumerate(media.get("videos") or []):
+                if not isinstance(video, dict):
+                    continue
+                candidates = [video.get("url"), video.get("transcode_url")]
+                candidates.extend(v.get("url") for v in video.get("formats") or [] if isinstance(v, dict))
+                for raw in candidates:
+                    u = _safe_url(raw or "")
+                    if u:
+                        fmt = _format(u, "x-fxtwitter-video-" + str(index + 1), "mp4",
+                                      False, False, REFERERS["x"])
+                        fmt["no_watermark"] = True
+                        formats.append(fmt)
+            external = media.get("external") or {}
+            if isinstance(external, dict) and external.get("type") == "video":
+                u = _safe_url(external.get("url") or "")
                 if u:
-                    fmt = _format(u, "x-fxtwitter-video-" + str(index + 1), "mp4", False, False, REFERERS["x"])
-                    fmt["no_watermark"] = True
-                    formats.append(fmt)
-        for index, photo in enumerate(media.get("photos") or []):
-            if not isinstance(photo, dict):
-                continue
-            u = _safe_url(photo.get("url") or photo.get("src") or "")
-            if u:
-                formats.append(_format(u, "x-fxtwitter-photo-" + str(index + 1), "jpg", True, False, REFERERS["x"]))
-        unique = {item["url"]: item for item in formats}
-        if not unique:
-            _LAST_PROVIDER_DIAGNOSTICS["outcome"] = "parse_empty"
-            _LAST_PROVIDER_DIAGNOSTICS["error"] = "FxTwitter response contained no supported media URLs"
-            return None
-        return _info(tweet.get("text") or tweet.get("full_text") or "X post",
-                     list(unique.values()), "x_fxtwitter")
-    except Exception:
-        return None
+                    formats.append(_format(u, "x-fxtwitter-external-video", "mp4",
+                                           False, False, REFERERS["x"]))
+            for index, photo in enumerate(media.get("photos") or []):
+                if not isinstance(photo, dict):
+                    continue
+                u = _safe_url(photo.get("url") or photo.get("src") or "")
+                if u:
+                    formats.append(_format(u, "x-fxtwitter-photo-" + str(index + 1),
+                                           "jpg", True, False, REFERERS["x"]))
+            for index, item in enumerate(media.get("formats") or []):
+                if not isinstance(item, dict):
+                    continue
+                u = _safe_url(item.get("url") or "")
+                if not u:
+                    continue
+                ext = str(item.get("container") or "mp4").lower()
+                if ext not in ("mp4", "webm", "m3u8"):
+                    ext = "mp4"
+                fmt = _format(u, "x-fxtwitter-format-" + str(index + 1), ext,
+                              False, False, REFERERS["x"])
+                fmt["tbr"] = item.get("bitrate") or 0
+                formats.append(fmt)
+            unique = {item["url"]: item for item in formats}
+            if unique:
+                _LAST_PROVIDER_DIAGNOSTICS["outcome"] = "media_parsed"
+                return _info(tweet.get("text") or tweet.get("full_text") or "X post",
+                             list(unique.values()), "x_fxtwitter")
+            last_error = "FxTwitter post returned no supported video or image URLs"
+        except Exception as error:
+            last_error = type(error).__name__ + ": " + str(error)[:180]
+            continue
+    _LAST_PROVIDER_DIAGNOSTICS["error"] = last_error or "FxTwitter endpoints returned no media"
+    _LAST_PROVIDER_DIAGNOSTICS["outcome"] = "no_media"
+    return None
 
 def _load_cookiefile(session, cookiefile, request_url):
     """Load only host-matching Netscape cookies into the private CurlCFFI session."""
