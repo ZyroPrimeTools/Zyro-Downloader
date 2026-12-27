@@ -96,6 +96,9 @@ def _install_android_ffmpegkit_merger():
         return False
 
 
+_install_android_ffmpegkit_merger()
+
+
 DESKTOP_CHROME_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/152.0.0.0 Safari/537.36"
@@ -303,7 +306,10 @@ def last_error_diagnostics_json():
 
 def runtime_diagnostics():
     """Return safe, non-secret runtime/package/impersonation diagnostics."""
+    _install_android_ffmpegkit_merger()
     result = {
+        "ffmpeg_merge_backend": "ffmpegkit" if _ANDROID_FFMPEGKIT_MERGER_INSTALLED else "yt-dlp-cli",
+        "ffmpeg_merge_backend_error": _ANDROID_FFMPEGKIT_ERROR,
         "python_version": platform.python_version(),
         "js_runtime": "unavailable",
         "yt_dlp_version": "",
