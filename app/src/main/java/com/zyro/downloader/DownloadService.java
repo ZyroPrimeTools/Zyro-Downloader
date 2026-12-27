@@ -1028,15 +1028,23 @@ public class DownloadService extends Service {
         YtDlpMediaEngine.lastFileExists = false;
         YtDlpMediaEngine.lastFileSize = 0;
         try (android.database.Cursor cursor = getContentResolver().query(uri,
-                new String[]{MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
-                    MediaStore.MediaColumns.RELATIVE_PATH}, null, null, null)) {
+                new String[]{android.provider.OpenableColumns.DISPLAY_NAME,
+                    android.provider.OpenableColumns.SIZE}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
                 String name = cursor.getString(0);
                 if (name != null && !name.isEmpty()) YtDlpMediaEngine.lastOutputFilename = name;
-                YtDlpMediaEngine.lastFileSize = cursor.getLong(1);
-                String path = cursor.getString(2);
-                if (path != null && !path.isEmpty()) YtDlpMediaEngine.lastSaveLocation = path.replaceAll("/$", "");
+                int sizeColumn = cursor.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                if (sizeColumn >= 0 && !cursor.isNull(sizeColumn)) {
+                    YtDlpMediaEngine.lastFileSize = cursor.getLong(sizeColumn);
+                }
                 YtDlpMediaEngine.lastFileExists = YtDlpMediaEngine.lastFileSize > 0;
+            }
+        } catch (Exception ignored) { }
+        try (android.database.Cursor cursor = getContentResolver().query(uri,
+                new String[]{MediaStore.MediaColumns.RELATIVE_PATH}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String path = cursor.getString(0);
+                if (path != null && !path.isEmpty()) YtDlpMediaEngine.lastSaveLocation = path.replaceAll("/$", "");
             }
         } catch (Exception ignored) { }
         int dot = YtDlpMediaEngine.lastOutputFilename.lastIndexOf('.');
