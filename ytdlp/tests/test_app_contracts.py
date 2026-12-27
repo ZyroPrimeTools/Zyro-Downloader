@@ -119,6 +119,15 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('opts["js_runtimes"] = {"quickjs": {"path": qjs_path}}', runner)
         self.assertIn('subprocess.run([binary_paths["qjs"], "--version"]', runner)
 
+    def test_quickjs_install_failures_are_not_silently_discarded(self):
+        assets = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text()
+        engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
+        runtime = (ROOT / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text()
+        self.assertIn("Could not create private files/bin directory", assets)
+        self.assertIn("Could not atomically install qjs executable", assets)
+        self.assertIn('runtime.put("qjs_install_error", PlatformRuntimeAssets.lastError())', engine)
+        self.assertIn('runtime.optString("qjs_install_error", "")', runtime)
+
     def test_runtime_self_check_reports_qjs_pass_only_after_executable_smoke_test(self):
         runtime = self.runtime
         self.assertIn('runtime.optBoolean("qjs_smoke_test")', runtime)
