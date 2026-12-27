@@ -1005,6 +1005,7 @@ public final class YtDlpMediaEngine {
             String videoId = spec.optString("formatId", "");
             String audioId = spec.optString("audioId", "");
             String sourceExt = safeExtension(spec.optString("ext", "mp4"));
+            if ("mkv".equals(sourceExt)) sourceExt = "mp4";
             lastOutputExtension = "." + sourceExt;
             lastOutputFilename = safeBase + "." + sourceExt;
             JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
@@ -1015,8 +1016,33 @@ public final class YtDlpMediaEngine {
                 String freshUrl = resolved.optString("fresh_url", "");
                 if (freshUrl.isEmpty()) throw new IOException(resolved.optString("message", "FORMAT_NO_LONGER_AVAILABLE"));
                 String freshExt = safeExtension(resolved.optString("container", sourceExt));
+                if ("mkv".equals(freshExt)) {
+                    File source = new File(root, safeBase + ".source.mkv");
+                    downloadDirectMedia(context, freshUrl, url, source, videoId, listener, resolved.optJSONObject("headers"));
+                    File target = new File(root, safeBase + ".mp4");
+                    try {
+                        runFfmpeg("-y -i " + quote(source.getAbsolutePath())
+                            + " -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart "
+                            + quote(target.getAbsolutePath()),
+                            "The direct video stream could not be remuxed from MKV to MP4.");
+                    } catch (IOException copyFailure) {
+                        if (target.exists()) target.delete();
+                        runFfmpeg("-y -i " + quote(source.getAbsolutePath())
+                            + " -map 0:v:0? -map 0:a:0? -c:v libx264 -preset ultrafast -crf 23 "
+                            + "-c:a aac -b:a 192k -movflags +faststart "
+                            + quote(target.getAbsolutePath()),
+                            "The direct video stream could not be converted to a playable MP4.");
+                    }
+                    source.delete();
+                    lastOutputExtension = ".mp4";
+                    lastOutputFilename = safeBase + ".mp4";
+                    lastOutcome = "download_success_direct_mp4_remuxed";
+                    return requireOutput(target);
+                }
                 File target = new File(root, safeBase + "." + freshExt);
                 downloadDirectMedia(context, freshUrl, url, target, videoId, listener, resolved.optJSONObject("headers"));
+                lastOutputExtension = "." + freshExt;
+                lastOutputFilename = target.getName();
                 lastOutcome = "download_success";
                 return requireOutput(target);
             }
