@@ -136,6 +136,55 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertIn('-c:a aac -b:a 192k', source)
         self.assertIn('FFmpegKit.execute(command)', source)
 
+
+    def test_android_ffmpegkit_merger_uses_copy_then_h264_aac_fallback(self):
+        import shlex
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        commands = []
+        class Session:
+            def __init__(self, code): self.code = code
+            def getReturnCode(self): return self.code
+            def getOutput(self): return "mock ffmpeg output"
+        class FakeFFmpegKit:
+            @staticmethod
+            def execute(command):
+                commands.append(command)
+                output = shlex.split(command)[-1]
+                Path(output).write_bytes(b"mock-mp4")
+                return Session(1 if len(commands) == 1 else 0)
+        class FakeReturnCode:
+            @staticmethod
+            def isSuccess(code): return code == 0
+
+        with tempfile.TemporaryDirectory() as directory:
+            video = Path(directory) / "video.webm"
+            audio = Path(directory) / "audio.m4a"
+            output = Path(directory) / "merged.mp4"
+            video.write_bytes(b"video")
+            audio.write_bytes(b"audio")
+            info = {
+                "filepath": str(output),
+                "__files_to_merge": [str(video), str(audio)],
+                "requested_formats": [
+                    {"vcodec": "vp9", "acodec": "none"},
+                    {"vcodec": "none", "acodec": "opus"},
+                ],
+            }
+            with patch.object(ytdlp_runner, "_ANDROID_FFMPEGKIT", FakeFFmpegKit), \
+                 patch.object(ytdlp_runner, "_ANDROID_FFMPEGKIT_RETURNCODE", FakeReturnCode):
+                files, returned = ytdlp_runner._ffmpegkit_merge_run(None, info)
+            self.assertEqual(files, [str(video), str(audio)])
+            self.assertIs(returned, info)
+            self.assertEqual(len(commands), 2)
+            self.assertIn("-c copy", commands[0])
+            self.assertIn("-c:v libx264", commands[1])
+            self.assertIn("-c:a aac", commands[1])
+            self.assertTrue(output.is_file())
+            self.assertGreater(output.stat().st_size, 0)
+
     def test_youtube_clients_exclude_android_sdkless(self):
         options = {}
         ytdlp_runner._apply_youtube_client_fallbacks("https://youtu.be/example", options)
