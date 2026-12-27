@@ -915,9 +915,9 @@ public class DownloadService extends Service {
                 while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
                 out.getFD().sync();
             }
-            if (!target.isFile() || target.length() <= 0) {
+            if (!target.isFile() || target.length() <= 0 || !validOutputExtension(finalName, it.kind)) {
                 target.delete();
-                throw new java.io.IOException("Saved file verification failed (missing or zero bytes).");
+                throw new java.io.IOException("Saved file verification failed (missing, zero bytes, or invalid extension).");
             }
             partial.delete();
             it.filename = finalName;
@@ -960,21 +960,35 @@ public class DownloadService extends Service {
         v.put(MediaStore.MediaColumns.IS_PENDING, 1);
         Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
         if (uri == null) throw new java.io.IOException("Could not create file");
-        try (InputStream in = new FileInputStream(partial);
-             OutputStream out = getContentResolver().openOutputStream(uri)) {
-            if (out == null) throw new java.io.IOException("Could not open file");
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+        try {
+            try (InputStream in = new FileInputStream(partial);
+                 OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) throw new java.io.IOException("Could not open file");
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                out.flush();
+            }
+            recordFinalFile(uri, finalName, folder);
+            if (!YtDlpMediaEngine.lastFileExists || YtDlpMediaEngine.lastFileSize <= 0
+                    || !validOutputExtension(YtDlpMediaEngine.lastOutputFilename, it.kind)) {
+                throw new java.io.IOException("MediaStore save verification failed (missing, zero bytes, or invalid extension).");
+            }
+            ContentValues done = new ContentValues();
+            done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (getContentResolver().update(uri, done, null, null) <= 0) {
+                throw new java.io.IOException("MediaStore could not publish the verified file.");
+            }
+        } catch (Exception saveError) {
+            try { getContentResolver().delete(uri, null, null); } catch (Exception ignored) { }
+            YtDlpMediaEngine.lastFileStatus = "failed";
+            YtDlpMediaEngine.lastFileExists = false;
+            throw saveError;
         }
-        ContentValues done = new ContentValues();
-        done.put(MediaStore.MediaColumns.IS_PENDING, 0);
-        getContentResolver().update(uri, done, null, null);
         partial.delete();
 
         it.filename = finalName;
         it.uri = uri.toString();
-        recordFinalFile(uri, finalName, folder);
         YtDlpMediaEngine.lastSaveLocation = folder;
         it.status = Db.COMPLETED;
         it.downloaded = it.total;
@@ -985,6 +999,17 @@ public class DownloadService extends Service {
             : note;
         Db.get(this).update(it);
         alert(it, "Download complete", finalName);
+    }
+
+    private static boolean validOutputExtension(String filename, String kind) {
+        if (filename == null) return false;
+        int dot = filename.lastIndexOf('.');
+        if (dot < 1 || dot == filename.length() - 1) return false;
+        String ext = filename.substring(dot + 1).toLowerCase(Locale.US);
+        String type = kind == null ? "" : kind.toLowerCase(Locale.US);
+        if (type.contains("image")) return Set.of("jpg", "jpeg", "png", "webp", "gif", "avif").contains(ext);
+        if (type.contains("audio")) return Set.of("m4a", "mp3", "aac", "ogg", "opus", "wav").contains(ext);
+        return Set.of("mp4", "m4v", "mov", "webm").contains(ext);
     }
 
     private void recordFinalFile(Uri uri, String fallbackName, String fallbackFolder) {
