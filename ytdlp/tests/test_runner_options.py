@@ -131,6 +131,8 @@ class RunnerOptionsTest(unittest.TestCase):
         self.assertNotIn('fetchFormat(context, url, videoId, videoProfile', source)
         self.assertNotIn('fetchFormat(context, url, audioId, audioProfile', source)
         self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
+        self.assertIn('request.addOption("--ffmpeg-location", ffmpegLocation)', source)
+        self.assertIn("private static String ffmpegExecutablePath()", source)
         self.assertIn('-map 0:v:0? -map 0:a:0? -c copy', source)
         self.assertIn('-c:v libx264 -preset ultrafast -crf 23', source)
         self.assertIn('-c:a aac -b:a 192k', source)
