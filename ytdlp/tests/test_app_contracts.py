@@ -13,9 +13,9 @@ class AppContractTests(unittest.TestCase):
         cls.service = (ROOT / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text()
         cls.gradle = (ROOT / "app/build.gradle").read_text()
 
-    def test_test7_version_and_application_identity(self):
-        self.assertIn("versionCode 45", self.gradle)
-        self.assertIn('versionName "1.7.6-test7"', self.gradle)
+    def test_test8_version_and_application_identity(self):
+        self.assertIn("versionCode 46", self.gradle)
+        self.assertIn('versionName "1.7.6-test8"', self.gradle)
         self.assertIn('applicationId "com.zyro.downloader"', self.gradle)
 
     def test_front_screen_platform_login_and_settings_has_no_large_sign_in(self):
