@@ -1293,20 +1293,14 @@ public class MainActivity extends Activity {
 
     private String formatNote(String note, String formatId, String container, String videoCodec, String audioCodec) {
         StringBuilder value = new StringBuilder(note == null ? "" : note);
-        String ext = container == null ? "" : container.trim().toUpperCase(java.util.Locale.US);
-        if (!ext.isEmpty() && !"UNKNOWN".equals(ext)) value.append("  ·  ").append(ext);
+        String ext = container == null ? "" : container.trim().toLowerCase(java.util.Locale.US);
+        String containerLabel = ("mp4".equals(ext) || "m4v".equals(ext) || "mov".equals(ext) || "mkv".equals(ext) || "webm".equals(ext))
+            ? "MP4" : (("m4a".equals(ext) || "aac".equals(ext) || "wav".equals(ext) || "opus".equals(ext) || "ogg".equals(ext)) ? "M4A" : ("mp3".equals(ext) ? "MP3" : ""));
+        if (!containerLabel.isEmpty()) value.append("  ·  ").append(containerLabel);
         String video = shortCodecName(videoCodec);
         String audio = shortCodecName(audioCodec);
-        if (!video.isEmpty() || !audio.isEmpty()) {
-            value.append("  ·  ");
-            if (!video.isEmpty()) value.append(video);
-            if (!video.isEmpty() && !audio.isEmpty()) value.append(" + ");
-            if (!audio.isEmpty()) value.append(audio);
-        }
-        if (formatId != null && !formatId.trim().isEmpty()) {
-            String id = formatId.trim();
-            value.append("  ·  ").append(id.length() > 12 ? id.substring(0, 9) + "…" : id);
-        }
+        if (!video.isEmpty()) value.append("  ·  ").append(video);
+        if (!audio.isEmpty() && !audio.equals(video)) value.append("  ·  ").append(audio);
         return value.toString();
     }
 
@@ -1315,13 +1309,10 @@ public class MainActivity extends Activity {
         String codec = raw.trim().toLowerCase(java.util.Locale.US);
         if (codec.isEmpty() || "none".equals(codec) || "unknown".equals(codec) || "null".equals(codec)) return "";
         if (codec.startsWith("av01") || codec.contains("av1")) return "AV1";
-        if (codec.startsWith("avc") || codec.contains("h264")) return "H.264";
-        if (codec.startsWith("hev") || codec.contains("h265") || codec.contains("hevc")) return "HEVC";
+        if (codec.startsWith("avc") || codec.contains("h264") || codec.contains("h.264")) return "H.264";
         if (codec.startsWith("vp09") || codec.startsWith("vp9")) return "VP9";
-        if (codec.startsWith("vp08") || codec.startsWith("vp8")) return "VP8";
         if (codec.startsWith("mp4a") || codec.contains("aac")) return "AAC";
         if (codec.contains("opus")) return "Opus";
-        if (codec.contains("vorbis")) return "Vorbis";
         if (codec.contains("mp3")) return "MP3";
         return "";
     }
