@@ -36,6 +36,16 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('codec.startsWith("av01")', activity)
         self.assertNotIn(' : "Size unavailable"', activity)
 
+    def test_video_fallback_never_publishes_mkv_and_transcodes_when_needed(self):
+        engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
+        service = (ROOT / "app/src/main/java/com/zyro/downloader/DownloadService.java").read_text()
+        self.assertIn('if ("mkv".equals(freshExt))', engine)
+        self.assertIn('safeBase + ".source.mkv"', engine)
+        self.assertIn('safeBase + ".mp4"', engine)
+        self.assertIn('-c:v libx264 -preset ultrafast -crf 23', engine)
+        self.assertIn('if ("mkv".equals(sourceExt)) sourceExt = "mp4"', engine)
+        self.assertNotIn('"mkv".equals(ext)', service)
+
     def test_format_popup_compact_codecs_original_dedup_and_size_source(self):
         activity = self.activity
         engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
