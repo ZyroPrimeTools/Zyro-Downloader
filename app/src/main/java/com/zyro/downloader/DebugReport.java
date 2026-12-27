@@ -50,6 +50,9 @@ public final class DebugReport {
             report.put("curl_cffi_version", safeVersion(curlCffiVersion));
             report.put("requested_request_handler", safe(YtDlpMediaEngine.lastRequestedHandler));
             report.put("actual_request_handler", safe(activeHandler));
+            report.put("backend_enabled", new Prefs(context).useBackendWhenLocalFails());
+            report.put("backend_configured", !new Prefs(context).backendUrl().trim().isEmpty());
+            report.put("backend_status", safe(YtDlpMediaEngine.lastActiveHandler));
             report.put("active_request_handler", safe(activeHandler));
             report.put("provider_name", platform(url));
             report.put("direct_vs_ytdlp", safe(YtDlpMediaEngine.lastDirectVsYtdlp));

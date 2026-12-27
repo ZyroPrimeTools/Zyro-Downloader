@@ -464,6 +464,39 @@ public class DownloadService extends Service {
                 });
         } catch (java.util.concurrent.CancellationException e) {
             throw e;
+        } catch (Exception localFailure) {
+            Prefs backendPrefs = new Prefs(this);
+            String backendBase = backendPrefs.backendUrl();
+            if (!backendPrefs.useBackendWhenLocalFails() || backendBase == null || backendBase.trim().isEmpty()) {
+                throw localFailure;
+            }
+            String mediaType = LinkLogic.AUDIO.equals(it.kind) ? "audio" : "video";
+            String quality = "";
+            try {
+                org.json.JSONObject spec = new org.json.JSONObject(it.extra.substring("ytdlp:".length()));
+                org.json.JSONObject descriptor = spec.optJSONObject("selectedFormatDescriptor");
+                if (descriptor != null) {
+                    quality = descriptor.optString("quality", "");
+                    if (quality.isEmpty() && descriptor.optInt("height", 0) > 0)
+                        quality = descriptor.optInt("height") + "p";
+                }
+            } catch (Exception ignored) { }
+            BackendApiClient.info(backendBase, it.url, backendPrefs.backendApiKey(this));
+            BackendApiClient.Result fallback = BackendApiClient.download(this, backendBase, it.url,
+                mediaType, quality, backendPrefs.backendApiKey(this), it.filename);
+            result = fallback.file;
+            String baseName = it.filename == null ? "Zyro-Downloader" : it.filename;
+            int dot = baseName.lastIndexOf('.');
+            if (dot > 0) baseName = baseName.substring(0, dot);
+            it.filename = LinkLogic.sanitizeFileName(baseName) + "." + fallback.extension;
+            it.mime = fallback.mimeType;
+            YtDlpMediaEngine.lastActiveHandler = "backend_api";
+            YtDlpMediaEngine.lastOutcome = "backend_fallback_staged";
+            YtDlpMediaEngine.lastSaveLocation = result.getAbsolutePath();
+            YtDlpMediaEngine.lastFileSize = result.length();
+            YtDlpMediaEngine.lastBytesWritten = result.length();
+            YtDlpMediaEngine.lastFileExists = result.length() > 0;
+            YtDlpMediaEngine.lastFileStatus = "staged";
         } finally {
             control.extractionFuture = null;
         }

@@ -81,6 +81,13 @@ public final class Prefs {
             .putString("custom_folder_name", name == null ? "" : name).apply();
     }
 
+    public String backendUrl() { return sp.getString("backend_api_url", ""); }
+    public void setBackendUrl(String value) { sp.edit().putString("backend_api_url", value == null ? "" : value.trim()).apply(); }
+    public boolean useBackendWhenLocalFails() { return sp.getBoolean("backend_on_local_failure", false); }
+    public void setUseBackendWhenLocalFails(boolean value) { sp.edit().putBoolean("backend_on_local_failure", value).apply(); }
+    public String backendApiKey(Context context) { return BackendKeyStore.read(context); }
+    public void setBackendApiKey(Context context, String value) { BackendKeyStore.write(context, value); }
+
     public String downloadSort() { return sp.getString("download_sort", "newest"); }
     public void setDownloadSort(String v) { sp.edit().putString("download_sort", v).apply(); }
     public String historySort() { return sp.getString("history_sort", "newest"); }

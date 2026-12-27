@@ -2474,6 +2474,50 @@ public class MainActivity extends Activity {
         engine.addView(runRuntimeCheck, ui.matchWrap());
         page.addView(engine);
 
+        LinearLayout backend = ui.card(this);
+        backend.addView(ui.text(this, "Optional Backend API", 17, ui.text, true));
+        backend.addView(ui.spacer(this, 6));
+        backend.addView(ui.text(this, "Used only when the local platform engine fails. Configure a trusted backend you control.", 12, ui.muted, false));
+        backend.addView(ui.spacer(this, 8));
+        EditText backendUrl = new EditText(this);
+        backendUrl.setSingleLine(true);
+        backendUrl.setTextSize(13);
+        backendUrl.setHint("Backend API URL (https://...)");
+        backendUrl.setText(prefs.backendUrl());
+        backend.addView(backendUrl, ui.matchWrap());
+        backend.addView(ui.spacer(this, 6));
+        EditText backendKey = new EditText(this);
+        backendKey.setSingleLine(true);
+        backendKey.setTextSize(13);
+        backendKey.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        backendKey.setHint("Backend API Key (optional; encrypted on device)");
+        backendKey.setText(prefs.backendApiKey(this));
+        backend.addView(backendKey, ui.matchWrap());
+        backend.addView(ui.spacer(this, 6));
+        Switch backendEnabled = new Switch(this);
+        backendEnabled.setText("Use backend when local fails");
+        backendEnabled.setTextColor(ui.text);
+        backendEnabled.setTextSize(13);
+        backendEnabled.setChecked(prefs.useBackendWhenLocalFails());
+        backend.addView(backendEnabled);
+        backend.addView(ui.spacer(this, 8));
+        Button saveBackend = ui.ghostButton(this, "Save backend settings");
+        saveBackend.setMinHeight(dp(40)); saveBackend.setMinimumHeight(dp(40));
+        saveBackend.setOnClickListener(v -> {
+            String value = backendUrl.getText() == null ? "" : backendUrl.getText().toString().trim();
+            try {
+                if (!value.isEmpty()) BackendApiClient.validateBaseUrl(value);
+                prefs.setBackendUrl(value);
+                prefs.setBackendApiKey(this, backendKey.getText() == null ? "" : backendKey.getText().toString());
+                prefs.setUseBackendWhenLocalFails(backendEnabled.isChecked());
+                toast("Backend settings saved.");
+            } catch (Exception error) {
+                toast("Backend URL rejected: " + (error.getMessage() == null ? "invalid URL" : error.getMessage()));
+            }
+        });
+        backend.addView(saveBackend, ui.matchWrap());
+        page.addView(backend);
+
         LinearLayout platformAccess = ui.card(this);
         LinearLayout platformRow = ui.row(this);
         LinearLayout platformText = new LinearLayout(this);
