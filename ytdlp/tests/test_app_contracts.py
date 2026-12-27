@@ -144,5 +144,14 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('result["ffmpeg_merge_backend"]', runner)
         self.assertIn('put(checks, "dash_merge", dashMerge ? "PASS" : "FAIL"', runtime)
 
+
+    def test_engine_runtime_card_does_not_dump_private_paths(self):
+        runtime = (ROOT / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text()
+        self.assertIn("QuickJS executable verified", runtime)
+        self.assertIn("Private staging/temp directories writable", runtime)
+        self.assertNotIn('qjsPath + " • "', runtime)
+        self.assertNotIn('stage.getAbsolutePath()', runtime)
+        self.assertNotIn('temp.getAbsolutePath()', runtime)
+
 if __name__ == "__main__":
     unittest.main()
