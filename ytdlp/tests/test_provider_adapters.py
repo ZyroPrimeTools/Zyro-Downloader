@@ -164,6 +164,7 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
                     cookiefile=cookie_file.name)
         self.assertIsNotNone(info)
         self.assertEqual(info["_zyro_fallback"], "x_fxtwitter")
+        self.assertEqual(info["id"], "2077785645645209727")
         self.assertTrue(any(item["url"].endswith("video.mp4") for item in info["formats"]))
         self.assertTrue(any(item["url"].endswith("photo.jpg") for item in info["formats"]))
 
