@@ -21,9 +21,9 @@ public final class PlatformRuntimeAssets {
     public static File installQuickJs(Context context) {
         boolean arm64 = false;
         for (String abi : Build.SUPPORTED_ABIS) if ("arm64-v8a".equals(abi)) arm64 = true;
-        if (!arm64) return null;
+        if (!arm64) { lastError = "QuickJS asset is only built for arm64-v8a"; return null; }
         File bin = new File(context.getFilesDir(), "bin");
-        if (!bin.isDirectory() && !bin.mkdirs()) return null;
+        if (!bin.isDirectory() && !bin.mkdirs()) { lastError = "Could not create private files/bin directory"; return null; }
         File target = new File(bin, "qjs");
         File temp = new File(bin, "qjs.tmp");
         try (InputStream input = context.getAssets().open(QJS_ASSET);
@@ -32,8 +32,8 @@ public final class PlatformRuntimeAssets {
             int count;
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             output.flush();
-            if (target.exists() && !target.delete()) return null;
-            if (!temp.renameTo(target)) return null;
+            if (target.exists() && !target.delete()) throw new java.io.IOException("Could not replace existing qjs executable");
+            if (!temp.renameTo(target)) throw new java.io.IOException("Could not atomically install qjs executable");
             try {
                 android.system.Os.chmod(target.getAbsolutePath(), 0755);
             } catch (Exception chmodError) {
