@@ -916,6 +916,14 @@ def run_case(provider, route, url, cookiefile=None):
             record["request_diagnostics"]["exception_path"] = details.get("exception_path")
             if details.get("body_preview_source"):
                 record["request_diagnostics"]["body_preview_source"] = details["body_preview_source"]
+            challenge_evidence = " ".join([
+                str(record.get("error", "")),
+                str(details.get("response_body_preview", "")),
+                " ".join(diagnostic_lines),
+            ]).lower()
+            if any(marker in challenge_evidence for marker in (
+                    "your ip address is blocked", "ip address is blocked", "captcha", "challenge")):
+                record["failure_class"] = "PLATFORM_IP_BLOCK_OR_CAPTCHA"
         if record["failure_class"] == "AUTH_REQUIRED_OR_SESSION_REJECTED":
             record["auth_status"] = (
                 "COOKIE_REJECTED_EXPIRED_OR_CHALLENGED" if cookiefile
