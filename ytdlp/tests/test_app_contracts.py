@@ -36,6 +36,22 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('codec.startsWith("av01")', activity)
         self.assertNotIn(' : "Size unavailable"', activity)
 
+    def test_format_popup_compact_codecs_original_dedup_and_size_source(self):
+        activity = self.activity
+        engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
+        estimator = (ROOT / "app/src/main/java/com/zyro/downloader/MediaSizeEstimator.java").read_text()
+        self.assertIn('"MP4"', activity)
+        self.assertIn('"M4A"', activity)
+        self.assertIn('"MP3"', activity)
+        for codec in ('"AV1"', '"H.264"', '"VP9"', '"AAC"', '"Opus"'):
+            self.assertIn(codec, activity)
+        self.assertNotIn('value.append("  ·  ").append(id)', activity)
+        self.assertIn('String key = row.height > 0 ? String.valueOf(row.height) : "original"', engine)
+        self.assertIn('!hasCodec(row.videoCodec) && !hasCodec(row.audioCodec) && row.size <= 0', engine)
+        self.assertIn('estimateDisplayBytes(option.size, -1, option.durationSeconds', activity)
+        self.assertIn('format.optLong("filesize_approx", -1)', engine)
+        self.assertIn('durationSeconds * bitrateKbps * 1000.0 / 8.0', estimator)
+
     def test_front_screen_platform_login_and_settings_has_no_large_sign_in(self):
         self.assertIn('setContentDescription("Platform login")', self.activity)
         self.assertIn('private void showPlatformChooser()', self.activity)
