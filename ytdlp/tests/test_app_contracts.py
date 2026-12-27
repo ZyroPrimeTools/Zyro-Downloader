@@ -120,9 +120,9 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('opts["retries"] = 0', runner)
         self.assertIn('opts["fragment_retries"] = 0', runner)
         self.assertIn('"rate_limited_skipped"', runner)
-        self.assertIn('provider == "Twitter/X"', workflow)
+        self.assertIn('("Facebook", "Instagram", "Twitter/X")', workflow)
         self.assertIn('row.get("failure_class") == "PLATFORM_IP_BLOCK_OR_CAPTCHA"', workflow)
-        self.assertIn('successful("Twitter/X")', workflow)
+        self.assertIn('successful(provider)', workflow)
 
 if __name__ == "__main__":
     unittest.main()
