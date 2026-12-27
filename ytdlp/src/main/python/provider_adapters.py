@@ -697,11 +697,13 @@ def extract_provider_media(url,cookiefile=None,provider_hint=None):
             if parsed:return parsed
             if r.status_code==403: raise RuntimeError("Snapchat HTTP 403")
         elif provider=="x":
-            if not cookiefile:
-                parsed=_x_syndication(s,str(url))
-                if parsed:return parsed
-                parsed=_x_fxtwitter(s,str(url))
-                if parsed:return parsed
+            # These are public endpoints. An empty or expired cookie-file path
+            # must not disable anonymous fallback; the session cookie jar remains
+            # domain-scoped by CurlCFFI and will not forward X cookies to FxTwitter.
+            parsed=_x_syndication(s,str(url))
+            if parsed:return parsed
+            parsed=_x_fxtwitter(s,str(url))
+            if parsed:return parsed
         elif provider=="threads":
             r=_request_page(s,str(url),REFERERS["threads"])
             parsed=parse_threads(r.text,r.url)
