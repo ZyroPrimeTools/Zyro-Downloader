@@ -21,8 +21,11 @@ class AppContractTests(unittest.TestCase):
     def test_ytdlp_manual_retry_flags_are_allowed_by_java_policy(self):
         policy = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpOptionPolicy.java").read_text()
         runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
-        for flag in ("--retries", "--fragment-retries", "--extractor-retries"):
+        for flag in ("--retries", "--fragment-retries", "--extractor-retries",
+                     "--js-runtimes", "--impersonate", "--ffmpeg-location"):
             self.assertIn(flag, policy)
+            self.assertIn(flag, runner)
+        self.assertIn("runtime_name, sep, runtime_path = str(val).partition(':')", runner)
         self.assertIn('opts["retries"] = 0', runner)
         self.assertIn('opts["fragment_retries"] = 0', runner)
         self.assertIn('opts["extractor_retries"] = 0', runner)
