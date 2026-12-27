@@ -445,6 +445,12 @@ def runtime_diagnostics():
     return result
 
 
+def ffmpeg_executable_path():
+    """Return a real executable path only; Android normally uses the FFmpegKit bridge."""
+    path = shutil.which("ffmpeg") or ""
+    return path if path and os.path.isfile(path) and os.access(path, os.X_OK) else ""
+
+
 def configure_runtime_paths(qjs_path=""):
     """Register the bundled Android qjs executable for yt-dlp EJS subprocess discovery."""
     path = str(qjs_path or "")
