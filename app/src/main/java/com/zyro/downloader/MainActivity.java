@@ -1228,14 +1228,17 @@ public class MainActivity extends Activity {
             if (tab == TAB_VIDEO && !info.videos.isEmpty()) {
                 YtDlpMediaEngine.VideoOption chosen = info.videos.get(selectedVideo[0]);
                 String quality = chosen.height > 0 ? chosen.height + "p" : "Best quality";
-                long estimated = MediaSizeEstimator.estimateBytes(chosen.size, -1, chosen.durationSeconds, chosen.bitrate);
-                String size = estimated > 0 ? "~" + LinkLogic.formatSize(estimated) : "Size unavailable";
+                long estimated = MediaSizeEstimator.estimateDisplayBytes(chosen.size, -1,
+                    chosen.durationSeconds, chosen.bitrate, chosen.width, chosen.height, "video");
+                String size = "~" + LinkLogic.formatSize(estimated);
                 String duration = chosen.durationSeconds > 0
                     ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
                 download.setText("Download Video · " + quality + duration + " · " + size);
             } else if (tab == TAB_AUDIO && !info.audios.isEmpty()) {
                 YtDlpMediaEngine.AudioOption chosen = info.audios.get(selectedAudio[0]);
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
+                long estimated = MediaSizeEstimator.estimateDisplayBytes(chosen.size, -1,
+                    chosen.durationSeconds, chosen.bitrate, 0, 0, "audio");
+                String size = "~" + LinkLogic.formatSize(estimated);
                 String duration = chosen.durationSeconds > 0
                     ? " · " + LinkLogic.formatDuration(chosen.durationSeconds * 1000L) : "";
                 download.setText("Download Audio · " + audioNames[selectedAudioFormat[0]] + duration + " · " + size);
@@ -1243,7 +1246,9 @@ public class MainActivity extends Activity {
                 YtDlpMediaEngine.ImageOption chosen = info.images.get(selectedImage[0]);
                 String quality = chosen.width > 0 && chosen.height > 0
                     ? chosen.width + " × " + chosen.height : "Best image";
-                String size = chosen.size > 0 ? "~" + LinkLogic.formatSize(chosen.size) : "Size unavailable";
+                long estimated = MediaSizeEstimator.estimateDisplayBytes(chosen.size, -1,
+                    0, 0, chosen.width, chosen.height, "image");
+                String size = "~" + LinkLogic.formatSize(estimated);
                 download.setText("Download Image · " + quality + " · " + size);
             } else {
                 download.setText("Download");
