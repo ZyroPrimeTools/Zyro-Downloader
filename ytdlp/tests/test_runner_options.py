@@ -130,6 +130,8 @@ class RunnerOptionsTest(unittest.TestCase):
         pair_end = source.index('File video = fetchFormat(context, url, videoId, videoProfile', pair_start)
         pair_branch = source[pair_start:pair_end]
         self.assertIn('fetchFormat(context, url, pairSelector, videoProfile', pair_branch)
+        self.assertIn('best[protocol^=http][vcodec!=none][acodec!=none]', pair_branch)
+        self.assertIn('video-progressive', pair_branch)
         self.assertNotIn('fetchFormat(context, url, videoId, videoProfile', pair_branch)
         self.assertNotIn('fetchFormat(context, url, audioId, audioProfile', pair_branch)
         self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
