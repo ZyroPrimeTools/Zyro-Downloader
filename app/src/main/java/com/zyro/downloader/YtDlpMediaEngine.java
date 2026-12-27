@@ -1024,25 +1024,20 @@ public final class YtDlpMediaEngine {
                 String pairSelector = videoId + "+" + audioId;
                 File merged = fetchFormat(context, url, pairSelector, videoProfile, root, temp, "video", listener);
                 File target = new File(root, safeBase + ".mp4");
-                String mergedExt = extensionOfFile(merged);
-                if ("mp4".equals(mergedExt)) {
-                    moveOrCopy(merged, target);
-                } else {
-                    try {
-                        runFfmpeg("-y -i " + quote(merged.getAbsolutePath())
-                            + " -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart "
-                            + quote(target.getAbsolutePath()),
-                            "The selected DASH streams were downloaded, but FFmpeg could not remux them into MP4.");
-                    } catch (IOException copyFailure) {
-                        if (target.exists()) target.delete();
-                        runFfmpeg("-y -i " + quote(merged.getAbsolutePath())
-                            + " -map 0:v:0? -map 0:a:0? -c:v libx264 -preset ultrafast -crf 23 "
-                            + "-c:a aac -b:a 192k -movflags +faststart "
-                            + quote(target.getAbsolutePath()),
-                            "The selected DASH streams could not be converted into a playable MP4.");
-                    }
-                    merged.delete();
+                try {
+                    runFfmpeg("-y -i " + quote(merged.getAbsolutePath())
+                        + " -map 0:v:0? -map 0:a:0? -c copy -movflags +faststart "
+                        + quote(target.getAbsolutePath()),
+                        "The selected DASH streams were downloaded, but FFmpeg could not remux them into MP4.");
+                } catch (IOException copyFailure) {
+                    if (target.exists()) target.delete();
+                    runFfmpeg("-y -i " + quote(merged.getAbsolutePath())
+                        + " -map 0:v:0? -map 0:a:0? -c:v libx264 -preset ultrafast -crf 23 "
+                        + "-c:a aac -b:a 192k -movflags +faststart "
+                        + quote(target.getAbsolutePath()),
+                        "The selected DASH streams could not be converted into a playable MP4.");
                 }
+                merged.delete();
                 lastOutcome = "download_success_ffmpeg_merged";
                 return requireOutput(target);
             }
