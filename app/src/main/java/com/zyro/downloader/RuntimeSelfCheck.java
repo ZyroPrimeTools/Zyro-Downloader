@@ -198,9 +198,7 @@ public final class RuntimeSelfCheck {
             versions.put("curl_cffi", runtime.optString("curl_cffi_version", "unknown"));
             versions.put("yt_dlp_ejs", runtime.optString("yt_dlp_ejs_version", "unknown"));
             versions.put("js_runtime", runtime.optString("js_runtime", "unavailable"));
-            versions.put("qjs_path", qjsPath.isEmpty() ? "not found" : qjsPath);
             versions.put("qjs_smoke_test", runtime.optBoolean("qjs_smoke_test"));
-            versions.put("working_directory", stage.getAbsolutePath());
             versions.put("storage_api", android.os.Build.VERSION.SDK_INT >= 29
                 ? "MediaStore scoped storage" : "Legacy public Downloads");
             report.put("versions", versions);
