@@ -50,7 +50,7 @@ CASES = [
     ("Facebook", "watch-video", "https://www.facebook.com/watch/?v=647537299265662"),
     ("Instagram", "public-reel", "https://www.instagram.com/reel/Chunk8-jurw/"),
     ("TikTok", "canonical-video", "https://www.tiktok.com/@leenabhushan/video/6748451240264420610"),
-    ("Twitter/X", "canonical-post", "https://x.com/SpaceX/status/2077785645645209727"),
+    ("Twitter/X", "canonical-post", "https://x.com/SpaceX/status/2082186658162626898"),
 ]
 
 
