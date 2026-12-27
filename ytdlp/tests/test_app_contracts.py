@@ -78,6 +78,8 @@ class AppContractTests(unittest.TestCase):
         self.assertIn("MediaStore could not publish the verified file.", service)
         self.assertIn("getContentResolver().delete(uri, null, null)", service)
         self.assertIn("SAF save verification failed", service)
+        self.assertIn("android.provider.OpenableColumns.DISPLAY_NAME", service)
+        self.assertIn("android.provider.OpenableColumns.SIZE", service)
         self.assertIn("validOutputExtension(YtDlpMediaEngine.lastOutputFilename, it.kind)", service)
         self.assertLess(service.index("recordFinalFile(uri, finalName, folder)"),
                         service.index("done.put(MediaStore.MediaColumns.IS_PENDING, 0)"))
