@@ -73,6 +73,10 @@ class AppContractTests(unittest.TestCase):
 
     def test_mediastore_is_verified_before_pending_row_is_published(self):
         service = self.service
+        link_logic = (ROOT / "app/src/main/java/com/zyro/downloader/LinkLogic.java").read_text()
+        self.assertIn('return "Download/Zyro/Video"', link_logic)
+        self.assertIn('return "Download/Zyro/Audio"', link_logic)
+        self.assertIn('return "Download/Zyro/Images"', link_logic)
         self.assertIn("validOutputExtension(finalName, it.kind)", service)
         self.assertIn("MediaStore save verification failed", service)
         self.assertIn("MediaStore could not publish the verified file.", service)
