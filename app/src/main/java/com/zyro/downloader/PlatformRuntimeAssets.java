@@ -6,10 +6,15 @@ import android.os.Build;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.util.concurrent.TimeUnit;
 
 /** Installs the pinned ARM64 QuickJS command-line runtime into private executable storage. */
 public final class PlatformRuntimeAssets {
     private static final String QJS_ASSET = "runtime/arm64-v8a/qjs";
+    private static volatile String lastVersion = "";
+    private static volatile String lastError = "qjs not checked";
+    public static String lastVersion() { return lastVersion; }
+    public static String lastError() { return lastError; }
 
     private PlatformRuntimeAssets() { }
 
@@ -33,10 +38,33 @@ public final class PlatformRuntimeAssets {
             target.setReadable(true, true);
             target.setWritable(false, true);
             target.setExecutable(true, true);
-            return target.isFile() && target.canExecute() ? target : null;
-        } catch (Exception ignored) {
+            if (!target.isFile() || !target.canExecute()) {
+                lastError = "qjs file is missing or not executable";
+                return null;
+            }
+            Process process = new ProcessBuilder(target.getAbsolutePath(), "--version")
+                .redirectErrorStream(true).start();
+            if (!process.waitFor(5, TimeUnit.SECONDS)) {
+                process.destroyForcibly();
+                lastError = "qjs --version timed out";
+                return null;
+            }
+            byte[] output;
+            try (InputStream stream = process.getInputStream()) {
+                output = stream.readAllBytes();
+            }
+            String version = new String(output, java.nio.charset.StandardCharsets.UTF_8).trim();
+            if (process.exitValue() != 0 || version.isEmpty()) {
+                lastError = "qjs --version failed (exit " + process.exitValue() + ")";
+                return null;
+            }
+            lastVersion = version.substring(0, Math.min(160, version.length()));
+            lastError = "";
+            return target;
+        } catch (Exception error) {
             if (temp.exists()) temp.delete();
-            return target.isFile() && target.canExecute() ? target : null;
+            lastError = error.getClass().getSimpleName() + ": " + String.valueOf(error.getMessage());
+            return null;
         }
     }
 }
