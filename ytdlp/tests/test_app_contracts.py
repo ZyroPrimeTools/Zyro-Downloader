@@ -64,5 +64,11 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('def _x_fxtwitter', adapter)
         self.assertIn('parse_x_syndication', adapter)
 
+    def test_tiktok_ip_block_and_captcha_have_clear_non_retryable_message(self):
+        mapper = (ROOT / "app/src/main/java/com/zyro/downloader/DownloadErrorMapper.java").read_text()
+        self.assertIn("your ip address is blocked", mapper)
+        self.assertIn("TikTok is blocking this network/IP or showing a CAPTCHA.", mapper)
+        self.assertIn("Zyro cannot bypass that restriction.", mapper)
+
 if __name__ == "__main__":
     unittest.main()
