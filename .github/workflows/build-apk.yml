@@ -157,15 +157,43 @@ jobs:
 
       - name: Enforce four-platform public-route gate
         if: always() && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main') || startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/v1.7.0-four-platform-reliability'))
-        env:
-          SMOKE_OUTCOME: ${{ steps.platform_smoke.outcome }}
         run: |
-          if [ "$SMOKE_OUTCOME" != "success" ]; then
-            echo "::warning::Public provider smoke is advisory for sideload beta; see the uploaded report for provider-specific blocks."
-          else
-            echo "Public smoke job completed; provider-level PASS/FAIL is recorded in four-platform-live-smoke-report."
-          fi
+          python - <<'PY'
+          import json
+          from pathlib import Path
 
+          path = Path("platform-smoke-results.json")
+          if not path.is_file():
+              raise SystemExit("Public provider gate failed: smoke report is missing.")
+          report = json.loads(path.read_text(encoding="utf-8"))
+          results = report.get("results") or []
+
+          def successful(provider):
+              rows = [row for row in results if row.get("provider") == provider]
+              return bool(rows) and all(
+                  row.get("metadata") == "PASS" and row.get("download") == "PASS"
+                  for row in rows
+              )
+
+          required = ("Facebook", "Instagram", "Twitter/X")
+          failed = [provider for provider in required if not successful(provider)]
+          if failed:
+              raise SystemExit("Public provider gate failed; metadata+download not verified for: " + ", ".join(failed))
+
+          tiktok = [row for row in results if row.get("provider") == "TikTok"]
+          if not tiktok:
+              raise SystemExit("Public provider gate failed: TikTok smoke route is missing.")
+          tiktok_ok = all(row.get("metadata") == "PASS" and row.get("download") == "PASS" for row in tiktok)
+          tiktok_blocked = all(row.get("failure_class") == "PLATFORM_IP_BLOCK_OR_CAPTCHA" for row in tiktok)
+          if not (tiktok_ok or tiktok_blocked):
+              raise SystemExit("Public provider gate failed: TikTok neither downloaded successfully nor returned a positively identified IP/CAPTCHA block.")
+
+          if tiktok_blocked:
+              print("TikTok: EXPECTED PLATFORM BLOCK (not a media PASS); explicit CAPTCHA/IP-block evidence recorded.")
+          else:
+              print("TikTok: metadata and media download PASS.")
+          print("Facebook, Instagram and X: metadata and media download PASS.")
+          PY
       - name: Validate release tag matches app version
         if: success() && startsWith(github.ref, 'refs/tags/v')
         shell: bash
