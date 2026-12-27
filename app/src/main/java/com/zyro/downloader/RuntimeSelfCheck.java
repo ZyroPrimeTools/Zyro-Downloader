@@ -131,6 +131,10 @@ public final class RuntimeSelfCheck {
             ffmpeg ? "FFmpegKit bundled" : "FFmpegKit class unavailable");
         put(checks, "ffprobe", ffprobe ? "PASS" : "FAIL",
             ffprobe ? "FFprobeKit bundled" : "FFprobeKit class unavailable");
+        boolean dashMerge = ffmpeg && "ffmpegkit".equals(runtime.optString("ffmpeg_merge_backend"));
+        put(checks, "dash_merge", dashMerge ? "PASS" : "FAIL",
+            dashMerge ? "yt-dlp DASH merger bridged to FFmpegKit" :
+                runtime.optString("ffmpeg_merge_backend_error", "FFmpegKit merger bridge unavailable"));
 
         String aria2 = runtime.optString("aria2c_path", "");
         put(checks, "aria2c", aria2.isEmpty() ? "NOT_USED" : "PASS",
