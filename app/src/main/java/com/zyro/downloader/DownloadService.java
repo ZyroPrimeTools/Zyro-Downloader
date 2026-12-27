@@ -880,9 +880,16 @@ public class DownloadService extends Service {
         if (custom != null) {
             String shown = MediaTools.displayName(this, custom);
             if (shown != null && !shown.isEmpty()) it.filename = shown;
-            partial.delete();
             it.uri = custom.toString();
             recordFinalFile(custom, it.filename, "Custom folder");
+            if (!YtDlpMediaEngine.lastFileExists || YtDlpMediaEngine.lastFileSize <= 0
+                    || !validOutputExtension(YtDlpMediaEngine.lastOutputFilename, it.kind)) {
+                try { getContentResolver().delete(custom, null, null); } catch (Exception ignored) { }
+                throw new java.io.IOException("SAF save verification failed (missing, zero bytes, or invalid extension).");
+            }
+            partial.delete();
+            it.total = YtDlpMediaEngine.lastFileSize;
+            it.downloaded = YtDlpMediaEngine.lastFileSize;
             YtDlpMediaEngine.lastSaveLocation = "Custom folder";
             it.status = Db.COMPLETED;
             it.downloaded = it.total;
@@ -990,6 +997,8 @@ public class DownloadService extends Service {
         it.filename = finalName;
         it.uri = uri.toString();
         YtDlpMediaEngine.lastSaveLocation = folder;
+        it.total = YtDlpMediaEngine.lastFileSize;
+        it.downloaded = YtDlpMediaEngine.lastFileSize;
         it.status = Db.COMPLETED;
         it.downloaded = it.total;
         it.speed = 0;
