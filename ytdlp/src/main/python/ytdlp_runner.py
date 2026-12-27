@@ -1100,6 +1100,9 @@ _FLAG_MAP = {
     '--sub-lang':            ('subtitleslangs',       True),
     '--merge-output-format': ('merge_output_format',  True),
     '--extractor-args':       ('_extractor_args',       True),
+    '--js-runtimes':           ('_js_runtimes',          True),
+    '--impersonate':           ('impersonate',           True),
+    '--ffmpeg-location':       ('ffmpeg_location',       True),
 }
 
 
@@ -1140,6 +1143,11 @@ def _cli_to_opts(cli_flags):
                 audio_format = val
             elif key == '_audio_quality':
                 audio_quality = val
+            elif key == '_js_runtimes':
+                runtime_name, sep, runtime_path = str(val).partition(':')
+                if not sep or not runtime_name.strip() or not runtime_path.strip():
+                    raise ValueError('Invalid --js-runtimes value; expected runtime:path')
+                opts.setdefault('js_runtimes', {})[runtime_name.strip()] = {'path': runtime_path.strip()}
             elif key == '_extractor_args':
                 # Narrow, explicit parser for yt-dlp's namespace:key=value form.
                 # Values become lists, matching the YoutubeDL extractor_args API.
