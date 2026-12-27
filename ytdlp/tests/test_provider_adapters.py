@@ -137,7 +137,8 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertEqual(item["container"], "webm")
         self.assertEqual(item["format_id"], "bad-id")
 
-    def test_x_fxtwitter_public_fallback_not_disabled_by_cookiefile_path(self):
+    def test_x_fxtwitter_public_fallback_not_disabled_by_empty_cookiefile(self):
+        import tempfile
         from unittest.mock import patch
         class Response:
             def __init__(self, status, payload=None):
@@ -151,15 +152,47 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
             def get(self, url, **kwargs):
                 if "syndication.twimg.com" in url:
                     return Response(403)
-                return Response(200, {"status": {"text": "public post", "media": {
-                    "videos": [{"url": "https://video.twimg.com/ext_tw_video/1/video.mp4"}]
+                return Response(200, {"code": 200, "status": {"text": "public post", "media": {
+                    "videos": [{"url": "https://video.twimg.com/ext_tw_video/1/video.mp4"}],
+                    "photos": [{"url": "https://pbs.twimg.com/media/photo.jpg"}]
                 }}})
-        with patch.object(p, "_session", return_value=Session()):
-            info = p.extract_provider_media(
-                "https://x.com/SpaceX/status/2077785645645209727",
-                cookiefile="/tmp/empty-or-expired-x-cookies.txt")
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as cookie_file:
+            cookie_file.flush()
+            with patch.object(p, "_session", return_value=Session()):
+                info = p.extract_provider_media(
+                    "https://x.com/SpaceX/status/2077785645645209727",
+                    cookiefile=cookie_file.name)
         self.assertIsNotNone(info)
         self.assertEqual(info["_zyro_fallback"], "x_fxtwitter")
         self.assertTrue(any(item["url"].endswith("video.mp4") for item in info["formats"]))
+        self.assertTrue(any(item["url"].endswith("photo.jpg") for item in info["formats"]))
+
+    def test_x_fxtwitter_v2_formats_and_legacy_route_are_parsed(self):
+        from unittest.mock import patch
+        seen = []
+        class Response:
+            status_code = 200
+            url = "https://api.fxtwitter.com/2/status/1234567890"
+            def __init__(self, payload): self.payload = payload
+            def json(self): return self.payload
+        class Session:
+            cookies = type("Jar", (), {"set": lambda *args, **kwargs: None})()
+            def get(self, url, **kwargs):
+                seen.append(url)
+                if "/2/status/" in url:
+                    return Response({"code": 200, "status": {"text": "post", "media": {
+                        "formats": [{"url": "https://video.twimg.com/v2.mp4", "container": "mp4", "bitrate": 900}],
+                        "external": {"type": "video", "url": "https://video.twimg.com/external.mp4"},
+                        "photos": [{"url": "https://pbs.twimg.com/media/v2.jpg"}]
+                    }}})
+                return Response({"code": 200, "tweet": {"text": "legacy", "media": {
+                    "videos": [{"url": "https://video.twimg.com/legacy.mp4"}]
+                }}})
+        with patch.object(p, "_session", return_value=Session()):
+            info = p.extract_provider_media("https://x.com/SpaceX/status/1234567890")
+        self.assertIsNotNone(info)
+        self.assertTrue(any("v2.mp4" in item["url"] for item in info["formats"]))
+        self.assertTrue(any("external.mp4" in item["url"] for item in info["formats"]))
+        self.assertTrue(any("v2.jpg" in item["url"] for item in info["formats"]))
 
 if __name__=="__main__": unittest.main()
