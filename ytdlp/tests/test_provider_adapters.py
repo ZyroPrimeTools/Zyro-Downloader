@@ -137,4 +137,29 @@ class ProviderAdapterFixtureTests(unittest.TestCase):
         self.assertEqual(item["container"], "webm")
         self.assertEqual(item["format_id"], "bad-id")
 
+    def test_x_fxtwitter_public_fallback_not_disabled_by_cookiefile_path(self):
+        from unittest.mock import patch
+        class Response:
+            def __init__(self, status, payload=None):
+                self.status_code = status
+                self._payload = payload or {}
+                self.url = "https://api.fxtwitter.com/2/status/2077785645645209727"
+            def json(self):
+                return self._payload
+        class Session:
+            cookies = type("Jar", (), {"set": lambda *args, **kwargs: None})()
+            def get(self, url, **kwargs):
+                if "syndication.twimg.com" in url:
+                    return Response(403)
+                return Response(200, {"status": {"text": "public post", "media": {
+                    "videos": [{"url": "https://video.twimg.com/ext_tw_video/1/video.mp4"}]
+                }}})
+        with patch.object(p, "_session", return_value=Session()):
+            info = p.extract_provider_media(
+                "https://x.com/SpaceX/status/2077785645645209727",
+                cookiefile="/tmp/empty-or-expired-x-cookies.txt")
+        self.assertIsNotNone(info)
+        self.assertEqual(info["_zyro_fallback"], "x_fxtwitter")
+        self.assertTrue(any(item["url"].endswith("video.mp4") for item in info["formats"]))
+
 if __name__=="__main__": unittest.main()
