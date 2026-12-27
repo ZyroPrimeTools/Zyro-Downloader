@@ -904,7 +904,7 @@ def run_case(provider, route, url, cookiefile=None):
             " ".join(diagnostic_lines),
             json.dumps(details, sort_keys=True),
         ]).lower()
-        if "impersonateerror" in exception_types:
+        if "impersonateerror" in exception_types or "impersonateerror" in environment_evidence:
             record["failure_class"] = "ENVIRONMENT_BLOCK"
             record["environment_reason"] = "IMPERSONATION_UNAVAILABLE"
         elif any(marker in environment_evidence for marker in (
