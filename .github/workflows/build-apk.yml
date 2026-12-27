@@ -270,12 +270,14 @@ jobs:
             AR="$TOOLCHAIN/llvm-ar" STRIP="$TOOLCHAIN/llvm-strip" \
             CFLAGS_OPT="-O2 -D_GNU_SOURCE -DCONFIG_VERSION=\\\"$QUICKJS_VERSION\\\"" \
             EXTRA_LIBS="-latomic" QJSC=./host-qjsc qjs
-          mkdir -p app/src/main/assets/runtime/arm64-v8a
-          install -m 0755 "$QJS_DIR/qjs" app/src/main/assets/runtime/arm64-v8a/qjs
+          mkdir -p app/src/main/jniLibs/arm64-v8a app/src/main/assets/runtime
+          install -m 0755 "$QJS_DIR/qjs" app/src/main/jniLibs/arm64-v8a/libqjs.so
           install -m 0644 "$QJS_DIR/LICENSE" app/src/main/assets/runtime/QUICKJS-LICENSE.txt
-          readelf -h app/src/main/assets/runtime/arm64-v8a/qjs | grep -E 'Class:|Machine:'
-          readelf -h app/src/main/assets/runtime/arm64-v8a/qjs | grep -q 'AArch64'
-          ! readelf -d app/src/main/assets/runtime/arm64-v8a/qjs | grep -q 'libpthread'
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -E 'Class:|Machine:|Type:'
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q 'AArch64'
+          readelf -h app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q 'DYN (Position-Independent Executable file)'
+          readelf -l app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q '/system/bin/linker64'
+          ! readelf -d app/src/main/jniLibs/arm64-v8a/libqjs.so | grep -q 'libpthread'
 
       - name: Build release APK
         id: apk_build
@@ -289,10 +291,12 @@ jobs:
           set -euo pipefail
           APK="$(find dist -maxdepth 1 -type f -name '*.apk' | head -n1)"
           test -n "$APK"
-          unzip -p "$APK" assets/runtime/arm64-v8a/qjs > "$RUNNER_TEMP/zyro-qjs"
+          unzip -p "$APK" lib/arm64-v8a/libqjs.so > "$RUNNER_TEMP/zyro-qjs"
           test -s "$RUNNER_TEMP/zyro-qjs"
-          readelf -h "$RUNNER_TEMP/zyro-qjs" | grep -E 'Class:|Machine:'
+          readelf -h "$RUNNER_TEMP/zyro-qjs" | grep -E 'Class:|Machine:|Type:'
           readelf -h "$RUNNER_TEMP/zyro-qjs" | grep -q 'AArch64'
+          readelf -h "$RUNNER_TEMP/zyro-qjs" | grep -q 'DYN (Position-Independent Executable file)'
+          readelf -l "$RUNNER_TEMP/zyro-qjs" | grep -q '/system/bin/linker64'
 
       - name: Verify embedded Android Python packages and native ELF closure
         if: steps.apk_build.outcome == 'success'
