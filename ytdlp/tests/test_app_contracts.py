@@ -70,5 +70,39 @@ class AppContractTests(unittest.TestCase):
         self.assertIn("TikTok is blocking this network/IP or showing a CAPTCHA.", mapper)
         self.assertIn("Zyro cannot bypass that restriction.", mapper)
 
+
+    def test_mediastore_is_verified_before_pending_row_is_published(self):
+        service = self.service
+        self.assertIn("validOutputExtension(finalName, it.kind)", service)
+        self.assertIn("MediaStore save verification failed", service)
+        self.assertIn("MediaStore could not publish the verified file.", service)
+        self.assertIn("getContentResolver().delete(uri, null, null)", service)
+        self.assertLess(service.index("recordFinalFile(uri, finalName, folder)"),
+                        service.index("done.put(MediaStore.MediaColumns.IS_PENDING, 0)"))
+        self.assertIn('Arrays.asList("mp4", "m4v", "mov", "webm")', service)
+        self.assertIn('Arrays.asList("m4a", "mp3", "aac", "ogg", "opus", "wav")', service)
+        self.assertIn('Arrays.asList("jpg", "jpeg", "png", "webp", "gif", "avif")', service)
+
+    def test_quickjs_is_extracted_and_executed_with_processbuilder_before_python_setup(self):
+        runtime_assets = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text()
+        engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
+        runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
+        self.assertIn('new File(context.getFilesDir(), "bin")', runtime_assets)
+        self.assertIn('new File(bin, "qjs")', runtime_assets)
+        self.assertIn("target.setExecutable(true, true)", runtime_assets)
+        self.assertIn('new ProcessBuilder(target.getAbsolutePath(), "--version")', runtime_assets)
+        self.assertIn("ProcessBuilder", runtime_assets)
+        self.assertLess(engine.index("PlatformRuntimeAssets.installQuickJs"), engine.index("YtDlp.init"))
+        self.assertIn('opts["js_runtimes"] = {"quickjs": {"path": qjs_path}}', runner)
+        self.assertIn('subprocess.run([binary_paths["qjs"], "--version"]', runner)
+
+    def test_runtime_self_check_reports_qjs_pass_only_after_executable_smoke_test(self):
+        runtime = self.runtime
+        self.assertIn('runtime.optBoolean("qjs_smoke_test")', runtime)
+        self.assertIn('put(checks, "qjs", qjsReady ? "PASS" : "FAIL", qjsDetail)', runtime)
+        assets = (ROOT / "app/src/main/java/com/zyro/downloader/PlatformRuntimeAssets.java").read_text()
+        self.assertIn('lastError = "qjs --version failed', assets)
+        self.assertIn('lastVersion = version.substring', assets)
+
 if __name__ == "__main__":
     unittest.main()
