@@ -1053,38 +1053,6 @@ public final class YtDlpMediaEngine {
                 return requireOutput(target);
             }
             File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
-                File audio;
-                try {
-                    audio = fetchFormat(context, url, audioId, audioProfile, root, temp, "audio", listener);
-                } catch (Exception audioFailure) {
-                    // If YouTube's audio-only DASH representation is challenge-blocked,
-                    // try extracting an embedded audio track from the progressive fallback.
-                    audio = new File(root, "audio-from-progressive.m4a");
-                    runFfmpeg("-y -i " + quote(video.getAbsolutePath())
-                        + " -vn -c:a aac -b:a 192k " + quote(audio.getAbsolutePath()),
-                        "The selected audio stream failed and the video fallback contains no extractable audio track.");
-                }
-                File mergedTarget = new File(root, safeBase + ".mp4");
-                try {
-                    runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
-                        + " -map 0:v:0 -map 1:a:0 -c copy -movflags +faststart "
-                        + quote(mergedTarget.getAbsolutePath()),
-                        "The selected video and audio streams downloaded, but FFmpeg could not merge them.");
-                } catch (IOException copyFailure) {
-                    // Keep the result playable as MP4 when source codecs cannot be stream-copied.
-                    if (mergedTarget.exists()) mergedTarget.delete();
-                    runFfmpeg("-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
-                        + " -map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 23 "
-                        + "-c:a aac -b:a 192k -movflags +faststart "
-                        + quote(mergedTarget.getAbsolutePath()),
-                        "The selected video and audio streams could not be converted into a playable MP4.");
-                }
-                video.delete();
-                audio.delete();
-                lastOutcome = "download_success_ffmpeg_merged";
-                return requireOutput(mergedTarget);
-            }
-            File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
             File target = new File(root, safeBase + "." + sourceExt);
             String actualExt = extensionOfFile(video);
             if (sourceExt.equals(actualExt)) {
