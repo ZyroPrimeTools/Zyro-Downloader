@@ -10,7 +10,7 @@ public final class YtDlpOptionPolicy {
     private static final Set<String> VALUE_FLAGS = new HashSet<>(Arrays.asList(
         "-f", "--format", "-o", "--output", "--cookies", "--proxy", "--add-header",
         "--user-agent", "--audio-format", "--audio-quality", "--sub-lang", "--merge-output-format",
-        "--extractor-args"));
+        "--extractor-args", "--retries", "--fragment-retries", "--extractor-retries"));
     private static final Set<String> BOOLEAN_FLAGS = new HashSet<>(Arrays.asList(
         "--restrict-filenames", "--newline", "--no-playlist", "-F", "-x", "--extract-audio", "--write-sub"));
 
