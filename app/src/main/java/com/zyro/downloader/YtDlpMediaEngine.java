@@ -104,6 +104,9 @@ public final class YtDlpMediaEngine {
         String json = YtDlp.runtimeDiagnostics();
         try {
             JSONObject runtime = new JSONObject(json);
+            runtime.put("qjs_install_error", PlatformRuntimeAssets.lastError());
+            runtime.put("qjs_install_status", PlatformRuntimeAssets.lastError().isEmpty() ? "PASS" : "FAIL");
+            json = runtime.toString();
             lastPythonVersion = runtime.optString("python_version", "unknown");
             lastYtDlpVersion = runtime.optString("yt_dlp_version", "unknown");
             lastCurlCffiVersion = runtime.optString("curl_cffi_version", "unknown");
