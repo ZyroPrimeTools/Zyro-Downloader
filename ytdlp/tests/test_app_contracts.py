@@ -53,7 +53,7 @@ class AppContractTests(unittest.TestCase):
     def test_dash_video_audio_merge_prefers_playable_mp4_over_mkv(self):
         engine = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text()
         self.assertIn('new File(root, safeBase + ".mp4")', engine)
-        self.assertIn('-map 0:v:0 -map 1:a:0 -c copy -movflags +faststart', engine)
+        self.assertIn('-map 0:v:0? -map 0:a:0? -c copy -movflags +faststart', engine)
         self.assertIn('-c:v libx264 -preset ultrafast -crf 23', engine)
         self.assertIn('if (option == null) return "mp4";', engine)
         self.assertIn('safeMediaExtension(ext, "mp4")', engine)
