@@ -77,6 +77,8 @@ class AppContractTests(unittest.TestCase):
         self.assertIn("MediaStore save verification failed", service)
         self.assertIn("MediaStore could not publish the verified file.", service)
         self.assertIn("getContentResolver().delete(uri, null, null)", service)
+        self.assertIn("SAF save verification failed", service)
+        self.assertIn("validOutputExtension(YtDlpMediaEngine.lastOutputFilename, it.kind)", service)
         self.assertLess(service.index("recordFinalFile(uri, finalName, folder)"),
                         service.index("done.put(MediaStore.MediaColumns.IS_PENDING, 0)"))
         self.assertIn('Arrays.asList("mp4", "m4v", "mov", "webm")', service)
