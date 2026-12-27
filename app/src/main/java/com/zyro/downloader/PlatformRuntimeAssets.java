@@ -7,7 +7,6 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
-import java.util.concurrent.TimeUnit;
 
 /** Installs the pinned ARM64 QuickJS command-line runtime into private executable storage. */
 public final class PlatformRuntimeAssets {
@@ -45,11 +44,7 @@ public final class PlatformRuntimeAssets {
             }
             Process process = new ProcessBuilder(target.getAbsolutePath(), "--version")
                 .redirectErrorStream(true).start();
-            if (!process.waitFor(5, TimeUnit.SECONDS)) {
-                process.destroyForcibly();
-                lastError = "qjs --version timed out";
-                return null;
-            }
+            process.waitFor();
             ByteArrayOutputStream output = new ByteArrayOutputStream();
             try (InputStream stream = process.getInputStream()) {
                 byte[] buffer = new byte[256];
