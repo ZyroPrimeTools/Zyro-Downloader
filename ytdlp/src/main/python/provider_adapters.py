@@ -465,7 +465,11 @@ def _x_syndication(session,url):
             timeout=20)
         _record_provider_response(response, "x")
         if response.status_code!=200: return None
-        return parse_x_syndication(response.json())
+        info = parse_x_syndication(response.json())
+        if info:
+            info["id"] = tweet_id
+            info["display_id"] = tweet_id
+        return info
     except Exception:
         return None
 
@@ -562,8 +566,11 @@ def _x_fxtwitter(session, url):
             unique = {item["url"]: item for item in formats}
             if unique:
                 _LAST_PROVIDER_DIAGNOSTICS["outcome"] = "media_parsed"
-                return _info(tweet.get("text") or tweet.get("full_text") or "X post",
+                info = _info(tweet.get("text") or tweet.get("full_text") or "X post",
                              list(unique.values()), "x_fxtwitter")
+                info["id"] = tweet_id
+                info["display_id"] = tweet_id
+                return info
             last_error = "FxTwitter post returned no supported video or image URLs"
         except Exception as error:
             last_error = type(error).__name__ + ": " + str(error)[:180]
