@@ -45,13 +45,13 @@ public final class PlatformRuntimeAssets {
             Process process = new ProcessBuilder(target.getAbsolutePath(), "--version")
                 .redirectErrorStream(true).start();
             process.waitFor();
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            ByteArrayOutputStream versionOutput = new ByteArrayOutputStream();
             try (InputStream stream = process.getInputStream()) {
-                byte[] buffer = new byte[256];
-                int count;
-                while ((count = stream.read(buffer)) != -1) output.write(buffer, 0, count);
+                byte[] readBuffer = new byte[256];
+                int readCount;
+                while ((readCount = stream.read(readBuffer)) != -1) versionOutput.write(readBuffer, 0, readCount);
             }
-            String version = new String(output.toByteArray(), java.nio.charset.StandardCharsets.UTF_8).trim();
+            String version = new String(versionOutput.toByteArray(), java.nio.charset.StandardCharsets.UTF_8).trim();
             if (process.exitValue() != 0 || version.isEmpty()) {
                 lastError = "qjs --version failed (exit " + process.exitValue() + ")";
                 return null;
