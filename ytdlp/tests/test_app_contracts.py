@@ -134,5 +134,14 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('row.get("failure_class") == "PLATFORM_IP_BLOCK_OR_CAPTCHA"', workflow)
         self.assertIn('successful(provider)', workflow)
 
+
+    def test_android_dash_merge_bridge_is_reported_by_runtime_selfcheck(self):
+        runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
+        runtime = (ROOT / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text()
+        self.assertIn("from java import jclass", runner)
+        self.assertIn("FFmpegMergerPP.run = _ffmpegkit_merge_run", runner)
+        self.assertIn('result["ffmpeg_merge_backend"]', runner)
+        self.assertIn('put(checks, "dash_merge", dashMerge ? "PASS" : "FAIL"', runtime)
+
 if __name__ == "__main__":
     unittest.main()
