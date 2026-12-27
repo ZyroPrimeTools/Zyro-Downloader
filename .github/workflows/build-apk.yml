@@ -216,6 +216,7 @@ jobs:
           echo "value=$APP_VERSION" >> "$GITHUB_OUTPUT"
 
       - name: Configure release signing (protected production key or v1.7.1 sideload identity)
+        if: always() && !cancelled() && steps.regression_tests.outcome == 'success'
         shell: bash
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -246,6 +247,7 @@ jobs:
           fi
       - name: Build pinned Android ARM64 QuickJS qjs runtime
         id: quickjs_build
+        if: always() && !cancelled() && steps.regression_tests.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -286,7 +288,7 @@ jobs:
         run: ./build-apk.sh
 
       - name: Verify bundled QuickJS asset inside APK
-        if: steps.apk_build.outcome == 'success' && steps.quickjs_build.outcome == 'success'
+        if: always() && steps.apk_build.outcome == 'success' && steps.quickjs_build.outcome == 'success'
         shell: bash
         run: |
           set -euo pipefail
@@ -300,11 +302,11 @@ jobs:
           readelf -l "$RUNNER_TEMP/zyro-qjs" | grep -q '/system/bin/linker64'
 
       - name: Verify embedded Android Python packages and native ELF closure
-        if: steps.apk_build.outcome == 'success'
+        if: always() && steps.apk_build.outcome == 'success'
         run: python scripts/verify_android_python_runtime.py
 
       - name: Upload APK artifact
-        if: success() && steps.apk_build.outcome == 'success'
+        if: always() && steps.apk_build.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: Zyro-Downloader-APK
