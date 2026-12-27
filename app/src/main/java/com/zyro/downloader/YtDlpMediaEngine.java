@@ -737,7 +737,7 @@ public final class YtDlpMediaEngine {
         for (FormatRow row : rows) {
             if (!row.video) continue;
             if (!row.audio && bestAudioId.isEmpty()) continue;
-            String key = row.height > 0 ? String.valueOf(row.height) : "source-" + row.id;
+            if (row.height <= 0 && !hasCodec(row.videoCodec) && !hasCodec(row.audioCodec) && row.size <= 0) continue;\n            String key = row.height > 0 ? String.valueOf(row.height) : "original";
             FormatRow old = bestByQuality.get(key);
             if (old == null || score(row) > score(old)) bestByQuality.put(key, row);
         }
