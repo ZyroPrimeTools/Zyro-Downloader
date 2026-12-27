@@ -141,7 +141,7 @@ class AppContractTests(unittest.TestCase):
         runtime = (ROOT / "app/src/main/java/com/zyro/downloader/RuntimeSelfCheck.java").read_text()
         self.assertIn("from java import jclass", runner)
         self.assertIn("FFmpegMergerPP.run = _ffmpegkit_merge_run", runner)
-        self.assertIn('result["ffmpeg_merge_backend"]', runner)
+        self.assertIn('"ffmpeg_merge_backend": "ffmpegkit" if', runner)
         self.assertIn('put(checks, "dash_merge", dashMerge ? "PASS" : "FAIL"', runtime)
 
 
