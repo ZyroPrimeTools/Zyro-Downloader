@@ -34,10 +34,13 @@ public final class PlatformRuntimeAssets {
             output.flush();
             if (target.exists() && !target.delete()) return null;
             if (!temp.renameTo(target)) return null;
-            target.setReadable(false, false);
-            target.setReadable(true, true);
-            target.setWritable(false, true);
-            target.setExecutable(true, true);
+            try {
+                android.system.Os.chmod(target.getAbsolutePath(), 0755);
+            } catch (Exception chmodError) {
+                target.setReadable(true, true);
+                target.setWritable(false, true);
+                target.setExecutable(true, true);
+            }
             if (!target.isFile() || !target.canExecute()) {
                 lastError = "qjs file is missing or not executable";
                 return null;
