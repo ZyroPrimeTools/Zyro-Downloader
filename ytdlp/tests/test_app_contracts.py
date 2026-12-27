@@ -18,13 +18,22 @@ class AppContractTests(unittest.TestCase):
         self.assertIn('versionName "1.7.6-test9"', self.gradle)
         self.assertIn('applicationId "com.zyro.downloader"', self.gradle)
 
-    def test_ytdlp_manual_retry_flags_are_allowed_by_java_policy(self):
+    def test_ytdlp_java_python_flag_parity_is_exact_for_supported_request_flags(self):
+        import re
         policy = (ROOT / "app/src/main/java/com/zyro/downloader/YtDlpOptionPolicy.java").read_text()
         runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
-        for flag in ("--retries", "--fragment-retries", "--extractor-retries",
-                     "--js-runtimes", "--impersonate", "--ffmpeg-location"):
-            self.assertIn(flag, policy)
-            self.assertIn(flag, runner)
+        java_flags = set(re.findall(r'"(--?[a-z][a-z0-9-]*)"', policy))
+        runner_map = runner.split("_FLAG_MAP = {", 1)[1].split("\n}", 1)[0]
+        python_flags = set(re.findall(r"['\"](--?[a-z][a-z0-9-]*)['\"]\\s*:", runner_map))
+        required = {
+            "--retries", "--fragment-retries", "--extractor-retries",
+            "--js-runtimes", "--merge-output-format", "--impersonate",
+            "--ffmpeg-location", "--cookies", "--add-header", "--referer",
+            "--user-agent", "--no-playlist", "--no-warnings", "--newline",
+        }
+        self.assertTrue(required.issubset(java_flags), sorted(required - java_flags))
+        self.assertTrue(required.issubset(python_flags), sorted(required - python_flags))
+        self.assertEqual(required, required & java_flags & python_flags)
         self.assertIn("runtime_name, sep, runtime_path = str(val).partition(':')", runner)
         self.assertIn('opts["retries"] = 0', runner)
         self.assertIn('opts["fragment_retries"] = 0', runner)
