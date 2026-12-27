@@ -24,7 +24,7 @@ class AppContractTests(unittest.TestCase):
         runner = (ROOT / "ytdlp/src/main/python/ytdlp_runner.py").read_text()
         java_flags = set(re.findall(r'"(--?[a-z][a-z0-9-]*)"', policy))
         runner_map = runner.split("_FLAG_MAP = {", 1)[1].split("\n}", 1)[0]
-        python_flags = set(re.findall(r"['\"](--?[a-z][a-z0-9-]*)['\"]\\s*:", runner_map))
+        python_flags = set(re.findall(r"['\"](--?[a-z][a-z0-9-]*)['\"]\s*:", runner_map))
         required = {
             "--retries", "--fragment-retries", "--extractor-retries",
             "--js-runtimes", "--merge-output-format", "--impersonate",
