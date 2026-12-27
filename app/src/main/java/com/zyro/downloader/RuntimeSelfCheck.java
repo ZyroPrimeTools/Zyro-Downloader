@@ -114,12 +114,12 @@ public final class RuntimeSelfCheck {
         boolean qjsReady = runtime.optBoolean("qjs_smoke_test")
             && qjsFile != null && qjsFile.isFile() && qjsFile.canExecute();
         String qjsDetail = qjsReady
-            ? qjsPath + " • " + runtime.optString("qjs_version", "QuickJS CLI verified")
+            ? "QuickJS executable verified • " + runtime.optString("qjs_version", "QuickJS CLI verified")
             : runtime.optString("qjs_smoke_error", "");
         if (qjsDetail.isEmpty()) {
             qjsDetail = qjsPath.isEmpty() ? "qjs executable not found"
                 : (!qjsFile.isFile() || !qjsFile.canExecute()
-                    ? "qjs path is missing or not executable: " + qjsPath
+                    ? "qjs executable is missing or not executable"
                     : "qjs --version failed (exit "
                         + runtime.optInt("qjs_smoke_exit_code", -1) + ")");
         }
@@ -138,7 +138,7 @@ public final class RuntimeSelfCheck {
 
         String aria2 = runtime.optString("aria2c_path", "");
         put(checks, "aria2c", aria2.isEmpty() ? "NOT_USED" : "PASS",
-            aria2.isEmpty() ? "External aria2c downloader is not configured" : aria2);
+            aria2.isEmpty() ? "External aria2c downloader is not configured" : "External aria2c available");
 
         boolean storage = context.getFilesDir().canWrite() && context.getCacheDir().canWrite();
         put(checks, "storage", storage ? "PASS" : "FAIL",
@@ -149,7 +149,7 @@ public final class RuntimeSelfCheck {
         boolean workReady = stage.isDirectory() && stage.canWrite()
             && temp.isDirectory() && temp.canWrite();
         put(checks, "working_directory", workReady ? "PASS" : "FAIL",
-            workReady ? "stage=" + stage.getAbsolutePath() + "; temp=" + temp.getAbsolutePath()
+            workReady ? "Private staging/temp directories writable"
                 : "Private staging/temp directory unavailable or not writable");
 
         if (android.os.Build.VERSION.SDK_INT >= 29) {
