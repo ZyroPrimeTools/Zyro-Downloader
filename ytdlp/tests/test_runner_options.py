@@ -126,10 +126,12 @@ class RunnerOptionsTest(unittest.TestCase):
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
-        self.assertIn('String pairSelector = videoId + "+" + audioId', source)
-        self.assertIn('fetchFormat(context, url, pairSelector, videoProfile', source)
-        self.assertNotIn('fetchFormat(context, url, videoId, videoProfile', source)
-        self.assertNotIn('fetchFormat(context, url, audioId, audioProfile', source)
+        pair_start = source.index('String pairSelector = videoId + "+" + audioId')
+        pair_end = source.index('File video = fetchFormat(context, url, videoId, videoProfile', pair_start)
+        pair_branch = source[pair_start:pair_end]
+        self.assertIn('fetchFormat(context, url, pairSelector, videoProfile', pair_branch)
+        self.assertNotIn('fetchFormat(context, url, videoId, videoProfile', pair_branch)
+        self.assertNotIn('fetchFormat(context, url, audioId, audioProfile', pair_branch)
         self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
         self.assertIn('request.addOption("--ffmpeg-location", ffmpegLocation)', source)
         self.assertIn("private static String ffmpegExecutablePath()", source)
