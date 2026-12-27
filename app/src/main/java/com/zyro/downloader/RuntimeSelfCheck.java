@@ -115,6 +115,7 @@ public final class RuntimeSelfCheck {
             && qjsFile != null && qjsFile.isFile() && qjsFile.canExecute();
         String qjsDetail = qjsReady
             ? "QuickJS executable verified • " + runtime.optString("qjs_version", "QuickJS CLI verified")
+                + " • " + qjsPath
             : runtime.optString("qjs_smoke_error", "");
         if (!qjsReady && !runtime.optString("qjs_install_error", "").isEmpty()) {
             qjsDetail = "QuickJS install failed: " + runtime.optString("qjs_install_error");
