@@ -498,6 +498,15 @@ def _x_fxtwitter(session, url):
                 last_error = type(curl_error).__name__
             _record_provider_response(response, "x_fxtwitter")
             if response.status_code != 200:
+                # Retry the public endpoint with a separate anonymous transport.
+                try:
+                    import requests as plain_requests
+                    response = plain_requests.get(endpoint, headers=headers, timeout=20)
+                    _record_provider_response(response, "x_fxtwitter_requests")
+                except Exception as fallback_error:
+                    last_error = "FxTwitter HTTP " + str(response.status_code) + "; requests " + type(fallback_error).__name__
+                    continue
+            if response.status_code != 200:
                 last_error = "FxTwitter HTTP " + str(response.status_code)
                 continue
             payload = response.json()
