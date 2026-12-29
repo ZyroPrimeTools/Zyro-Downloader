@@ -50,7 +50,10 @@ class _HTML(HTMLParser):
 def _safe_url(value, base="", extra=()):
     if not isinstance(value, str) or not value.strip():
         return ""
-    value = html.unescape(value.strip()).replace("\\/", "/").replace("&amp;", "&")
+    # Embedded JSON often leaves "\\u0026" and "\\/" escapes inside CDN URLs.
+    value = html.unescape(value.strip())
+    value = re.sub(r"\\+u0026", "&", value)
+    value = re.sub(r"\\+/", "/", value)
     absolute = urljoin(base or "https://example.invalid/", value)
     p = urlparse(absolute)
     host = (p.hostname or "").lower()
@@ -237,6 +240,19 @@ def parse_snapchat(body, page_url):
         info["id"] = raw_id
     return info
 
+def _x_video(url, variant, index, prefix="x-video-"):
+    """MP4 variants only: an HLS playlist saved as .mp4 is not a playable file."""
+    kind = str(variant.get("type") or variant.get("content_type") or "").lower()
+    if "mpegurl" in kind or urlparse(url).path.lower().endswith(".m3u8"):
+        return None
+    item = _format(url, prefix + str(index), "mp4", False, False, REFERERS["x"])
+    size = re.search(r"/(\d{2,5})x(\d{2,5})/", url)
+    if size:
+        item["width"], item["height"] = int(size.group(1)), int(size.group(2))
+    if isinstance(variant.get("bitrate"), (int, float)):
+        item["tbr"] = variant["bitrate"] / 1000
+    return item
+
 def parse_x_syndication(payload):
     if isinstance(payload,str):
         try: payload=json.loads(payload)
@@ -247,14 +263,16 @@ def parse_x_syndication(payload):
     if isinstance(video,dict):
         for i,var in enumerate((video.get("variants") or [])):
             u=_safe_url(var.get("src") or var.get("url") or "")
-            if u: formats.append(_format(u,"x-video-"+str(i+1),"mp4",False,False,REFERERS["x"]))
+            item = _x_video(u, var, i+1) if u else None
+            if item: formats.append(item)
     photos=payload.get("photos") or []
     media_details=payload.get("mediaDetails") or (payload.get("extended_entities") or {}).get("media") or []
     for item in media_details:
         video_info=item.get("video_info") or {}
         for index, variant in enumerate(video_info.get("variants") or []):
             u=_safe_url(variant.get("url") or "")
-            if u: formats.append(_format(u,"x-video-"+str(index+1),"mp4",False,False,REFERERS["x"]))
+            video_item = _x_video(u, variant, len(formats)+1) if u else None
+            if video_item: formats.append(video_item)
         photo_url=item.get("media_url_https") or item.get("media_url")
         if photo_url:
             u=_safe_url(photo_url)
@@ -282,10 +300,15 @@ def parse_x_syndication(payload):
                     if not isinstance(media,dict): continue
                     for variant in (media.get("video_info") or {}).get("variants") or []:
                         u=_safe_url(variant.get("url") or "")
-                        if u: formats.append(_format(u,"x-unified-video-"+str(len(formats)+1),"mp4",False,False,REFERERS["x"]))
+                        video_item = _x_video(u, variant, len(formats)+1, "x-unified-video-") if u else None
+                        if video_item: formats.append(video_item)
                     raw_image=media.get("media_url_https") or media.get("url")
                     u=_safe_url(raw_image or "")
                     if u: formats.append(_format(u,"x-unified-image-"+str(len(formats)+1),"jpg",True,False,REFERERS["x"]))
+    unique = {}
+    for item in formats:
+        unique.setdefault(item["url"], item)
+    formats = list(unique.values())
     return _info(payload.get("text") or payload.get("full_text") or "X post",formats,"x_syndication")
 
 def parse_threads(body, page_url):
@@ -368,7 +391,7 @@ def extract_provider_media(url,cookiefile=None):
         "instagram":("instagram.com",),
         "x":("x.com","twitter.com"),
     }.items() if any(host==d or host.endswith("."+d) for d in domains)),None)
-    if provider not in ("tiktok","facebook","snapchat","threads","instagram"): return None
+    if provider is None: return None
     try:
         s=_session()
         headers={"User-Agent":UA,"Referer":REFERERS[provider]}
@@ -458,7 +481,9 @@ def extract_provider_media(url,cookiefile=None):
             r=_request_page(s,str(url),REFERERS["threads"])
             parsed=parse_threads(r.text,r.url)
             if parsed:return parsed
-            embed=url.rstrip("/")+"/embed"
+            # Shared links carry "?xmt=..."; "/embed" must go on the path, not after the query.
+            parts=urlparse(str(url))
+            embed=parts._replace(path=parts.path.rstrip("/")+"/embed",query="",fragment="").geturl()
             r=_request_page(s,embed,REFERERS["threads"])
             parsed=parse_threads(r.text,r.url)
             if parsed:return parsed

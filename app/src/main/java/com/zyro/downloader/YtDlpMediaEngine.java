@@ -840,17 +840,19 @@ public final class YtDlpMediaEngine {
             }
             String videoProfile = spec.optString("videoExtractorProfile", "");
             String audioProfile = spec.optString("audioExtractorProfile", videoProfile);
-            // Let yt-dlp own DASH pairing and FFmpeg merging in one worker job.
+            // The APK ships FFmpegKit (a library), not an ffmpeg executable, so yt-dlp
+            // cannot merge "video+audio" itself. Fetch both streams, then merge here.
             if (!audioId.isEmpty()) {
-                String combinedFormat = videoId + "+" + audioId;
-                File merged = fetchFormat(context, url, combinedFormat, videoProfile,
-                    root, temp, "merged", listener);
-                String actualExt = extensionOfFile(merged);
-                String mergedExt = "mp4".equalsIgnoreCase(actualExt) ? "mp4" : sourceExt;
-                File mergedTarget = new File(root, safeBase + "." + mergedExt);
-                if (!merged.equals(mergedTarget)) moveOrCopy(merged, mergedTarget);
-                lastOutcome = "download_success_ytdlp_merged";
-                return requireOutput(mergedTarget);
+                File videoPart = fetchFormat(context, url, videoId, videoProfile,
+                    root, temp, "video", listener);
+                File audioPart = fetchFormat(context, url, audioId, audioProfile,
+                    root, temp, "audio", listener);
+                if (listener != null) listener.onProgress(100, "Merging video and audio…");
+                File merged = mergeStreams(videoPart, audioPart, root, safeBase, sourceExt);
+                videoPart.delete();
+                audioPart.delete();
+                lastOutcome = "download_success_merged";
+                return requireOutput(merged);
             }
             File video = fetchFormat(context, url, videoId, videoProfile, root, temp, "video", listener);
             File target = new File(root, safeBase + "." + sourceExt);
@@ -1053,6 +1055,23 @@ public final class YtDlpMediaEngine {
             throw new IOException("The image endpoint returned no media bytes.");
         }
         if (listener != null) listener.onProgress(100, "Downloaded " + LinkLogic.formatSize(bytes));
+    }
+
+    /** Stream-copy merge; MKV is the fallback when the codecs do not fit the source container. */
+    private static File mergeStreams(File video, File audio, File dir, String base, String ext) throws Exception {
+        String inputs = "-y -i " + quote(video.getAbsolutePath()) + " -i " + quote(audio.getAbsolutePath())
+            + " -map 0:v:0 -map 1:a:0 -c copy ";
+        String error = "Video and audio could not be merged.";
+        File target = new File(dir, base + "." + ext);
+        try {
+            runFfmpeg(inputs + quote(target.getAbsolutePath()), error);
+        } catch (IOException first) {
+            if ("mkv".equals(ext)) throw first;
+            target.delete();
+            target = new File(dir, base + ".mkv");
+            runFfmpeg(inputs + quote(target.getAbsolutePath()), error);
+        }
+        return target;
     }
 
     private static void runFfmpeg(String command, String message) throws Exception {

@@ -76,13 +76,13 @@ class RunnerOptionsTest(unittest.TestCase):
             ytdlp_runner._cli_to_opts(["--retries", "-1"])
 
 
-    def test_dash_video_audio_ids_are_one_ytdlp_merge_job(self):
+    def test_dash_streams_are_merged_by_ffmpegkit(self):
+        # No ffmpeg executable ships in the APK, so yt-dlp must never get "video+audio".
         from pathlib import Path
         root = Path(__file__).resolve().parents[2]
         source = (root / "app/src/main/java/com/zyro/downloader/YtDlpMediaEngine.java").read_text(encoding="utf-8")
-        self.assertIn('String combinedFormat = videoId + "+" + audioId', source)
-        self.assertIn('request.addOption("--merge-output-format", "mp4")', source)
-        self.assertIn('"merged", listener', source)
+        self.assertNotIn('videoId + "+" + audioId', source)
+        self.assertIn('mergeStreams(videoPart, audioPart', source)
 
     def test_youtube_clients_exclude_android_sdkless(self):
         options = {}
